@@ -523,7 +523,7 @@ const AHEAD_EVERY: u32 = 3;
 async fn wide_sync(inner: &Mutex<Inner>, net: &Net) -> Result<bool> {
     let before = fingerprint(&inner.lock().await.wallet);
     let round = net.wide_rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let ahead = round % AHEAD_EVERY == 0;
+    let ahead = round.is_multiple_of(AHEAD_EVERY);
     let update = with_retries("wide sync", net.chain.extra_tries(), || async {
         let (request, known) = {
             let i = inner.lock().await;
