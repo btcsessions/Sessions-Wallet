@@ -3097,3 +3097,159 @@ button {
   background: var(--red);
   color: #fff;
 }
+
+
+/* ───────── Private accounts: PIN prompt, empty state, wallet import ───────── */
+
+.pin-dialog {
+  width: min(360px, calc(100vw - 32px));
+  padding: 24px 20px 18px;
+  text-align: center;
+}
+
+.pin-badge {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+
+.pin-dialog h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-title);
+  font-size: 20px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+}
+
+.confirm.pin-dialog .pin-message {
+  margin: 0 0 18px;
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.pin-field {
+  display: block;
+  width: 100%;
+  height: 54px;
+  padding: 0 14px;
+  border: 1.5px solid transparent;
+  border-radius: var(--r-button);
+  background: var(--fill);
+  font-family: var(--font-number);
+  font-size: 24px;
+  letter-spacing: 0.3em;
+  text-align: center;
+  outline: 0;
+  transition: border-color 0.15s ease;
+}
+
+.pin-field::placeholder {
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  color: var(--label-3);
+}
+
+.pin-field:focus,
+.pin-field:focus-visible {
+  border-color: var(--accent);
+  outline: 0;
+}
+
+.confirm.pin-dialog .pin-hint {
+  margin: 8px 0 18px;
+  color: var(--label-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.private-empty {
+  max-width: 520px;
+  margin: 28px auto 0;
+  text-align: center;
+}
+
+.private-empty .pin-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  margin-bottom: 16px;
+}
+
+.private-empty h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-title);
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+}
+
+.private-empty > p {
+  margin: 0 auto 22px;
+  max-width: 44ch;
+  color: var(--label-2);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.private-empty .group {
+  text-align: left;
+}
+
+.private-empty .cell {
+  width: 100%;
+  text-align: left;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.private-empty .row-title,
+.private-empty .row-sub {
+  display: block;
+}
+
+.private-empty > .private-empty-note {
+  max-width: 52ch;
+  font-size: 13px;
+  margin-top: -8px;
+}
+
+.import-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.import-actions .btn {
+  min-height: 46px;
+  font-size: 16px;
+  padding: 0 12px;
+}
+
+.import-note {
+  margin: 0 4px 22px;
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.import-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -10px 4px 14px;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+}

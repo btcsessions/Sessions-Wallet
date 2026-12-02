@@ -97,11 +97,18 @@ pub fn multisig(threshold: u8, keys: &[String]) -> Result<DescriptorPair> {
 ///   Specter format). SLIP-132 `zpub`/`ypub` keys are accepted; the script
 ///   type comes from the key prefix or the BIP44/49/84/86 path,
 /// * a wallet-export JSON (`{"descriptor": …}` from Sparrow/Specter, or the
-///   Coldcard/Passport generic export with `bip84` etc. sections).
+///   Coldcard/Passport generic export with `bip84` etc. sections),
+/// * a multisig wallet, to watch: its descriptor (Sparrow, Nunchuk, Bitcoin
+///   Core; keys may end in `/<0;1>/*`, `/0/*`, `/**` or nothing), a BSMS
+///   file, a Coldcard multisig setup file (`Policy: 2 of 3` …), or a
+///   Caravan/Unchained wallet configuration.
 pub fn import(input: &str, network: Network) -> Result<DescriptorPair> {
     let trimmed = input.trim();
     if trimmed.starts_with('{') {
         return import(&from_json(trimmed)?, network);
+    }
+    if let Some(d) = multisig_file(trimmed)? {
+        return import(&d, network);
     }
     let s: String = trimmed.split_whitespace().collect();
     // Drop a trailing checksum; miniscript recomputes it.
@@ -109,7 +116,7 @@ pub fn import(input: &str, network: Network) -> Result<DescriptorPair> {
         Some((d, sum)) if sum.len() == 8 => d.to_string(),
         _ => s,
     };
-    let s = normalize_keys(&s)?;
+    let s = with_branches(&normalize_keys(&s)?);
 
     let pair = if s.contains('(') {
         if s.contains("<0;1>") {
@@ -148,6 +155,92 @@ pub fn import(input: &str, network: Network) -> Result<DescriptorPair> {
     validate(&pair)?;
     check_network(&pair, network)?;
     Ok(pair)
+}
+
+/// Give a multisig descriptor's keys their receive/change branches where
+/// the export left them implied: `/**` (BSMS), or nothing at all.
+fn with_branches(s: &str) -> String {
+    let s = s.replace("/**", "/<0;1>/*");
+    if !s.contains("multi(") || s.contains("/*") {
+        return s;
+    }
+    let mut out = String::with_capacity(s.len() + 64);
+    let mut rest = s.as_str();
+    while let Some(i) = ["xpub", "tpub"].iter().filter_map(|p| rest.find(p)).min() {
+        let end = rest[i..]
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .map_or(rest.len(), |e| i + e);
+        out.push_str(&rest[..end]);
+        if matches!(rest[end..].chars().next(), Some(',' | ')')) {
+            out.push_str("/<0;1>/*");
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `wsh(sortedmulti(m,keys…))` in the script type a file names.
+fn multisig_descriptor(format: &str, m: usize, keys: &[String]) -> Result<String> {
+    if keys.len() < 2 || m == 0 || m > keys.len() {
+        return Err(Error::Invalid("that multisig file doesn't add up (M of N and its keys)".into()));
+    }
+    let inner = format!("sortedmulti({m},{})", keys.join(","));
+    match format.to_ascii_uppercase().replace('_', "-").as_str() {
+        "P2WSH" => Ok(format!("wsh({inner})")),
+        "P2SH-P2WSH" | "P2WSH-P2SH" => Ok(format!("sh(wsh({inner}))")),
+        "P2SH" => Ok(format!("sh({inner})")),
+        other => Err(Error::Unsupported(format!("import a {other} multisig"))),
+    }
+}
+
+/// A multisig wallet file that isn't a plain descriptor: BSMS (the
+/// descriptor is its second line) or Coldcard's setup file.
+fn multisig_file(text: &str) -> Result<Option<String>> {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.first().is_some_and(|l| l.starts_with("BSMS")) {
+        return lines
+            .get(1)
+            .map(|d| Some(d.to_string()))
+            .ok_or_else(|| Error::Invalid("that BSMS file has no descriptor".into()));
+    }
+    let field = |l: &str, name: &str| {
+        l.split_once(':')
+            .filter(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.trim().to_string())
+    };
+    let Some(policy) = lines.iter().find_map(|l| field(l, "Policy")) else {
+        return Ok(None);
+    };
+    let m: usize = policy
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| Error::Invalid("couldn't read the multisig file's Policy line".into()))?;
+    let mut format = "P2SH".to_string(); // Coldcard's default when it's left out
+    let mut derivation = String::new();
+    let mut keys = Vec::new();
+    for l in &lines {
+        if l.starts_with('#') {
+            continue;
+        }
+        if let Some(f) = field(l, "Format") {
+            format = f;
+        } else if let Some(d) = field(l, "Derivation") {
+            derivation = d.trim_start_matches(['m', 'M']).trim_start_matches('/').to_string();
+        } else if let Some((xfp, key)) = l.split_once(':') {
+            let (xfp, key) = (xfp.trim(), key.trim());
+            if xfp.len() == 8 && xfp.chars().all(|c| c.is_ascii_hexdigit()) && key.len() > 100 {
+                let origin = if derivation.is_empty() {
+                    xfp.to_lowercase()
+                } else {
+                    format!("{}/{derivation}", xfp.to_lowercase())
+                };
+                keys.push(format!("[{origin}]{key}/<0;1>/*"));
+            }
+        }
+    }
+    multisig_descriptor(&format, m, &keys).map(Some)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -242,6 +335,33 @@ fn from_json(s: &str) -> Result<String> {
         .map_err(|e| Error::Invalid(format!("unreadable wallet file: {e}")))?;
     if let Some(d) = v.get("descriptor").and_then(|d| d.as_str()) {
         return Ok(d.to_string());
+    }
+    // Caravan / Unchained wallet configuration.
+    if let Some(keys) = v.get("extendedPublicKeys").and_then(|k| k.as_array()) {
+        let m = v
+            .pointer("/quorum/requiredSigners")
+            .and_then(|m| m.as_u64())
+            .ok_or_else(|| Error::Invalid("this wallet file has no quorum".into()))?;
+        let format = v.get("addressType").and_then(|a| a.as_str()).unwrap_or("P2WSH");
+        let keys: Vec<String> = keys
+            .iter()
+            .filter_map(|k| {
+                let xpub = k.get("xpub")?.as_str()?;
+                let xfp = k.get("xfp").and_then(|x| x.as_str()).unwrap_or("00000000").to_lowercase();
+                let path = k
+                    .get("bip32Path")
+                    .and_then(|p| p.as_str())
+                    .unwrap_or("")
+                    .trim_start_matches(['m', 'M'])
+                    .trim_start_matches('/');
+                Some(if path.is_empty() || path.contains("Unknown") {
+                    format!("[{xfp}]{xpub}/<0;1>/*")
+                } else {
+                    format!("[{xfp}/{path}]{xpub}/<0;1>/*")
+                })
+            })
+            .collect();
+        return multisig_descriptor(format, m as usize, &keys);
     }
     // Coldcard / Passport / Keystone "generic JSON".
     let xfp = v
@@ -426,6 +546,66 @@ mod tests {
         assert!(p1.external.starts_with("wsh(sortedmulti(2,"));
         assert!(multisig(4, std::slice::from_ref(&a)).is_err());
         assert!(multisig(1, &[a.clone(), a]).is_err());
+    }
+
+    /// A multisig wallet, to watch, in every shape coordinators export it.
+    #[test]
+    fn import_multisig_wallets_in_every_export_format() {
+        let m = master();
+        let keys: Vec<String> = (0..3)
+            .map(|i| key_expression(&m, &format!("m/48'/0'/{i}'/2'")).unwrap())
+            .collect();
+        let multipath = format!(
+            "wsh(sortedmulti(2,{}))",
+            keys.iter().map(|k| format!("{k}/<0;1>/*")).collect::<Vec<_>>().join(",")
+        );
+        let want = import(&multipath, Network::Bitcoin).unwrap();
+        assert!(want.external.starts_with("wsh(sortedmulti(2,[73c5da0a/48'/0'/0'/2']xpub"));
+        assert!(want.external.contains("/0/*") && want.internal.contains("/1/*") && !want.internal.contains("/0/*"));
+        // (The same wallet, whichever way its hardened steps are written.)
+        let same = |text: &str| assert!(same_account(&import(text, Network::Bitcoin).unwrap(), &want), "{text}");
+
+        // Receive branch only, h for hardened, a checksum, line breaks.
+        same(&multipath.replace("<0;1>", "0"));
+        same(&multipath.replace('\'', "h"));
+        same(&format!("{multipath}#abcdefgh"));
+        same(&multipath.replace(",[", ",\n  ["));
+        // BSMS (Nunchuk, Coldcard), and bare keys.
+        let bsms = multipath.replace("/<0;1>/*", "/**");
+        same(&format!("BSMS 1.0\n{bsms}#abcdefgh\n/0/*,/1/*\nbc1qexample"));
+        same(&multipath.replace("/<0;1>/*", ""));
+        // Sparrow / Specter wallet file.
+        same(&serde_json::json!({ "label": "Family", "descriptor": multipath }).to_string());
+        // Coldcard multisig setup file: one derivation for all, or one each.
+        let split = |k: &String| {
+            let (origin, xpub) = k.trim_start_matches('[').split_once(']').unwrap();
+            let (xfp, path) = origin.split_once('/').unwrap();
+            (xfp.to_uppercase(), path.to_string(), xpub.to_string())
+        };
+        let mut cc = "# Coldcard Multisig setup file\nName: Family\nPolicy: 2 of 3\nFormat: P2WSH\n\n".to_string();
+        for k in &keys {
+            let (xfp, path, xpub) = split(k);
+            cc.push_str(&format!("Derivation: m/{path}\n{xfp}: {xpub}\n\n"));
+        }
+        same(&cc);
+        // Caravan / Unchained.
+        let caravan = serde_json::json!({
+            "name": "Family",
+            "addressType": "P2WSH",
+            "network": "mainnet",
+            "quorum": { "requiredSigners": 2, "totalSigners": 3 },
+            "extendedPublicKeys": keys.iter().map(|k| {
+                let (xfp, path, xpub) = split(k);
+                serde_json::json!({ "name": "k", "bip32Path": format!("m/{path}"), "xpub": xpub, "xfp": xfp })
+            }).collect::<Vec<_>>(),
+        });
+        same(&caravan.to_string());
+
+        // Wrapped segwit, and nonsense.
+        let wrapped = import(&cc.replace("P2WSH", "P2SH-P2WSH"), Network::Bitcoin).unwrap();
+        assert!(wrapped.external.starts_with("sh(wsh(sortedmulti(2,"));
+        assert!(import(&cc.replace("2 of 3", "4 of 3"), Network::Bitcoin).is_err());
+        assert!(import("Policy: 2 of 3\nFormat: P2WSH", Network::Bitcoin).is_err());
     }
 
     #[test]

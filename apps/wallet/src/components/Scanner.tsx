@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import QrScanner from "qr-scanner";
 import { Icon } from "./Icon";
 import type { UrCollector } from "../hw/ur";
+import type { BbqrCollector } from "../hw/bbqr";
 
 export type ScanResult = { kind: "text"; text: string } | { kind: "ur"; type: string; cbor: Uint8Array };
 
@@ -28,6 +29,7 @@ export function Scanner({
   const [progress, setProgress] = useState<number | null>(null);
   const done = useRef(false);
   const collector = useRef<UrCollector | null>(null);
+  const bbqr = useRef<BbqrCollector | null>(null);
   const handler = useRef(onResult);
   handler.current = onResult;
 
@@ -47,6 +49,27 @@ export function Scanner({
         finish({ kind: "ur", type, cbor: new Uint8Array(cbor) });
       } catch (e) {
         collector.current = null;
+        setProgress(null);
+        setError(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
+    // BBQr (Coldcard Q, Sparrow, Nunchuk): a file over several codes.
+    if (/^B\$[H2Z][A-Z][0-9A-Z]{4}/.test(text.trim())) {
+      if (!bbqr.current) {
+        const { BbqrCollector } = await import("../hw/bbqr");
+        bbqr.current ??= new BbqrCollector();
+      }
+      try {
+        const p = bbqr.current.receive(text);
+        if (!p) return;
+        setProgress(p.progress);
+        if (!p.done || done.current) return;
+        const { bbqrText } = await import("../hw/bbqr");
+        const file = await bbqr.current.result();
+        finish({ kind: "text", text: bbqrText(file) });
+      } catch (e) {
+        bbqr.current = null;
         setProgress(null);
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -113,7 +136,7 @@ export function Scanner({
     if (!f) return;
     try {
       const r = await QrScanner.scanImage(f, { returnDetailedScanResult: true });
-      if (/^ur:/i.test(r.data) && !/^ur:[^/]+\/[^/]+$/i.test(r.data)) {
+      if ((/^ur:/i.test(r.data) && !/^ur:[^/]+\/[^/]+$/i.test(r.data)) || (/^B\$[H2Z][A-Z][0-9A-Z]{4}/.test(r.data) && !/^B\$[H2Z][A-Z]01/.test(r.data))) {
         setError("That's one frame of an animated code. Scan it with the camera instead.");
         return;
       }
@@ -205,10 +228,26 @@ export async function scanText(r: ScanResult): Promise<string> {
 }
 
 /**
- * A wallet export from a scan: a single-sig descriptor, or one multisig
- * cosigner key (`[fp/48h/…/2h]xpub`), from plain text or a UR.
+ * A wallet export from a scan: a single-sig descriptor, a wallet to watch
+ * (single-sig, or a whole multisig wallet), or one multisig cosigner key
+ * (`[fp/48h/…/2h]xpub`), from plain text or a UR.
  */
-export async function scanKey(r: ScanResult, want: "single" | "multisig"): Promise<string> {
+export async function scanKey(r: ScanResult, want: "single" | "watch" | "multisig"): Promise<string> {
+  if (want === "watch") {
+    if (r.kind === "text") return r.text;
+    const ur = await import("../hw/ur");
+    const { Buffer } = await import("buffer");
+    if (r.type === "bytes") return ur.textFromUr(r.type, r.cbor);
+    // A whole multisig wallet (Sparrow, Nunchuk, Keystone), else single-sig.
+    if (r.type === "crypto-output" || r.type === "output-descriptor") {
+      try {
+        return ur.multisigDescriptorFromUr(r.type, r.cbor);
+      } catch (e) {
+        if (r.type === "output-descriptor") throw e;
+      }
+    }
+    return ur.descriptorFromUr(r.type, Buffer.from(r.cbor));
+  }
   if (want === "single") {
     if (r.kind === "text") return r.text;
     const { descriptorFromUr } = await import("../hw/ur");

@@ -750,6 +750,37 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len() as usize, SLOTS * SLOT_BYTES);
     }
 
+    /// How many 2-of-3 multisig wallets fit under one PIN.
+    #[test]
+    fn several_multisig_wallets_fit_under_one_pin() {
+        let mut block = Block::random();
+        let k = key("123456");
+        let xpub = || {
+            let mut r = [0u8; 78];
+            rand::thread_rng().fill_bytes(&mut r);
+            format!("xpub{}", bdk_base58(&r))
+        };
+        let wallets: Vec<_> = (0..4)
+            .map(|i| {
+                let keys: Vec<String> = (0..3).map(|j| format!("[0f05694{j}/48'/0'/0'/2']{}", xpub())).collect();
+                let d = |b: u8| format!("wsh(sortedmulti(2,{}))", keys.iter().map(|k| format!("{k}/{b}/*")).collect::<Vec<_>>().join(","));
+                AccountSpec::WatchOnly {
+                    id: private_id("watch"),
+                    name: format!("Family vault {i}"),
+                    descriptors: rail_onchain::DescriptorPair { external: d(0), internal: d(1) },
+                }
+            })
+            .collect();
+        block.seal(0, &k, &set(wallets)).unwrap();
+        assert_eq!(block.open(&k).unwrap().1.accounts.len(), 4);
+    }
+
+    /// Random base58, as incompressible as a real extended key.
+    fn bdk_base58(bytes: &[u8]) -> String {
+        const A: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+        bytes.iter().chain(bytes.iter().rev()).take(107).map(|b| A[*b as usize % 58] as char).collect()
+    }
+
     #[test]
     fn too_many_accounts_are_refused_not_truncated() {
         let mut block = Block::random();
@@ -856,6 +887,22 @@ mod tests {
         for needle in ["Deep cold", XPUB, id.0.as_str()] {
             assert_eq!(files_with(dir.path(), needle), Vec::<String>::new(), "{needle}");
         }
+        // A multisig wallet can be watched privately too (2-of-3 here).
+        let m = sessions_core::keystore::Seed::from_phrase(PHRASE).unwrap().master_xpriv(sessions_core::Network::Bitcoin).unwrap();
+        let keys: Vec<String> = (0..3)
+            .map(|i| format!("{}/<0;1>/*", rail_onchain::descriptors::key_expression(&m, &format!("m/48'/0'/{i}'/2'")).unwrap()))
+            .collect();
+        let multi = rail_onchain::descriptors::import(&format!("wsh(sortedmulti(2,{}))", keys.join(",")), sessions_core::Network::Bitcoin).unwrap();
+        let vault = s
+            .private_add(AccountSpec::WatchOnly { id: private_id("watch"), name: "Family vault".into(), descriptors: multi })
+            .await
+            .unwrap();
+        let v = s.private_view().await.unwrap();
+        assert_eq!(v.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Deep cold", "Family vault"]);
+        assert!(matches!(v.accounts[1].custody, sessions_core::Custody::WatchOnly));
+        assert_eq!(files_with(dir.path(), "Family vault"), Vec::<String>::new());
+        s.private_remove(&vault).await.unwrap();
+
         // Hot accounts can't be private.
         assert!(s
             .private_add(AccountSpec::Savings { id: "savings".into(), name: "x".into(), account_index: 0, payjoin_receive: false })

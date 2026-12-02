@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "./Icon";
 
 /**
  * Ask for the private PIN. Digits, typed blind, never a fingerprint or face:
@@ -44,7 +45,7 @@ export function PinHost() {
     <>
       <div className="sheet-scrim confirm-scrim" onClick={() => answer(null)} />
       <form
-        className="confirm"
+        className="confirm pin-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={ask.title}
@@ -54,24 +55,27 @@ export function PinHost() {
         }}
         onKeyDown={(e) => e.key === "Escape" && answer(null)}
       >
-        <p style={{ fontWeight: 700, marginBottom: 6 }}>{ask.title}</p>
-        <p style={{ color: "var(--label-2)", fontSize: 14 }}>{ask.message}</p>
-        <div className="group" style={{ marginBottom: 16 }}>
-          <div className="cell">
+        <span className="pin-badge" aria-hidden>
+          <Icon name="lock" size={22} stroke={1.9} />
+        </span>
+        <h2>{ask.title}</h2>
+        <p className="pin-message">{ask.message}</p>
         <input
           ref={input}
-          style={{ letterSpacing: pin ? 4 : undefined }}
+          className="pin-field"
           type="password"
           inputMode="numeric"
           pattern="[0-9]*"
           autoComplete="off"
           aria-label="Private PIN"
-          placeholder={`${MIN_PIN} digits or more`}
+          aria-describedby="pin-hint"
+          placeholder="PIN"
           value={pin}
           onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 32))}
         />
-          </div>
-        </div>
+        <p className="pin-hint" id="pin-hint">
+          {pin.length === 0 ? `Digits only, ${MIN_PIN} or more` : pin.length < MIN_PIN ? `${MIN_PIN - pin.length} more to go` : `${pin.length} digits`}
+        </p>
         <div className="confirm-actions">
           <button type="button" className="btn" onClick={() => answer(null)}>
             Cancel

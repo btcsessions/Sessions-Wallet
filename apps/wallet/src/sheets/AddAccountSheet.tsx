@@ -30,6 +30,17 @@ const MODULE_FOR: Record<Kind, string> = {
   savings: "savings",
 };
 
+/** What a pasted or scanned wallet export looks like, in a few words. */
+function describeImport(text: string): string | null {
+  const t = text.trim();
+  if (t.length < 20) return null;
+  const keys = (t.match(/[xtyzuvYZUV]pub[1-9A-HJ-NP-Za-km-z]{90,}/g) ?? []).length;
+  const multi = /multi(?:_a)?\((\d+),/.exec(t) ?? /Policy:\s*(\d+)\s+of/i.exec(t) ?? /"requiredSigners"\s*:\s*(\d+)/.exec(t);
+  if (multi && keys >= 2) return `Multisig wallet, ${multi[1]} of ${keys} keys`;
+  if (keys === 1) return "Single-key wallet";
+  return null;
+}
+
 export function AddAccountSheet({ kind }: { kind: Kind }) {
   const { addModule, refresh, notify, close } = useWallet();
   const [busy, run] = useBusy();
@@ -64,6 +75,17 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
       : kind === "multisig"
         ? cosigners.every((c) => c.trim().startsWith("[")) && threshold >= 1 && threshold <= total
         : descriptor.trim().length > 20);
+
+  const paste = async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) setDescriptor(text);
+      else notify("error", "There's nothing to paste");
+    } catch {
+      notify("error", "Couldn't read the clipboard. Paste into the box instead.");
+    }
+  };
+  const summary = describeImport(descriptor);
 
   const create = () =>
     run(async () => {
@@ -146,23 +168,41 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
               <textarea
                 value={descriptor}
                 onChange={(e) => setDescriptor(e.target.value)}
-                placeholder="wpkh([a1b2c3d4/84'/0'/0']xpub…/<0;1>/*)"
+                placeholder={kind === "watchOnly" ? "Descriptor, xpub or multisig wallet file" : "wpkh([a1b2c3d4/84'/0'/0']xpub…)"}
+                rows={4}
                 spellCheck={false}
                 autoCapitalize="off"
               />
             </label>
           </div>
-          <div style={{ display: "flex", gap: 10, marginBottom: 8 }}>
+          {summary && (
+            <p className="import-summary" role="status">
+              <Icon name="check" size={14} stroke={2.6} />
+              {summary}
+            </p>
+          )}
+          <div className="import-actions">
             <ScanButton
-              title="Scan wallet export"
+              className="btn"
+              label="Scan QR code"
+              title={kind === "watchOnly" ? "Scan wallet export" : "Scan account export"}
+              hint="Point the camera at the code. Animated codes are read frame by frame."
               onResult={(r) =>
-                scanKey(r, "single")
+                scanKey(r, kind === "watchOnly" ? "watch" : "single")
                   .then(setDescriptor)
                   .catch((e) => notify("error", errorText(e)))
               }
             />
+            <button className="btn" onClick={paste}>
+              <Icon name="copy" size={16} />
+              Paste
+            </button>
           </div>
-          <p className="group-note">Paste or scan a descriptor or a [fingerprint/path]xpub. This account can see the balance but can't spend.</p>
+          <p className="import-note">
+            {kind === "watchOnly"
+              ? "Use what your wallet exports: a descriptor, an xpub with its [fingerprint/path], or a whole multisig wallet from Sparrow, Nunchuk, Coldcard or Caravan. This account sees the balance but can't spend."
+              : "Paste or scan a descriptor or a [fingerprint/path]xpub. This account can see the balance but can't spend."}
+          </p>
         </>
       )}
 
@@ -239,7 +279,7 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
       )}
 
       <button className="btn primary block" disabled={!valid || busy} onClick={create}>
-        {busy ? "Adding…" : `Add ${TITLES[kind].replace(/^(New|Add) /, "").toLowerCase()}`}
+        {busy ? "Adding…" : kind === "watchOnly" ? "Watch this wallet" : `Add ${TITLES[kind].replace(/^(New|Add) /, "").toLowerCase()}`}
       </button>
     </Sheet>
   );

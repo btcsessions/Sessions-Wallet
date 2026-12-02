@@ -220,26 +220,40 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
       </div>
       <h1 className="large-title">{title}</h1>
       {inPrivate && accounts.length === 0 && (
-        <>
-          <p className="empty" style={{ margin: "28px 0 18px" }}>
-            No private accounts set up yet.
-          </p>
-          <p className="notice">
-            A private account stays out of your balance, your activity and every list in the wallet. It only shows here, after its PIN. Hardware and watch-only accounts can be private, so a forgotten PIN never costs you bitcoin. To make an account you already have private, open it and choose Make private under Wallet details.
+        <section className="private-empty">
+          <span className="pin-badge" aria-hidden>
+            <Icon name="lock" size={24} stroke={1.9} />
+          </span>
+          <h2>No private accounts set up yet.</h2>
+          <p>
+            A private account stays out of your balance, your activity and every list in the wallet. It only shows here, after its PIN.
           </p>
           <div className="group">
             <button className="cell" onClick={() => open({ name: "add-account", kind: "hardware" })}>
-              <Icon name="device" size={18} />
-              <span className="grow">Add a hardware wallet</span>
+              <span className="row-icon">
+                <Icon name="device" size={18} />
+              </span>
+              <span className="grow">
+                <span className="row-title">Add a hardware wallet</span>
+                <span className="row-sub">Trezor, Ledger, Coldcard, Jade and others</span>
+              </span>
               <Icon name="chevron" size={16} />
             </button>
             <button className="cell" onClick={() => open({ name: "add-account", kind: "watchOnly" })}>
-              <Icon name="eye" size={18} />
-              <span className="grow">Add a watch-only account</span>
+              <span className="row-icon">
+                <Icon name="eye" size={18} />
+              </span>
+              <span className="grow">
+                <span className="row-title">Watch a wallet</span>
+                <span className="row-sub">A descriptor, an xpub or a multisig wallet</span>
+              </span>
               <Icon name="chevron" size={16} />
             </button>
           </div>
-        </>
+          <p className="private-empty-note">
+            Only hardware and watch-only accounts can be private, so a forgotten PIN never costs you bitcoin. To move an account you already have, open it and choose Make private under Wallet details.
+          </p>
+        </section>
       )}
       {!inPrivate && unavailable.map((u) => (
         <p className="notice" key={u.id} role="status">
