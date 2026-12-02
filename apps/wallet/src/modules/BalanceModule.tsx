@@ -1,5 +1,5 @@
 import { useWallet } from "../state/store";
-import { accountColor, amountParts, formatFiat, formatSats, held } from "../format";
+import { accountColor, amountParts, balanceText, formatFiat, formatSats, held } from "../format";
 import { PendingClock } from "../components/PendingClock";
 import type { ModuleProps } from "./catalog";
 import { activeAccounts } from "./AccountModule";
@@ -30,7 +30,7 @@ export function BalanceModule({ module }: ModuleProps) {
       </button>
         <PendingClock sats={incoming} size={18} />
       </div>
-      <div className="balance-sub num">{unit === "fiat" ? `${formatSats(total)} sats` : formatFiat(total, price, currency)}</div>
+      <div className="balance-sub num">{balanceText(unit === "fiat" ? `${formatSats(total)} sats` : formatFiat(total, price, currency))}</div>
 
       {/* Colour bar on every size; the named breakdown when there's room. */}
       <div className="split" role="img" aria-label="Where your balance sits, by account" style={large ? undefined : { margin: "14px 0 0" }}>

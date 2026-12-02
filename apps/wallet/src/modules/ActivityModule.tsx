@@ -1,6 +1,6 @@
 import { Icon } from "../components/Icon";
 import { useWallet } from "../state/store";
-import { METHOD_LABEL, relativeTime, signed } from "../format";
+import { balanceText, METHOD_LABEL, relativeTime, signed } from "../format";
 import type { Payment } from "../api/types";
 import type { ModuleProps } from "./catalog";
 
@@ -28,7 +28,7 @@ export function ActivityRow({ p, back }: { p: Payment; back?: string }) {
       </span>
       {/* Sends show what left the wallet: amount plus fee. */}
       <span className={`row-amount num ${p.direction === "incoming" ? "in" : ""}`}>
-        {signed(p.direction === "outgoing" ? p.amountSat + p.feeSat : p.amountSat, p.direction)}
+        {balanceText(signed(p.direction === "outgoing" ? p.amountSat + p.feeSat : p.amountSat, p.direction))}
       </span>
       </button>
     </li>

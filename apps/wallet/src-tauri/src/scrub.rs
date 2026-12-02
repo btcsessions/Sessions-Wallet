@@ -17,6 +17,23 @@ fn sensitive_value(v: &str) -> bool {
         || (t.len() >= 40 && t.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// Ids of private accounts that are open: log lines that name one aren't
+/// kept at all.
+static QUIET: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+pub fn set_quiet(ids: Vec<String>) {
+    *QUIET.write().unwrap_or_else(|e| e.into_inner()) = ids;
+}
+
+/// Whether `line` may be kept.
+pub fn keep(line: &str) -> bool {
+    !QUIET
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|id| line.contains(id.as_str()))
+}
+
 pub fn scrub(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     for (i, word) in line.split(' ').enumerate() {

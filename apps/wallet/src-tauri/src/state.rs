@@ -43,6 +43,20 @@ impl Paths {
     fn onchain(&self, id: &AccountId) -> PathBuf {
         self.root.join("onchain").join(format!("{id}.db"))
     }
+    /// Everything an on-chain account keeps on disk.
+    pub fn onchain_files(&self, id: &AccountId) -> Vec<PathBuf> {
+        let db = self.onchain(id);
+        vec![
+            db.with_extension("scanned"),
+            db.with_extension("labels.json"),
+            db,
+        ]
+    }
+    /// The block that holds private accounts, if any (see `hidden`). Every
+    /// wallet has one.
+    pub fn hidden(&self) -> PathBuf {
+        self.root.join("block.bin")
+    }
     /// An on-chain account's labels and frozen coins (BIP329 JSON), as
     /// `rail_onchain` keeps them next to its database.
     pub fn labels(&self, id: &AccountId) -> PathBuf {
@@ -79,6 +93,8 @@ pub struct Unlocked {
     pub monitor: Option<Monitor>,
     /// Nostr Wallet Connect, while any app is connected.
     pub nwc: Option<crate::nwc::Handle>,
+    /// Private accounts, while a PIN is entered (see `hidden`).
+    pub hidden: Option<crate::hidden::Session>,
 }
 
 impl Unlocked {
@@ -419,7 +435,14 @@ impl AppState {
             unavailable,
             monitor,
             nwc: None,
+            hidden: None,
         });
+        crate::scrub::set_quiet(Vec::new());
+        // Every wallet has the block; rewriting it at each unlock keeps its
+        // timestamp from saying anything.
+        if let Err(e) = crate::hidden::Block::load(&self.paths.hidden()) {
+            tracing::warn!("block: {e}");
+        }
         if self.notify.is_some() {
             if let Some(u) = self.inner.lock().await.as_mut() {
                 crate::nwc::sync_service(u, self.nwc_store());
@@ -469,6 +492,28 @@ impl AppState {
         master: &rail_onchain::Xpriv,
         cfg: &Config,
     ) -> Result<Opened> {
+        self.open_account_in(spec, seed, master, cfg, false).await
+    }
+
+    /// Open a private account: in memory only, nothing on disk.
+    pub(crate) async fn open_private(
+        &self,
+        spec: &AccountSpec,
+        seed: &Seed,
+        master: &rail_onchain::Xpriv,
+        cfg: &Config,
+    ) -> Result<Opened> {
+        self.open_account_in(spec, seed, master, cfg, true).await
+    }
+
+    async fn open_account_in(
+        &self,
+        spec: &AccountSpec,
+        seed: &Seed,
+        master: &rail_onchain::Xpriv,
+        cfg: &Config,
+        memory: bool,
+    ) -> Result<Opened> {
         let (group, account_index) = (spec.group(), spec.account_index());
         let onchain = |id: &AccountId,
                        name: &str,
@@ -481,14 +526,14 @@ impl AppState {
                 id: id.clone(),
                 name: name.to_string(),
                 network: cfg.network,
-                db_path: self.paths.onchain(id),
+                db_path: if memory { PathBuf::new() } else { self.paths.onchain(id) },
                 esplora_url: cfg.esplora_url.clone(),
                 electrum_url: cfg.electrum_url.clone(),
                 descriptors,
                 custody,
                 signer,
                 payjoin_receive,
-                payjoin_dir: Some(self.paths.root.join("payjoin").join(&id.0)),
+                payjoin_dir: (!memory).then(|| self.paths.root.join("payjoin").join(&id.0)),
                 group: group.clone(),
                 account_index,
             })?;
@@ -711,8 +756,10 @@ impl AppState {
         // A change still waiting goes out now; the keys go with the lock.
         crate::backup::flush_on_lock(self).await;
         self.backup.locked();
-        // Dropping Unlocked drops the seed and all rails.
+        // Dropping Unlocked drops the seed and all rails (private accounts
+        // with it).
         *self.inner.lock().await = None;
+        crate::scrub::set_quiet(Vec::new());
         self.screen_locked
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.alerts.reset();
@@ -798,7 +845,7 @@ fn watch_deposits(
     });
 }
 
-enum Opened {
+pub(crate) enum Opened {
     Onchain(Arc<OnchainAccount>),
     Spark(Arc<SparkAccount>),
     Ecash(Arc<EcashAccount>),

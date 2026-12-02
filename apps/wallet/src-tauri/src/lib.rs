@@ -19,6 +19,7 @@ mod multisig_hw;
 mod desktop;
 mod group;
 mod group_join;
+mod hidden;
 mod node;
 mod nostr_id;
 mod nwc;
@@ -160,6 +161,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::status,
+            commands::private_open,
+            commands::private_close,
+            commands::private_view,
+            commands::private_confirm,
+            commands::private_activity,
+            commands::make_account_private,
+            commands::make_account_public,
             commands::create_wallet,
             commands::restore_wallet,
             commands::unlock,

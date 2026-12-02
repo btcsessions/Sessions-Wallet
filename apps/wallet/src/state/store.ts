@@ -1,5 +1,6 @@
 import { applyTheme, THEMES, type Appearance, type ThemeId } from "../theme";
 import { adoptAccounts } from "../modules/adopt";
+import { setBalancesHidden } from "../format";
 import { create } from "zustand";
 import { api } from "../api";
 import type { AccountInfo, InstalledModule, Layout, Payment, SpendStyle, WalletStatus } from "../api/types";
@@ -42,6 +43,18 @@ interface State {
   bootError: string | null;
   accounts: AccountInfo[];
   activity: Payment[];
+  /**
+   * The private accounts are on screen (a private PIN was entered): then
+   * `accounts` and `activity` are theirs alone, and the wallet's own stay
+   * out of sight until they're closed. Never both at once, so private
+   * accounts can't turn up in a total, a picker or the activity list.
+   */
+  privateOpen: boolean;
+  enterPrivate(pin: string): Promise<void>;
+  leavePrivate(): Promise<void>;
+  /** Show balances and activity amounts as dots (this device only). */
+  hideBalances: boolean;
+  setHideBalances(v: boolean): void;
   layout: Layout | null;
   unit: Unit;
   /** The fiat currency shown right now (and under amounts). One of `currencies`. */
@@ -159,6 +172,8 @@ let unlisten: (() => void) | null = null;
 
 export const useWallet = create<State>((set, get) => {
   async function persistLayout(layout: Layout) {
+    // Nothing about private accounts is ever written to the home screen.
+    if (get().privateOpen) return;
     set({ layout });
     await (await api()).saveLayout(layout);
   }
@@ -168,6 +183,8 @@ export const useWallet = create<State>((set, get) => {
     bootError: null,
     accounts: [],
     activity: [],
+    privateOpen: false,
+    hideBalances: (setBalancesHidden(loadPref("hideBalances", false)), loadPref("hideBalances", false)),
     layout: null,
     unit: loadPref<Unit>("unit", "sats"),
     currency: loadPref("currency", "CAD"),
@@ -216,6 +233,9 @@ export const useWallet = create<State>((set, get) => {
     ecashContact: {},
     synced: Object.fromEntries(SYNCED_KEYS.map((k) => [k, normalize(k, loadPref(k, undefined))])) as unknown as Synced,
     setSynced(key, value) {
+      // With private accounts on screen nothing is saved: a setting could
+      // name one of them, and settings are in the backup.
+      if (get().privateOpen) return;
       savePref(key, value);
       set({ synced: { ...get().synced, [key]: value } });
     },
@@ -281,22 +301,48 @@ export const useWallet = create<State>((set, get) => {
       }
     },
 
+    async enterPrivate(pin) {
+      const view = await (await api()).privateOpen(pin);
+      set({ privateOpen: true, accounts: view.accounts, activity: [], sheet: null, page: { kind: "home" }, editing: false });
+      void get().sync();
+    },
+    async leavePrivate() {
+      await (await api()).privateClose().catch(() => {});
+      if (!get().privateOpen) return;
+      set({ privateOpen: false, accounts: [], activity: [], sheet: null, page: { kind: "home" } });
+      await get().refresh();
+    },
+    setHideBalances(v) {
+      savePref("hideBalances", v);
+      setBalancesHidden(v);
+      set({ hideBalances: v });
+    },
+
     async refresh() {
       const a = await api();
       try {
         const fiats = get().currencies;
+        // Private accounts on screen: show them and nothing else. If the
+        // wallet closed them meanwhile (locked, or restored from the
+        // backup), go back to the wallet's own.
+        const view = get().privateOpen ? await a.privateView() : null;
+        if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], sheet: null });
+        const inPrivate = !!view?.open;
         const [accounts, activity, layout, priceList, unavailable, groupAccounts] = await Promise.all([
-          a.accounts(),
-          a.activity(50),
+          inPrivate ? Promise.resolve(view!.accounts) : a.accounts(),
+          inPrivate ? a.privateActivity(50) : a.activity(50),
           a.layout(),
           Promise.all(fiats.map((c) => a.btcPrice(c).catch(() => null))),
           a.unavailableAccounts().catch(() => []),
           a.groupAccounts().catch(() => [] as string[]),
         ]);
         const prices = Object.fromEntries(fiats.map((c, i) => [c, priceList[i]]));
+        // Closed or opened while this was loading: the next refresh shows it.
+        if (get().privateOpen !== inPrivate) return;
         set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts });
-        // Accounts added on a linked device get a card here too.
-        if (layout) {
+        // Accounts added on a linked device get a card here too (never
+        // private ones: they have no place on the home screen).
+        if (layout && !inPrivate) {
           const adopted = adoptAccounts(accounts, layout, loadPref<string[] | null>("knownAccounts", null));
           savePref("knownAccounts", adopted.known);
           if (adopted.layout) await persistLayout(adopted.layout);
@@ -381,8 +427,9 @@ export const useWallet = create<State>((set, get) => {
       set({ editing });
     },
     open(sheet) {
-      // On the desktop an account is a page beside the sidebar, not a sheet.
-      if (get().desktop && sheet.name === "account") {
+      // On the desktop an account is a page beside the sidebar, not a sheet
+      // (private accounts have no sidebar: theirs is a sheet everywhere).
+      if (get().desktop && sheet.name === "account" && !get().privateOpen) {
         set({ page: { kind: "account", id: sheet.id }, sheet: null, editing: false });
         return;
       }

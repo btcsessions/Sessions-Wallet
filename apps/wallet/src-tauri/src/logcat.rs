@@ -86,7 +86,7 @@ impl Drop for Line {
         while bytes.last() == Some(&b'\n') {
             bytes.pop();
         }
-        if bytes.is_empty() {
+        if bytes.is_empty() || !crate::scrub::keep(&String::from_utf8_lossy(&bytes)) {
             return;
         }
         if let Ok(mut r) = RECENT.lock() {

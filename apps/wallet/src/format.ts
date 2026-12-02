@@ -25,7 +25,19 @@ export function formatFiat(sats: number, price: number | null, currency: string)
   }).format(v);
 }
 
+/** "Hide balances" is on: balances and activity amounts show as dots. */
+let hidden = false;
+export const HIDDEN_AMOUNT = "•••••";
+export function setBalancesHidden(v: boolean) {
+  hidden = v;
+}
+/** A balance or activity amount as text: dots while balances are hidden. */
+export function balanceText(text: string): string {
+  return hidden ? HIDDEN_AMOUNT : text;
+}
+
 export function amountParts(sats: number, unit: Unit, price: number | null, currency: string): { value: string; suffix: string } {
+  if (hidden) return { value: HIDDEN_AMOUNT, suffix: "" };
   switch (unit) {
     case "sats":
       return { value: formatSats(sats), suffix: "sats" };

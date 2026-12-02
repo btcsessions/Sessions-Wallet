@@ -11,6 +11,8 @@ import { Scanner, scanText } from "./components/Scanner";
 import { api } from "./api";
 import { moduleDef } from "./modules/catalog";
 import { useWallet } from "./state/store";
+import { pinPrompt } from "./components/PinPrompt";
+import { errorText } from "./format";
 import { SweepOffers } from "./components/Sweep";
 import { CheckinReminder } from "./components/Checkins";
 
@@ -97,6 +99,21 @@ function Tile({ module, editing }: { module: InstalledModule; editing: boolean }
 
 export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   const { layout, editing, setEditing, reorder, open, sync, syncing, isMock, unavailable, accounts, notify } = useWallet();
+  const hideBalances = useWallet((s) => s.hideBalances);
+  const [opening, setOpening] = useState(false);
+  // The lock is on every wallet's home screen, private accounts or not.
+  const openPrivate = async () => {
+    const pin = await pinPrompt("Private accounts", "Enter your private PIN.");
+    if (pin === null) return;
+    setOpening(true);
+    try {
+      await useWallet.getState().enterPrivate(pin);
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setOpening(false);
+    }
+  };
   const [scanning, setScanning] = useState(false);
   // Choosing a module to add: the tiles hold still behind the sheet.
   const sheetOpen = useWallet((s) => s.sheet !== null);
@@ -157,6 +174,16 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
           </button>
         )}
         <div className="topbar-actions">
+          {!editing && (
+            <button className="icon-button" aria-label={hideBalances ? "Show balances" : "Hide balances"} aria-pressed={hideBalances} onClick={() => useWallet.getState().setHideBalances(!hideBalances)}>
+              <Icon name={hideBalances ? "eye-off" : "eye"} size={20} stroke={1.8} />
+            </button>
+          )}
+          {!editing && (
+            <button className="icon-button" aria-label="Private accounts" onClick={() => void openPrivate()} disabled={opening}>
+              <Icon name="lock" size={20} stroke={1.8} />
+            </button>
+          )}
           {!editing && (
             <button className="icon-button" aria-label="Scan a QR code" onClick={() => setScanning(true)}>
               <Icon name="scan" size={20} stroke={1.8} />

@@ -51,7 +51,31 @@ const RAIL: &str = "on-chain";
 /// File header for the wallet database. Never change once shipped.
 const DB_MAGIC: &[u8] = b"sessions-wallet-onchain-v1";
 
-type Db = Store<ChangeSet>;
+/// Where an account keeps what it has learned from the chain: a file, or
+/// nowhere (memory only: nothing about the account is ever written to disk,
+/// and it's scanned afresh each time it's opened).
+enum Db {
+    File(Box<Store<ChangeSet>>),
+    Memory,
+}
+
+impl bdk_wallet::WalletPersister for Db {
+    type Error = String;
+
+    fn initialize(db: &mut Self) -> std::result::Result<ChangeSet, String> {
+        match db {
+            Db::File(s) => s.dump().map(Option::unwrap_or_default).map_err(|e| e.to_string()),
+            Db::Memory => Ok(ChangeSet::default()),
+        }
+    }
+
+    fn persist(db: &mut Self, changeset: &ChangeSet) -> std::result::Result<(), String> {
+        match db {
+            Db::File(s) => s.append(changeset).map_err(|e| e.to_string()),
+            Db::Memory => Ok(()),
+        }
+    }
+}
 
 /// How long [`Rail::receive`] waits for a new account's first scan of its
 /// receive addresses, so it doesn't hand out an address that was already
@@ -78,6 +102,8 @@ pub struct OnchainConfig {
     pub id: AccountId,
     pub name: String,
     pub network: Network,
+    /// The account's database file. Empty: keep everything in memory and
+    /// write nothing to disk (no database, labels file or payjoin sessions).
     pub db_path: PathBuf,
     /// Esplora base URL. Point this at your own node (Umbrel, Start9) for privacy.
     pub esplora_url: Option<String>,
@@ -175,12 +201,20 @@ fn err(e: impl std::fmt::Display) -> Error {
 impl OnchainAccount {
     pub fn open(cfg: OnchainConfig) -> Result<Self> {
         descriptors::validate(&cfg.descriptors)?;
-        if let Some(parent) = cfg.db_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| Error::Storage(e.to_string()))?;
-        }
-        let (mut conn, _) = Db::load_or_create(DB_MAGIC, &cfg.db_path)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        let labels = labels::Labels::load(labels::path_for(&cfg.db_path))?;
+        let in_memory = cfg.db_path.as_os_str().is_empty();
+        let (mut conn, labels) = if in_memory {
+            (Db::Memory, labels::Labels::default())
+        } else {
+            if let Some(parent) = cfg.db_path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| Error::Storage(e.to_string()))?;
+            }
+            let (store, _) = Store::load_or_create(DB_MAGIC, &cfg.db_path)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            (
+                Db::File(Box::new(store)),
+                labels::Labels::load(labels::path_for(&cfg.db_path))?,
+            )
+        };
         let net = cfg.network.to_bitcoin();
         let ext = cfg.descriptors.external.clone();
         let int = cfg.descriptors.internal.clone();
@@ -193,9 +227,9 @@ impl OnchainAccount {
             .map_err(|e| Error::Storage(e.to_string()))?;
         // A database that was never fully scanned (e.g. the app closed while
         // a big wallet's first scan was running) gets scanned again.
-        let marker = cfg.db_path.with_extension("scanned");
+        let marker = (!in_memory).then(|| cfg.db_path.with_extension("scanned"));
         let (wallet, scanned) = match loaded {
-            Some(w) => (w, marker.exists()),
+            Some(w) => (w, marker.as_ref().is_some_and(|m| m.exists())),
             None => (
                 Wallet::create(ext, int)
                     .network(net)
@@ -213,7 +247,11 @@ impl OnchainAccount {
         let chain = server.backend(cfg.network)?;
         let net = std::sync::Arc::new(net::Net::new(cfg.id.clone(), chain.clone(), marker)?);
 
-        let pj = payjoin::PayjoinState::new(&cfg.custody, cfg.payjoin_receive, cfg.payjoin_dir);
+        let pj = payjoin::PayjoinState::new(
+            &cfg.custody,
+            cfg.payjoin_receive,
+            cfg.payjoin_dir.filter(|_| !in_memory),
+        );
         Ok(Self {
             pj,
             id: cfg.id,

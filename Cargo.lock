@@ -6546,11 +6546,14 @@ dependencies = [
 name = "sessions-wallet-app"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "async-trait",
  "bitbox-api",
  "bitcoin",
  "btleplug",
+ "chacha20poly1305",
  "ciborium",
+ "flate2",
  "futures-util",
  "hidapi",
  "ledger_bitcoin_client",

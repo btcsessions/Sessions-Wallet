@@ -195,6 +195,15 @@ export interface NewAccount {
   descriptor?: string;
   device?: string;
   mintUrl?: string;
+  /** hardware/watchOnly: add it to the open private accounts instead. */
+  private?: boolean;
+}
+
+/** Private accounts: what a PIN opened (nothing, for a PIN that protects none). */
+export interface PrivateView {
+  /** A PIN has been entered. */
+  open: boolean;
+  accounts: AccountInfo[];
 }
 
 /** sat/vB for each confirmation target. */

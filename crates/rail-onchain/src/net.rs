@@ -158,7 +158,7 @@ pub(crate) struct Net {
     pub chain: Backend,
     pub lanes: Arc<Lanes>,
     /// Written once the first full scan has finished (see [`Inner::scanned`]).
-    pub marker: PathBuf,
+    pub marker: Option<PathBuf>,
     /// A background job is queued or running.
     running: AtomicBool,
     /// ... and has its turn on the server (not just queued).
@@ -178,7 +178,7 @@ pub(crate) struct Net {
 }
 
 impl Net {
-    pub fn new(id: AccountId, chain: Backend, marker: PathBuf) -> Result<Self> {
+    pub fn new(id: AccountId, chain: Backend, marker: Option<PathBuf>) -> Result<Self> {
         Ok(Net {
             id,
             lanes: chain.lanes().clone(),
@@ -478,8 +478,10 @@ async fn first_scan(inner: &Mutex<Inner>, net: &Net) -> Result<bool> {
     let mut i = inner.lock().await;
     i.scanned = true;
     i.last_wide_sync = Some(Instant::now());
-    if let Err(e) = std::fs::write(&net.marker, b"1") {
-        tracing::warn!(account = %net.id, "couldn't record the finished scan: {e}");
+    if let Some(marker) = &net.marker {
+        if let Err(e) = std::fs::write(marker, b"1") {
+            tracing::warn!(account = %net.id, "couldn't record the finished scan: {e}");
+        }
     }
     // Always tell the UI: `scanning` went from true to false.
     Ok(true)

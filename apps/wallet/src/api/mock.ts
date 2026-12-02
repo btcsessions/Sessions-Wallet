@@ -134,6 +134,10 @@ function mockBackupSoon() {
 const MOCK_RESTORED: RestoreResult = { found: true, version: 1_761_000_000, backedUpAt: now() - 3 * 86_400, accounts: 4, labels: 12, error: null };
 
 let accounts: AccountInfo[] = [];
+/** Private accounts, by PIN; and the PIN that's open. */
+const privateSets = new Map<string, AccountInfo[]>();
+let privatePin: string | null = null;
+const privateSet = () => (privatePin === null ? [] : (privateSets.get(privatePin) ?? []));
 let activity: Payment[] = [];
 const mockUtxos = new Map<string, import("./types").Utxo[]>();
 
@@ -335,7 +339,7 @@ function settle(first: Leg, rest: Leg[], paid: number, fee: number, amount: numb
 }
 
 function find(id: string) {
-  const a = accounts.find((x) => x.id === id);
+  const a = accounts.find((x) => x.id === id) ?? privateSet().find((x) => x.id === id);
   if (!a) throw `Account not found: ${id}`;
   return a;
 }
@@ -504,6 +508,42 @@ export const mockApi: WalletApi = {
   async accounts() {
     return structuredClone(accounts);
   },
+  async privateOpen(pin) {
+    await sleep(500);
+    if (pin.length < 6) throw "Use at least 6 digits";
+    privatePin = pin;
+    return this.privateView();
+  },
+  async privateClose() {
+    privatePin = null;
+  },
+  async privateView() {
+    return { open: privatePin !== null, accounts: structuredClone(privateSet()) };
+  },
+  async privateConfirm(pin) {
+    await sleep(300);
+    return pin === privatePin;
+  },
+  async privateActivity() {
+    return [];
+  },
+  async makeAccountPrivate(id) {
+    if (privatePin === null) throw "Enter your private PIN first";
+    const a = find(id);
+    if (a.custody.type !== "hardware" && a.custody.type !== "watchOnly") throw "Only hardware and watch-only accounts can be private";
+    await this.removeAccount(id);
+    const moved = { ...a, id: `${id}-p` };
+    privateSets.set(privatePin, [...privateSet(), moved]);
+    return moved.id;
+  },
+  async makeAccountPublic(id) {
+    const a = privateSet().find((x) => x.id === id);
+    if (!a || privatePin === null) throw "No such private account";
+    privateSets.set(privatePin, privateSet().filter((x) => x.id !== id));
+    const back = { ...a, id: id.replace(/-p$/, "") };
+    accounts.push(back);
+    return back.id;
+  },
   async addAccount(spec) {
     mockBackupSoon();
     await sleep(500);
@@ -530,7 +570,11 @@ export const mockApi: WalletApi = {
       default:
         a = { ...base, id, name: spec.name, rail: "onchain", custody: { type: "hot" }, receives: ["bitcoinAddress"], pays: ["bitcoinAddress"], group: "hot", accountIndex: spec.accountIndex ?? accounts.filter((x) => x.group === "hot").length };
     }
-    accounts.push(a);
+    if (spec.private && privatePin !== null) {
+      a.id = `${a.id}-p`;
+      a.balance = { confirmed: 2_150_000, pendingIn: 0, pendingOut: 0 };
+      privateSets.set(privatePin, [...privateSet(), a]);
+    } else accounts.push(a);
     return a;
   },
   async syncAccount() {},
@@ -541,7 +585,7 @@ export const mockApi: WalletApi = {
   async watchAddress() {},
   async renameAccount(id, name) {
     mockBackupSoon();
-    const a = find(id);
+    const a = privateSet().find((x) => x.id === id) ?? find(id);
     a.name = name.trim();
     return a;
   },
@@ -747,6 +791,10 @@ export const mockApi: WalletApi = {
     else mockPayjoin.delete(account);
   },
   async removeAccount(id) {
+    if (privatePin !== null && privateSet().some((a) => a.id === id)) {
+      privateSets.set(privatePin, privateSet().filter((a) => a.id !== id));
+      return;
+    }
     mockBackupSoon();
     accounts = accounts.filter((a) => a.id !== id);
     layout = { ...layout, modules: layout.modules.filter((m) => !m.id.endsWith(`:${id}`)) };

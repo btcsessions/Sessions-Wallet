@@ -520,7 +520,22 @@ pub async fn gather(state: &AppState) -> Result<Value> {
         "envelope": envelope,
     });
     add_sync_fields(state, &config, &mut data);
+    // The private-accounts block every wallet carries (see `hidden`).
+    if let (Some(o), Ok(block)) = (
+        data.as_object_mut(),
+        crate::hidden::Block::load(&state.paths.hidden()),
+    ) {
+        o.insert(BLOCK.into(), block.to_json());
+    }
     Ok(data)
+}
+
+/// The snapshot field that holds the private-accounts block.
+const BLOCK: &str = "block";
+
+fn block_of(data: Option<&Value>) -> Option<crate::hidden::Block> {
+    data.and_then(|d| d.get(BLOCK))
+        .and_then(crate::hidden::Block::from_json)
 }
 
 /// One pass of the loop: restore first if a restored wallet hasn't yet,
@@ -858,6 +873,10 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
     }
     let accounts = restored.accounts.len() as u32;
     restored.save(&state.paths.config())?;
+    // A snapshot from a version without the block leaves ours alone.
+    if let Some(block) = block_of(Some(&snap.data)) {
+        write_atomic(&state.paths.hidden(), &block.to_bytes())?;
+    }
 
     let envelope = snap
         .data
@@ -1071,6 +1090,22 @@ async fn pull(state: &AppState, keys: &StateKeys, take_theirs: bool) -> Result<b
         sessions_backup::merge::merge(b.base().as_ref(), &local, &remote.data)
     };
     if let Some(o) = merged.as_object_mut() {
+        // The private-accounts block merges slot by slot; a snapshot from a
+        // version without it never removes ours.
+        let ours = block_of(Some(&local));
+        let block = match (ours, block_of(Some(&remote.data))) {
+            (Some(l), Some(r)) if replace => Some(r).or(Some(l)),
+            (Some(l), Some(r)) => Some(crate::hidden::Block::merge(
+                block_of(b.base().as_ref()).as_ref(),
+                &l,
+                &r,
+            )),
+            (l, r) => l.or(r),
+        };
+        match block {
+            Some(block) => o.insert(BLOCK.into(), block.to_json()),
+            None => o.remove(BLOCK),
+        };
         // This device's own home screen stays as it is.
         if let Some(mine) = local.pointer(&format!("/layouts/{DEVICE_KIND}")) {
             if let Some(l) = o.get_mut("layouts").and_then(Value::as_object_mut) {
@@ -1717,6 +1752,53 @@ mod tests {
         assert_eq!(names(&b).await, ["Dad's", "Rainy day", "Spending"]);
         assert_eq!(sync_status(&a).devices.len(), 2);
 
+        // Private accounts travel in the block, under their PINs. The phone
+        // adds one; the computer sees it with the same PIN, and not without.
+        let watch = |name: &str, account: u32| AccountSpec::WatchOnly {
+            id: crate::hidden::private_id("watch"),
+            name: name.into(),
+            descriptors: descriptors::import(&format!("[73c5da0a/84h/0h/{account}h]{XPUB}"), Network::Bitcoin).unwrap(),
+        };
+        async fn private_names(s: &AppState, pin: &str) -> Vec<String> {
+            s.private_open(pin).await.unwrap();
+            let mut v: Vec<String> = s.private_view().await.unwrap().accounts.into_iter().map(|a| a.name).collect();
+            s.private_close().await;
+            v.sort();
+            v
+        }
+        a.private_open("111111").await.unwrap();
+        a.private_add(watch("Deep cold", 5)).await.unwrap();
+        a.private_close().await;
+        sync_now(&a, SyncDirection::Both).await.unwrap();
+        sync_now(&b, SyncDirection::Both).await.unwrap();
+        assert_eq!(private_names(&b, "111111").await, ["Deep cold"]);
+        assert!(private_names(&b, "999999").await.is_empty());
+        assert_eq!(names(&b).await, ["Dad's", "Rainy day", "Spending"]);
+        // Both add at once, under different PINs: both sets survive on both.
+        // (Two PINs can land on the same slot; pick a second that doesn't.)
+        let first = a.private_home("111111").await;
+        let mut other = String::new();
+        for pin in ["222222", "333333", "444444", "555555"] {
+            if a.private_home(pin).await != first {
+                other = pin.to_string();
+                break;
+            }
+        }
+        let other = other.as_str();
+        a.private_open("111111").await.unwrap();
+        a.private_add(watch("Deeper", 6)).await.unwrap();
+        a.private_close().await;
+        b.private_open(other).await.unwrap();
+        b.private_add(watch("Other set", 7)).await.unwrap();
+        b.private_close().await;
+        sync_now(&a, SyncDirection::Both).await.unwrap();
+        sync_now(&b, SyncDirection::Both).await.unwrap();
+        sync_now(&a, SyncDirection::Both).await.unwrap();
+        for d in [&a, &b] {
+            assert_eq!(private_names(d, "111111").await, ["Deep cold", "Deeper"]);
+            assert_eq!(private_names(d, other).await, ["Other set"]);
+        }
+
         // Each keeps its own home screen.
         {
             let mut g = b.inner.lock().await;
@@ -1743,6 +1825,19 @@ mod tests {
         b.rename_account(&savings, "Not this").await.unwrap();
         sync_now(&b, SyncDirection::TakeTheirs).await.unwrap();
         assert_eq!(names(&b).await, ["Dad's", "Phone wins", "Spending"]);
+        // Private accounts came through all of that.
+        for d in [&a, &b] {
+            assert_eq!(private_names(d, "111111").await, ["Deep cold", "Deeper"]);
+        }
+
+        // A wallet restored from the phrase gets them back with the PIN.
+        let dc = tempfile::tempdir().unwrap();
+        let c = device(dc.path());
+        c.create_with(Seed::from_phrase(&phrase).unwrap(), "000000", BackupFlags::new_phrase(), true).await.unwrap();
+        c.backup.lock().relay_urls = vec![relay.clone()];
+        assert!(restore_state(&c).await.found);
+        assert_eq!(private_names(&c, "111111").await, ["Deep cold", "Deeper"]);
+        assert_eq!(private_names(&c, other).await, ["Other set"]);
     }
 
 }

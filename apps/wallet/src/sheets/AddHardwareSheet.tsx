@@ -96,9 +96,10 @@ export function AddHardwareSheet() {
         name: label.trim() || device.name,
         descriptor: preview.descriptor,
         device: device.name,
+        private: useWallet.getState().privateOpen,
       });
-      const { accounts: all, layout } = useWallet.getState();
-      if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
+      const { accounts: all, layout, privateOpen } = useWallet.getState();
+      if (!privateOpen && !walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
       notify("ok", `Added ${account.name}`);
       if (direct && accountNo === "0") void lookForMore(account.name);
@@ -125,7 +126,8 @@ export function AddHardwareSheet() {
     if (!device || !more) return;
     setAdding(f.index);
     try {
-      if (!useWallet.getState().layout?.advanced) await switchMode(true);
+      const inPrivate = useWallet.getState().privateOpen;
+      if (!inPrivate && !useWallet.getState().layout?.advanced) await switchMode(true);
       const a = await (
         await api()
       ).addAccount({
@@ -133,6 +135,7 @@ export function AddHardwareSheet() {
         name: `${more.name} ${f.index + 1}`,
         descriptor: f.descriptor,
         device: device.name,
+        private: inPrivate,
       });
       await refresh();
       notify("ok", `Added ${a.name}`);

@@ -47,6 +47,10 @@ tauri-plugin-alerts = { path = "plugins/tauri-plugin-alerts" }
 tauri-plugin-files = { path = "plugins/tauri-plugin-files" }
 tauri-plugin-marmot = { path = "plugins/tauri-plugin-marmot" }
 rand = "0.8"
+# Private accounts (see src/hidden.rs).
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+flate2 = "1"
 async-trait.workspace = true
 bitcoin.workspace = true
 # Ledger's Bitcoin app (2.1+): wallet policies, PSBT signing, address checks.

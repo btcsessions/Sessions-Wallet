@@ -9,7 +9,7 @@ import { Icon } from "../components/Icon";
 import { CopyButton, Sheet, useBusy } from "../components/ui";
 import type { DetailRow } from "../api/types";
 import { DeviceIcon, HardwareBadge } from "../hw/devices";
-import { accountColor, accountKind, amountParts, errorText, formatFiat, held } from "../format";
+import { accountColor, accountKind, amountParts, balanceText, errorText, formatFiat, held } from "../format";
 import { PendingClock } from "../components/PendingClock";
 import { SpendingDeposits } from "../components/SpendingDeposits";
 import { SpendingRecovery } from "../components/SpendingHealth";
@@ -19,10 +19,12 @@ import { SweepSetting } from "../components/Sweep";
 import { VaultPanel } from "./VaultPanel";
 import { useWallet } from "../state/store";
 import { confirmDialog } from "../components/Confirm";
+import { pinPrompt } from "../components/PinPrompt";
 import { HomeToggle } from "./AccountsSheet";
 
 export function AccountSheet({ id }: { id: string }) {
   const { accounts, activity, unit, price, currency, open, refresh, notify, close } = useWallet();
+  const privateOpen = useWallet((s) => s.privateOpen);
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
   const [busy, run] = useBusy();
   const a = accounts.find((x) => x.id === id);
@@ -31,8 +33,54 @@ export function AccountSheet({ id }: { id: string }) {
   const items = activity.filter((p) => p.account === id);
   const siblings = walletAccounts(accounts, a);
 
+  // Hardware and watch-only accounts can be private: their keys are
+  // elsewhere, so a forgotten PIN never loses funds.
+  const makePrivate = () =>
+    run(async () => {
+      const pin = await pinPrompt(
+        `Make ${a.name} private`,
+        "Enter your private PIN (or choose one now). The account leaves your balance, activity and every list, and only shows after this PIN. Its labels aren't kept.",
+        "Continue",
+      );
+      if (pin === null) return;
+      const w = await api();
+      try {
+        const view = await w.privateOpen(pin);
+        // Nothing under this PIN yet: type it again, so a slip of the
+        // finger can't put the account behind a PIN nobody knows.
+        if (!view.accounts.length) {
+          const again = await pinPrompt("Enter the PIN again", "There's no way to reset it. If you forget it, add the account again from the device.", "Make private");
+          if (again === null) return;
+          if (!(await w.privateConfirm(again))) return notify("error", "Those PINs don't match. Nothing was changed.");
+        }
+        await w.makeAccountPrivate(a.id);
+        notify("ok", `${a.name} is private now. Find it behind the lock on your home screen.`);
+        useWallet.getState().showPage({ kind: "home" });
+        close();
+      } finally {
+        await w.privateClose().catch(() => {});
+        await refresh();
+      }
+    });
+
+  const makePublic = () =>
+    run(async () => {
+      if (!(await confirmDialog(`Make ${a.name} an ordinary account again? It goes back into your balance, activity and lists.`, { ok: "Make public" }))) return;
+      await (await api()).makeAccountPublic(a.id);
+      await refresh();
+      notify("ok", `${a.name} is back with your other accounts. Close private accounts to see it.`);
+      close();
+    });
+
   const remove = () =>
     run(async () => {
+      if (privateOpen) {
+        if (!(await confirmDialog(`Remove ${a.name} from your private accounts? Its bitcoin isn't touched: you can add it again from the device.`, { ok: "Remove", danger: true }))) return;
+        await (await api()).removeAccount(a.id);
+        await refresh();
+        notify("ok", `Removed ${a.name}`);
+        return close();
+      }
       const again = a.custody.type === "hot" ? "Its keys come from your recovery phrase, so you can add it back any time." : "You can add it back any time.";
       if (!(await confirmDialog(`Remove ${a.name}? It's empty. ${again}`, { ok: "Remove", danger: true }))) return;
       await (await api()).removeAccount(a.id);
@@ -86,7 +134,7 @@ export function AccountSheet({ id }: { id: string }) {
         </div>
         <div className="balance-sub">
           {a.custody.type === "hardware" ? (
-            formatFiat(held(a), price, currency)
+            balanceText(formatFiat(held(a), price, currency))
           ) : (
             <>
               <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: accountColor(a), marginRight: 6 }} />
@@ -159,8 +207,21 @@ export function AccountSheet({ id }: { id: string }) {
         </>
       )}
       <WalletDetails id={a.id} name={a.name}>
-        <HomeToggle account={a} block />
-        {a.id !== "spending" && a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut === 0 && (
+        {!privateOpen && <HomeToggle account={a} block />}
+        {privateOpen ? (
+          <button className="btn block" style={{ marginBottom: 12 }} disabled={busy} onClick={makePublic}>
+            <Icon name="eye" size={16} />
+            Make public again
+          </button>
+        ) : (
+          (a.custody.type === "hardware" || a.custody.type === "watchOnly") && (
+            <button className="btn block" style={{ marginBottom: 12 }} disabled={busy} onClick={makePrivate}>
+              <Icon name="lock" size={16} />
+              Make private
+            </button>
+          )
+        )}
+        {a.id !== "spending" && (privateOpen || a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut === 0) && (
           <button className="btn block" style={{ color: "var(--red)", marginBottom: 22 }} disabled={busy} onClick={remove}>
             Remove {a.name}
           </button>

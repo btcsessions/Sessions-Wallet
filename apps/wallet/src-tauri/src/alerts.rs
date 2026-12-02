@@ -189,6 +189,10 @@ impl Alerts {
             let Some(u) = guard.as_ref() else {
                 return Ok(());
             };
+            // Private accounts never raise alerts.
+            if u.hidden.as_ref().is_some_and(|h| h.has(id)) {
+                return Ok(());
+            }
             let name = u
                 .config
                 .accounts

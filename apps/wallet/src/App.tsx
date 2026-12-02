@@ -1,9 +1,11 @@
-import { useEffect } from "react";
+import { Fragment, useEffect } from "react";
 import { lockAfterMinutes } from "./state/autolock";
 import { refreshChainStatus } from "./components/NodeConnection";
 import { refreshSpendingHealth, resetSpendingHealth } from "./components/SpendingHealth";
 import { refreshEcashContact } from "./components/EcashContact";
 import { ConfirmHost } from "./components/Confirm";
+import { PinHost } from "./components/PinPrompt";
+import { PrivateHome } from "./PrivateHome";
 import { api } from "./api";
 import { DesktopShell, useDesktopLayout } from "./Desktop";
 import { Home } from "./Home";
@@ -114,7 +116,14 @@ function Splash() {
 export function App() {
   const { status, boot } = useWallet();
   const desktop = useWallet((s) => s.desktop);
+  const privateOpen = useWallet((s) => s.privateOpen);
+  const hideBalances = useWallet((s) => s.hideBalances);
   useDesktopLayout();
+
+  // Locking closes the private accounts (the wallet drops them too).
+  useEffect(() => {
+    if (status !== "unlocked" && useWallet.getState().privateOpen) useWallet.setState({ privateOpen: false, accounts: [], activity: [] });
+  }, [status]);
 
   useEffect(() => {
     void boot();
@@ -181,13 +190,15 @@ export function App() {
       {status === "empty" && <Onboarding />}
       {status === "locked" && <Lock />}
       {status === "unlocked" && (
-        <>
-          {desktop ? <DesktopShell /> : <Home />}
+        // Keyed, so hiding or showing balances redraws every amount.
+        <Fragment key={hideBalances ? "hidden" : "shown"}>
+          {privateOpen ? <PrivateHome /> : desktop ? <DesktopShell /> : <Home />}
           <ActiveSheet />
-        </>
+        </Fragment>
       )}
       <Toast />
       <ConfirmHost />
+      <PinHost />
     </>
   );
 }

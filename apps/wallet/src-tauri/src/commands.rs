@@ -118,6 +118,7 @@ pub async fn lock(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(
     // Watching for payments with the app closed: lock the screen only, so
     // the wallet keeps its connections. Otherwise lock it for real.
     if state.alerts.settings().background && state.inner.lock().await.is_some() {
+        state.private_close().await;
         state
             .screen_locked
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -168,7 +169,11 @@ pub(crate) fn check_passcode(p: &str) -> Result<()> {
 
 #[tauri::command]
 pub async fn accounts(state: State<'_, AppState>) -> Result<Vec<AccountInfo>> {
-    wallet(&state).await?.accounts().await
+    // Private accounts are never part of the wallet's accounts, even open.
+    let hidden = state.private_ids().await;
+    let mut all = wallet(&state).await?.accounts().await?;
+    all.retain(|a| !hidden.contains(&a.id));
+    Ok(all)
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,6 +189,9 @@ pub struct NewAccount {
     /// Hot on-chain only: add this exact BIP84 account number (e.g. one
     /// found by `discover_hot_accounts`) instead of the next free one.
     account_index: Option<u32>,
+    /// Hardware and watch-only: add it to the open private accounts.
+    #[serde(default)]
+    private: bool,
 }
 
 /// The name the user typed, or `default` when they left it blank.
@@ -197,6 +205,12 @@ fn name_or(name: &str, default: impl Into<String>) -> Result<String> {
 
 #[tauri::command]
 pub async fn add_account(state: State<'_, AppState>, spec: NewAccount) -> Result<AccountInfo> {
+    let private = spec.private;
+    if private && !matches!(spec.kind.as_str(), "hardware" | "watchOnly") {
+        return Err(Error::Invalid(
+            "Only hardware and watch-only accounts can be private".into(),
+        ));
+    }
     let spec = {
         let mut guard = state.inner.lock().await;
         let u = guard.as_mut().ok_or(Error::Locked)?;
@@ -240,7 +254,7 @@ pub async fn add_account(state: State<'_, AppState>, spec: NewAccount) -> Result
                 if spec.kind == "hardware" {
                     let device = spec.device.unwrap_or_else(|| "Hardware wallet".into());
                     AccountSpec::Hardware {
-                        id: u.config.fresh_id("hw"),
+                        id: if private { crate::hidden::private_id("hw") } else { u.config.fresh_id("hw") },
                         name: name_or(name, device.as_str())?,
                         device,
                         fingerprint,
@@ -248,7 +262,7 @@ pub async fn add_account(state: State<'_, AppState>, spec: NewAccount) -> Result
                     }
                 } else {
                     AccountSpec::WatchOnly {
-                        id: u.config.fresh_id("watch"),
+                        id: if private { crate::hidden::private_id("watch") } else { u.config.fresh_id("watch") },
                         name: name_or(name, "Watch-only")?,
                         descriptors: d,
                     }
@@ -309,7 +323,11 @@ pub async fn add_account(state: State<'_, AppState>, spec: NewAccount) -> Result
             other => return Err(Error::Unsupported(format!("add a {other} account"))),
         }
     };
-    let id = state.add_account(spec).await?;
+    let id = if private {
+        state.private_add(spec).await?
+    } else {
+        state.add_account(spec).await?
+    };
     wallet(&state).await?.account(&id).await?.info().await
 }
 
@@ -320,7 +338,11 @@ pub async fn rename_account(
     id: AccountId,
     name: String,
 ) -> Result<AccountInfo> {
-    state.rename_account(&id, &name).await?;
+    if state.private_ids().await.contains(&id) {
+        state.private_rename(&id, &name).await?;
+    } else {
+        state.rename_account(&id, &name).await?;
+    }
     wallet(&state).await?.account(&id).await?.info().await
 }
 
@@ -492,7 +514,63 @@ pub async fn sync(state: State<'_, AppState>) -> Result<()> {
 
 #[tauri::command]
 pub async fn activity(state: State<'_, AppState>, limit: usize) -> Result<Vec<Payment>> {
-    wallet(&state).await?.activity(limit.min(500)).await
+    let hidden = state.private_ids().await;
+    let limit = limit.min(500);
+    if hidden.is_empty() {
+        return wallet(&state).await?.activity(limit).await;
+    }
+    // Private accounts' payments stay out, even while they're open.
+    let mut all = wallet(&state).await?.activity(500).await?;
+    all.retain(|p| !hidden.contains(&p.account));
+    all.truncate(limit);
+    Ok(all)
+}
+
+// --- private accounts (see `hidden`) ------------------------------------------
+
+/// Enter the private PIN. Never fails for a "wrong" PIN: one that protects
+/// nothing opens an empty set.
+#[tauri::command]
+pub async fn private_open(state: State<'_, AppState>, pin: String) -> Result<crate::hidden::PrivateView> {
+    state.private_open(&pin).await?;
+    state.private_view().await
+}
+
+#[tauri::command]
+pub async fn private_close(state: State<'_, AppState>) -> Result<()> {
+    state.private_close().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn private_view(state: State<'_, AppState>) -> Result<crate::hidden::PrivateView> {
+    state.private_view().await
+}
+
+/// Whether `pin` is the PIN that's open (typed again before a new PIN's
+/// first account).
+#[tauri::command]
+pub async fn private_confirm(state: State<'_, AppState>, pin: String) -> Result<bool> {
+    state.private_confirm(&pin).await
+}
+
+#[tauri::command]
+pub async fn private_activity(state: State<'_, AppState>, limit: usize) -> Result<Vec<Payment>> {
+    state.private_activity(limit.min(500)).await
+}
+
+/// Move a hardware or watch-only account into the open private accounts.
+#[tauri::command]
+pub async fn make_account_private(state: State<'_, AppState>, id: AccountId) -> Result<AccountId> {
+    state.check_screen()?;
+    state.make_private(&id).await
+}
+
+/// Make a private account an ordinary one again.
+#[tauri::command]
+pub async fn make_account_public(state: State<'_, AppState>, id: AccountId) -> Result<AccountId> {
+    state.check_screen()?;
+    state.make_public(&id).await
 }
 
 #[derive(Serialize)]
@@ -1032,6 +1110,11 @@ pub async fn recover_spending(
 pub async fn remove_account(state: State<'_, AppState>, id: AccountId) -> Result<()> {
     if id.0 == "spending" {
         return Err(Error::Invalid("Spending can't be removed".into()));
+    }
+    // A private account: its keys are elsewhere, so there's nothing to lose.
+    if state.private_ids().await.contains(&id) {
+        state.check_screen()?;
+        return state.private_remove(&id).await.map(|_| ());
     }
     let w = wallet(&state).await?;
     let info = w.account(&id).await?.info().await?;

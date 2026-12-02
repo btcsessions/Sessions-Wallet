@@ -1,6 +1,6 @@
 import type { AccountInfo } from "../api/types";
 import { Sheet } from "../components/ui";
-import { accountColor, accountKind, formatSats, held } from "../format";
+import { accountColor, accountKind, balanceText, formatSats, held } from "../format";
 import { resolveAccount } from "../modules/AccountModule";
 import { useWallet } from "../state/store";
 
@@ -64,7 +64,7 @@ export function AccountsSheet() {
               <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 5, background: accountColor(a), marginRight: 8 }} />
               {a.name}
               <div className="row-sub">
-                {accountKind(a)} · {formatSats(held(a))} sats
+                {accountKind(a)} · {balanceText(`${formatSats(held(a))} sats`)}
               </div>
             </button>
             <HomeToggle account={a} />

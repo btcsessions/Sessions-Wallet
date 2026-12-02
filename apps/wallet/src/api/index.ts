@@ -1,4 +1,5 @@
 import type {
+  PrivateView,
   LinkOffer,
   LinkStatus,
   SyncStatus,
@@ -137,6 +138,21 @@ export interface WalletApi {
   savePrefs(prefs: Prefs): Promise<void>;
 
   accounts(): Promise<AccountInfo[]>;
+  /**
+   * Private accounts (hardware and watch-only, behind a PIN of their own).
+   * Entering a PIN never fails for being "wrong": a PIN that protects
+   * nothing opens an empty set, as in a wallet without private accounts.
+   */
+  privateOpen(pin: string): Promise<PrivateView>;
+  privateClose(): Promise<void>;
+  privateView(): Promise<PrivateView>;
+  /** Is this the PIN that's open? (Typed again before a new PIN's first account.) */
+  privateConfirm(pin: string): Promise<boolean>;
+  privateActivity(limit: number): Promise<Payment[]>;
+  /** Move a hardware or watch-only account into the open private accounts. Returns its new id. */
+  makeAccountPrivate(id: string): Promise<string>;
+  /** Make a private account an ordinary one again. Returns its new id. */
+  makeAccountPublic(id: string): Promise<string>;
   addAccount(spec: NewAccount): Promise<AccountInfo>;
   /** Only empty accounts can be removed. */
   removeAccount(id: string): Promise<void>;
