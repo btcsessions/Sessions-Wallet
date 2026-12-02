@@ -20,6 +20,7 @@ import { VaultPanel } from "./VaultPanel";
 import { useWallet } from "../state/store";
 import { confirmDialog } from "../components/Confirm";
 import { pinPrompt } from "../components/PinPrompt";
+import { withCardFor } from "../modules/adopt";
 import { HomeToggle } from "./AccountsSheet";
 
 export function AccountSheet({ id }: { id: string }) {
@@ -53,7 +54,11 @@ export function AccountSheet({ id }: { id: string }) {
           if (again === null) return;
           if (!(await w.privateConfirm(again))) return notify("error", "Those PINs don't match. Nothing was changed.");
         }
-        await w.makeAccountPrivate(a.id);
+        const newId = await w.makeAccountPrivate(a.id);
+        // A screen that's been customised gets a card for it.
+        const after = await w.privateView();
+        const base = useWallet.getState().layout;
+        if (after.modules && base) await w.privateSaveModules(withCardFor(after.accounts, after.modules, base, newId));
         notify("ok", `${a.name} is private now. Find it behind the lock on your home screen.`);
         useWallet.getState().showPage({ kind: "home" });
         close();

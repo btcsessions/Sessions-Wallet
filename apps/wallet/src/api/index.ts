@@ -1,4 +1,5 @@
 import type {
+  InstalledModule,
   PrivateView,
   LinkOffer,
   LinkStatus,
@@ -149,6 +150,8 @@ export interface WalletApi {
   /** Is this the PIN that's open? (Typed again before a new PIN's first account.) */
   privateConfirm(pin: string): Promise<boolean>;
   privateActivity(limit: number): Promise<Payment[]>;
+  /** Save the layout of the private accounts' screen. */
+  privateSaveModules(modules: InstalledModule[]): Promise<void>;
   /** Move a hardware or watch-only account into the open private accounts. Returns its new id. */
   makeAccountPrivate(id: string): Promise<string>;
   /** Make a private account an ordinary one again. Returns its new id. */

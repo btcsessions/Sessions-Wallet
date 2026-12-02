@@ -204,6 +204,8 @@ export interface PrivateView {
   /** A PIN has been entered. */
   open: boolean;
   accounts: AccountInfo[];
+  /** The modules on their screen, once customised (kept sealed with them). */
+  modules?: InstalledModule[] | null;
 }
 
 /** sat/vB for each confirmation target. */

@@ -1,5 +1,6 @@
 import { applyTheme, THEMES, type Appearance, type ThemeId } from "../theme";
-import { adoptAccounts } from "../modules/adopt";
+import { adoptAccounts, defaultPrivateModules } from "../modules/adopt";
+import { pinPrompt } from "../components/PinPrompt";
 import { setBalancesHidden } from "../format";
 import { create } from "zustand";
 import { api } from "../api";
@@ -50,6 +51,8 @@ interface State {
    * accounts can't turn up in a total, a picker or the activity list.
    */
   privateOpen: boolean;
+  /** A new private PIN has been typed twice (before its first account). */
+  privateConfirmed: boolean;
   enterPrivate(pin: string): Promise<void>;
   leavePrivate(): Promise<void>;
   /** Show balances and activity amounts as dots (this device only). */
@@ -172,8 +175,16 @@ let unlisten: (() => void) | null = null;
 
 export const useWallet = create<State>((set, get) => {
   async function persistLayout(layout: Layout) {
-    // Nothing about private accounts is ever written to the home screen.
-    if (get().privateOpen) return;
+    // The private accounts' screen is saved sealed with them, never in the
+    // wallet's settings.
+    if (get().privateOpen) {
+      // Before the first account there's nothing to lay out: the screen
+      // starts from the usual balance, cards and activity once there is.
+      if (!get().accounts.length) return;
+      set({ layout });
+      await (await api()).privateSaveModules(layout.modules);
+      return;
+    }
     set({ layout });
     await (await api()).saveLayout(layout);
   }
@@ -184,6 +195,7 @@ export const useWallet = create<State>((set, get) => {
     accounts: [],
     activity: [],
     privateOpen: false,
+    privateConfirmed: false,
     hideBalances: (setBalancesHidden(loadPref("hideBalances", false)), loadPref("hideBalances", false)),
     layout: null,
     unit: loadPref<Unit>("unit", "sats"),
@@ -303,13 +315,23 @@ export const useWallet = create<State>((set, get) => {
 
     async enterPrivate(pin) {
       const view = await (await api()).privateOpen(pin);
-      set({ privateOpen: true, accounts: view.accounts, activity: [], sheet: null, page: { kind: "home" }, editing: false });
+      const base = get().layout;
+      set({
+        privateOpen: true,
+        privateConfirmed: view.accounts.length > 0,
+        accounts: view.accounts,
+        activity: [],
+        layout: base && { ...base, modules: view.modules ?? defaultPrivateModules(view.accounts, base) },
+        sheet: null,
+        page: { kind: "home" },
+        editing: false,
+      });
       void get().sync();
     },
     async leavePrivate() {
       await (await api()).privateClose().catch(() => {});
       if (!get().privateOpen) return;
-      set({ privateOpen: false, accounts: [], activity: [], sheet: null, page: { kind: "home" } });
+      set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, page: { kind: "home" }, editing: false });
       await get().refresh();
     },
     setHideBalances(v) {
@@ -326,9 +348,9 @@ export const useWallet = create<State>((set, get) => {
         // wallet closed them meanwhile (locked, or restored from the
         // backup), go back to the wallet's own.
         const view = get().privateOpen ? await a.privateView() : null;
-        if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], sheet: null });
+        if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, editing: false });
         const inPrivate = !!view?.open;
-        const [accounts, activity, layout, priceList, unavailable, groupAccounts] = await Promise.all([
+        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts] = await Promise.all([
           inPrivate ? Promise.resolve(view!.accounts) : a.accounts(),
           inPrivate ? a.privateActivity(50) : a.activity(50),
           a.layout(),
@@ -339,6 +361,9 @@ export const useWallet = create<State>((set, get) => {
         const prices = Object.fromEntries(fiats.map((c, i) => [c, priceList[i]]));
         // Closed or opened while this was loading: the next refresh shows it.
         if (get().privateOpen !== inPrivate) return;
+        // The private screen has modules of its own; everything else about
+        // the layout (Advanced mode…) is the wallet's.
+        const layout = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
         set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts });
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).
@@ -427,6 +452,22 @@ export const useWallet = create<State>((set, get) => {
       set({ editing });
     },
     open(sheet) {
+      // A new private PIN is typed again before its first account goes
+      // under it, so a slip of the finger can't hide an account for good.
+      if (sheet.name === "add-account" && get().privateOpen && !get().privateConfirmed) {
+        void (async () => {
+          const again = await pinPrompt("Enter the PIN again", "These accounts will only ever open with this PIN. There's no way to reset it: if you forget it, add them again from the device.", "Continue");
+          if (again === null) return;
+          try {
+            if (!(await (await api()).privateConfirm(again))) return get().notify("error", "That's not the PIN you just entered. Close and start again.");
+            set({ privateConfirmed: true });
+            get().open(sheet);
+          } catch (e) {
+            get().fail(e);
+          }
+        })();
+        return;
+      }
       // On the desktop an account is a page beside the sidebar, not a sheet
       // (private accounts have no sidebar: theirs is a sheet everywhere).
       if (get().desktop && sheet.name === "account" && !get().privateOpen) {

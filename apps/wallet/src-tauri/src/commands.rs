@@ -559,6 +559,16 @@ pub async fn private_activity(state: State<'_, AppState>, limit: usize) -> Resul
     state.private_activity(limit.min(500)).await
 }
 
+/// Save the layout of the private accounts' screen (kept sealed with them).
+#[tauri::command]
+pub async fn private_save_modules(
+    state: State<'_, AppState>,
+    modules: Vec<sessions_core::modules::InstalledModule>,
+) -> Result<()> {
+    state.check_screen()?;
+    state.private_save_modules(modules).await
+}
+
 /// Move a hardware or watch-only account into the open private accounts.
 #[tauri::command]
 pub async fn make_account_private(state: State<'_, AppState>, id: AccountId) -> Result<AccountId> {

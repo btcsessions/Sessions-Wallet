@@ -136,6 +136,7 @@ const MOCK_RESTORED: RestoreResult = { found: true, version: 1_761_000_000, back
 let accounts: AccountInfo[] = [];
 /** Private accounts, by PIN; and the PIN that's open. */
 const privateSets = new Map<string, AccountInfo[]>();
+const privateModules = new Map<string, import("./types").InstalledModule[]>();
 let privatePin: string | null = null;
 const privateSet = () => (privatePin === null ? [] : (privateSets.get(privatePin) ?? []));
 let activity: Payment[] = [];
@@ -518,7 +519,10 @@ export const mockApi: WalletApi = {
     privatePin = null;
   },
   async privateView() {
-    return { open: privatePin !== null, accounts: structuredClone(privateSet()) };
+    return { open: privatePin !== null, accounts: structuredClone(privateSet()), modules: privatePin === null ? null : (privateModules.get(privatePin) ?? null) };
+  },
+  async privateSaveModules(modules) {
+    if (privatePin !== null && privateSet().length) privateModules.set(privatePin, structuredClone(modules));
   },
   async privateConfirm(pin) {
     await sleep(300);

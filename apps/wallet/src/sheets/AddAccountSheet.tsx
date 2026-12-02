@@ -77,9 +77,8 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
             : { kind, name: name.trim(), descriptor: descriptor.trim(), private: useWallet.getState().privateOpen };
       const account = await (await api()).addAccount(spec);
       // A new account in a wallet that already has a card joins that card.
-      // (Private accounts never get one.)
-      const { accounts: all, layout, privateOpen } = useWallet.getState();
-      if (!privateOpen && !walletHasCard([...all, account], layout, account)) await addModule({ id: `${MODULE_FOR[kind]}:${account.id}`, size: "small" });
+      const { accounts: all, layout } = useWallet.getState();
+      if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `${MODULE_FOR[kind]}:${account.id}`, size: "small" });
       await refresh();
       notify("ok", `Added ${account.name}`);
       close();

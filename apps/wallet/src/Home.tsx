@@ -100,6 +100,19 @@ function Tile({ module, editing }: { module: InstalledModule; editing: boolean }
 export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   const { layout, editing, setEditing, reorder, open, sync, syncing, isMock, unavailable, accounts, notify } = useWallet();
   const hideBalances = useWallet((s) => s.hideBalances);
+  const inPrivate = useWallet((s) => s.privateOpen);
+  const leavePrivate = useWallet((s) => s.leavePrivate);
+  // Private accounts left in the background go back out of sight.
+  useEffect(() => {
+    if (!inPrivate) return;
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.hidden) hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 2 * 60_000) void leavePrivate();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [inPrivate, leavePrivate]);
   const [opening, setOpening] = useState(false);
   // The lock is on every wallet's home screen, private accounts or not.
   const openPrivate = async () => {
@@ -168,6 +181,10 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
           <button className="icon-button filled" aria-label="Add a module" onClick={() => open({ name: "gallery" })}>
             <Icon name="plus" size={18} stroke={2.5} />
           </button>
+        ) : inPrivate ? (
+          <button className="text-button strong" onClick={() => void leavePrivate()}>
+            Close
+          </button>
         ) : (
           <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
             <Icon name="gear" size={22} stroke={1.8} />
@@ -179,12 +196,12 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
               <Icon name={hideBalances ? "eye-off" : "eye"} size={20} stroke={1.8} />
             </button>
           )}
-          {!editing && (
+          {!editing && !inPrivate && (
             <button className="icon-button" aria-label="Private accounts" onClick={() => void openPrivate()} disabled={opening}>
               <Icon name="lock" size={20} stroke={1.8} />
             </button>
           )}
-          {!editing && (
+          {!editing && !inPrivate && (
             <button className="icon-button" aria-label="Scan a QR code" onClick={() => setScanning(true)}>
               <Icon name="scan" size={20} stroke={1.8} />
             </button>
@@ -202,17 +219,39 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
         </div>
       </div>
       <h1 className="large-title">{title}</h1>
-      {unavailable.map((u) => (
+      {inPrivate && accounts.length === 0 && (
+        <>
+          <p className="empty" style={{ margin: "28px 0 18px" }}>
+            No private accounts set up yet.
+          </p>
+          <p className="notice">
+            A private account stays out of your balance, your activity and every list in the wallet. It only shows here, after its PIN. Hardware and watch-only accounts can be private, so a forgotten PIN never costs you bitcoin. To make an account you already have private, open it and choose Make private under Wallet details.
+          </p>
+          <div className="group">
+            <button className="cell" onClick={() => open({ name: "add-account", kind: "hardware" })}>
+              <Icon name="device" size={18} />
+              <span className="grow">Add a hardware wallet</span>
+              <Icon name="chevron" size={16} />
+            </button>
+            <button className="cell" onClick={() => open({ name: "add-account", kind: "watchOnly" })}>
+              <Icon name="eye" size={18} />
+              <span className="grow">Add a watch-only account</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+        </>
+      )}
+      {!inPrivate && unavailable.map((u) => (
         <p className="notice" key={u.id} role="status">
           <strong>{u.name ?? accounts.find((a) => a.id === u.id)?.name ?? (u.id === "spending" ? "Spending" : u.id)} is unavailable.</strong> {u.reason}, then lock and unlock to try again.
         </p>
       ))}
 
       <ChainWarning />
-      {!editing && <SpendingWarning />}
-      {!editing && <EcashWarning />}
-      {!editing && layout.advanced && <SweepOffers />}
-      {!editing && <CheckinReminder />}
+      {!editing && !inPrivate && <SpendingWarning />}
+      {!editing && !inPrivate && <EcashWarning />}
+      {!editing && !inPrivate && layout.advanced && <SweepOffers />}
+      {!editing && !inPrivate && <CheckinReminder />}
 
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => navigator.vibrate?.(8)} onDragEnd={onDragEnd}>
         <SortableContext items={ids} strategy={rectSortingStrategy}>
@@ -230,7 +269,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
         </SortableContext>
       </DndContext>
 
-      {!editing && layout.modules.length <= 3 && (
+      {!editing && !inPrivate && layout.modules.length <= 3 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
           Want more? {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add savings, a vault, hardware wallets, ecash and more.
         </p>

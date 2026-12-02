@@ -1,4 +1,4 @@
-import type { AccountInfo, Layout } from "../api/types";
+import type { AccountInfo, InstalledModule, Layout } from "../api/types";
 import { moduleAccount, moduleType } from "./catalog";
 import { resolveAccount, walletHasCard } from "./AccountModule";
 
@@ -16,6 +16,22 @@ function cardFor(a: AccountInfo): string | null {
     default:
       return null;
   }
+}
+
+/**
+ * The private accounts' screen before it's been customised: their balance,
+ * a card for each, their activity.
+ */
+export function defaultPrivateModules(accounts: AccountInfo[], base: Layout): InstalledModule[] {
+  if (!accounts.length) return [];
+  const cards = adoptAccounts(accounts, { ...base, modules: [] }, []).layout?.modules ?? [];
+  return [{ id: "balance", size: "large" }, ...cards, { id: "activity", size: "large" }];
+}
+
+/** A private account that has just arrived gets a card on a customised screen. */
+export function withCardFor(accounts: AccountInfo[], modules: InstalledModule[], base: Layout, id: string): InstalledModule[] {
+  const known = accounts.filter((a) => a.id !== id).map((a) => a.id);
+  return adoptAccounts(accounts, { ...base, modules }, known).layout?.modules ?? modules;
 }
 
 /**

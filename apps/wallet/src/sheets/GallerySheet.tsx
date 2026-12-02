@@ -4,15 +4,19 @@ import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
 import { ModeSwitch } from "../components/ModeSwitch";
 
+const PRIVATE_MODULES = new Set(["balance", "pay-receive", "activity", "hardware", "watch", "move", "price", "fees"]);
+
 export function GallerySheet() {
   const { layout, addModule, open, notify } = useWallet();
   const installed = new Set(layout?.modules.map((m) => moduleType(m.id)));
   const advanced = layout?.advanced ?? false;
+  // Private accounts are hardware and watch-only: only what works with them.
+  const inPrivate = useWallet((s) => s.privateOpen);
 
   return (
     <Sheet title="Add a module">
       {SECTIONS.map((section) => {
-        const items = Object.values(CATALOG).filter((d) => d.section === section.id && (advanced || !d.advanced));
+        const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced));
         if (!items.length) return null;
         return (
           <section className="gallery-section" key={section.id}>
@@ -55,8 +59,12 @@ export function GallerySheet() {
         );
       })}
 
-      <p className="group-label">More modules in Advanced mode</p>
-      <ModeSwitch compact />
+      {!inPrivate && (
+        <>
+          <p className="group-label">More modules in Advanced mode</p>
+          <ModeSwitch compact />
+        </>
+      )}
     </Sheet>
   );
 }

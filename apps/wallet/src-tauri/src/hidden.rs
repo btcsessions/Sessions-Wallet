@@ -33,6 +33,7 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use rand::RngCore;
 use serde_json::Value;
+use sessions_core::modules::InstalledModule;
 use sessions_core::{AccountId, AccountInfo, Error, Payment, Result};
 use zeroize::Zeroizing;
 
@@ -52,6 +53,23 @@ const SALT_CHILD: u32 = 3;
 /// PINs: this many characters at least.
 pub const MIN_PIN: usize = 6;
 const MAX_PIN: usize = 64;
+
+/// What a PIN protects: its accounts, and how their screen is laid out
+/// (`None`: not customised yet, the app lays them out itself).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Contents {
+    pub accounts: Vec<AccountSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modules: Option<Vec<InstalledModule>>,
+}
+
+/// Sets saved by 0.1.56 are a bare list of accounts.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Contents(Contents),
+    Accounts(Vec<AccountSpec>),
+}
 
 /// The block: [`SLOTS`] slots of [`SLOT_BYTES`] bytes.
 #[derive(Clone, PartialEq, Eq)]
@@ -137,7 +155,7 @@ impl Block {
     }
 
     /// The set `key` opens, and its slot.
-    fn open(&self, key: &Key) -> Option<(usize, Vec<AccountSpec>)> {
+    fn open(&self, key: &Key) -> Option<(usize, Contents)> {
         let cipher = XChaCha20Poly1305::new_from_slice(&key.key[..]).ok()?;
         self.0.iter().enumerate().find_map(|(i, slot)| {
             let plain = cipher
@@ -149,20 +167,26 @@ impl Block {
                 .take(1 << 20)
                 .read_to_end(&mut json)
                 .ok()?;
-            Some((i, serde_json::from_slice(&json).ok()?))
+            Some((
+                i,
+                match serde_json::from_slice(&json).ok()? {
+                    Saved::Contents(c) => c,
+                    Saved::Accounts(accounts) => Contents { accounts, modules: None },
+                },
+            ))
         })
     }
 
     /// Seal `specs` into slot `i` with `key`.
-    fn seal(&mut self, i: usize, key: &Key, specs: &[AccountSpec]) -> Result<()> {
-        let json = serde_json::to_vec(specs).map_err(|e| Error::Storage(e.to_string()))?;
+    fn seal(&mut self, i: usize, key: &Key, contents: &Contents) -> Result<()> {
+        let json = serde_json::to_vec(contents).map_err(|e| Error::Storage(e.to_string()))?;
         let mut enc =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
         enc.write_all(&json).map_err(|e| Error::Storage(e.to_string()))?;
         let packed = enc.finish().map_err(|e| Error::Storage(e.to_string()))?;
         if packed.len() + 2 > PLAIN {
             return Err(Error::Invalid(
-                "That's as many private accounts as fit under one PIN".into(),
+                "That's as much as fits under one PIN. Remove a private account or a module first".into(),
             ));
         }
         let mut plain = Zeroizing::new(vec![0u8; PLAIN]);
@@ -235,6 +259,8 @@ pub struct Session {
     /// The slot the set is in (`None`: nothing saved under this PIN yet).
     slot: Option<usize>,
     pub specs: Vec<AccountSpec>,
+    /// The modules on their screen, once customised.
+    modules: Option<Vec<InstalledModule>>,
 }
 
 impl Session {
@@ -250,6 +276,8 @@ pub struct PrivateView {
     /// A PIN has been entered (whether or not it opened anything).
     pub open: bool,
     pub accounts: Vec<AccountInfo>,
+    /// The modules on their screen (`None`: not customised yet).
+    pub modules: Option<Vec<InstalledModule>>,
 }
 
 fn check_pin(pin: &str) -> Result<()> {
@@ -296,14 +324,14 @@ impl AppState {
         let key = self.pin_key(pin).await?;
         self.private_close().await;
         let block = Block::read(&self.paths.hidden())?;
-        let (slot, specs) = match block.open(&key) {
-            Some((i, specs)) => (Some(i), specs),
-            None => (None, Vec::new()),
+        let (slot, specs, modules) = match block.open(&key) {
+            Some((i, c)) => (Some(i), c.accounts, c.modules),
+            None => (None, Vec::new(), None),
         };
         let mut guard = self.inner.lock().await;
         let u = guard.as_mut().ok_or(Error::Locked)?;
         let master = u.seed.master_xpriv(u.config.network)?;
-        let mut session = Session { key, slot, specs: Vec::new() };
+        let mut session = Session { key, slot, specs: Vec::new(), modules };
         for spec in specs.into_iter().filter(can_be_private) {
             // One that can't open right now (offline) is kept, not dropped.
             if let Ok(Opened::Onchain(a)) = self.open_private(&spec, &u.seed, &master, &u.config).await {
@@ -349,13 +377,17 @@ impl AppState {
     /// The open set's accounts.
     pub async fn private_view(&self) -> Result<PrivateView> {
         self.check_screen()?;
-        let (wallet, ids) = {
+        let (wallet, ids, modules) = {
             let guard = self.inner.lock().await;
             let u = guard.as_ref().ok_or(Error::Locked)?;
             let Some(s) = &u.hidden else {
-                return Ok(PrivateView { open: false, accounts: Vec::new() });
+                return Ok(PrivateView { open: false, accounts: Vec::new(), modules: None });
             };
-            (u.wallet.clone(), s.specs.iter().map(|s| s.id().clone()).collect::<Vec<_>>())
+            (
+                u.wallet.clone(),
+                s.specs.iter().map(|s| s.id().clone()).collect::<Vec<_>>(),
+                s.modules.clone(),
+            )
         };
         let mut accounts = Vec::new();
         for id in ids {
@@ -365,7 +397,7 @@ impl AppState {
                 }
             }
         }
-        Ok(PrivateView { open: true, accounts })
+        Ok(PrivateView { open: true, accounts, modules })
     }
 
     /// Ids of the open set's accounts (to keep them out of everything else).
@@ -403,6 +435,10 @@ impl AppState {
         let mut block = Block::read(&path)?;
         // The set may have moved (another device's change merged in).
         let slot = block.open(&session.key).map(|(i, _)| i).or(session.slot);
+        // With no accounts left there's nothing to lay out either.
+        if session.specs.is_empty() {
+            session.modules = None;
+        }
         match (slot, session.specs.is_empty()) {
             (Some(i), true) => {
                 block.clear(i);
@@ -411,7 +447,11 @@ impl AppState {
             (None, true) => {}
             (slot, false) => {
                 let i = slot.unwrap_or(session.key.home);
-                block.seal(i, &session.key, &session.specs)?;
+                block.seal(
+                    i,
+                    &session.key,
+                    &Contents { accounts: session.specs.clone(), modules: session.modules.clone() },
+                )?;
                 session.slot = Some(i);
             }
         }
@@ -472,14 +512,36 @@ impl AppState {
             .position(|s| s.id() == id)
             .ok_or_else(|| Error::Invalid("No such private account".into()))?;
         let spec = session.specs.remove(at);
+        let modules = session.modules.clone();
+        if let Some(m) = session.modules.as_mut() {
+            m.retain(|m| !m.id.ends_with(&format!(":{}", id.0)));
+        }
         if let Err(e) = self.private_save(session) {
             session.specs.insert(at, spec);
+            session.modules = modules;
             return Err(e);
         }
         u.wallet.remove_account(id).await;
         u.onchain.remove(id);
         u.refresh_monitor();
         Ok(spec)
+    }
+
+    /// Save how the open set's screen is laid out.
+    pub async fn private_save_modules(&self, modules: Vec<InstalledModule>) -> Result<()> {
+        let mut guard = self.inner.lock().await;
+        let u = guard.as_mut().ok_or(Error::Locked)?;
+        let session = u.hidden.as_mut().ok_or(Error::Locked)?;
+        // Nothing to keep a layout for (and nothing saved) without accounts.
+        if session.specs.is_empty() {
+            return Ok(());
+        }
+        let old = session.modules.replace(modules);
+        if let Err(e) = self.private_save(session) {
+            session.modules = old;
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Rename an account of the open set.
@@ -614,6 +676,10 @@ mod tests {
         }
     }
 
+    fn set(accounts: Vec<AccountSpec>) -> Contents {
+        Contents { accounts, modules: None }
+    }
+
     fn key(pin: &str) -> Key {
         // Cheap parameters: the real ones take half a second a go.
         let mut k = Zeroizing::new([0u8; 32]);
@@ -628,12 +694,12 @@ mod tests {
         let mut block = Block::random();
         let (a, b) = (key("111111"), key("222222"));
         assert!(block.open(&a).is_none());
-        block.seal(a.home, &a, &[spec("w-1", "Cold")]).unwrap();
+        block.seal(a.home, &a, &set(vec![spec("w-1", "Cold")])).unwrap();
         let other = (a.home + 1) % SLOTS;
-        block.seal(other, &b, &[spec("w-2", "Deep"), spec("w-3", "Deeper")]).unwrap();
-        let (i, specs) = block.open(&a).unwrap();
-        assert_eq!((i, specs.len(), specs[0].name()), (a.home, 1, "Cold"));
-        assert_eq!(block.open(&b).unwrap().1.len(), 2);
+        block.seal(other, &b, &set(vec![spec("w-2", "Deep"), spec("w-3", "Deeper")])).unwrap();
+        let (i, c) = block.open(&a).unwrap();
+        assert_eq!((i, c.accounts.len(), c.accounts[0].name()), (a.home, 1, "Cold"));
+        assert_eq!(block.open(&b).unwrap().1.accounts.len(), 2);
         assert!(block.open(&key("333333")).is_none());
         // Cleared: gone, and the other set untouched.
         block.clear(a.home);
@@ -663,8 +729,16 @@ mod tests {
                 }
             })
             .collect();
-        block.seal(3, &k, &many).unwrap();
-        assert_eq!(block.open(&k).unwrap().1.len(), 10);
+        // … with a customised screen: a card each and the usual modules.
+        let m = |id: String| InstalledModule { id, size: "small".into(), config: Value::Null };
+        let mut modules: Vec<_> = many.iter().map(|a| m(format!("hardware:{}", a.id()))).collect();
+        modules.extend(["balance", "activity", "pay-receive", "price", "fees"].map(|t| m(t.into())));
+        block.seal(3, &k, &Contents { accounts: many, modules: Some(modules) }).unwrap();
+        let back = block.open(&k).unwrap().1;
+        assert_eq!((back.accounts.len(), back.modules.unwrap().len()), (10, 15));
+        // A set saved by 0.1.56 (a bare list) still opens.
+        let old = serde_json::to_vec(&vec![spec("w-9", "Old")]).unwrap();
+        assert!(matches!(serde_json::from_slice::<Saved>(&old).unwrap(), Saved::Accounts(a) if a.len() == 1));
         assert!(block.0.iter().all(|s| s.len() == SLOT_BYTES));
         let json = block.to_json();
         assert!(Block::from_json(&json).unwrap() == block);
@@ -689,7 +763,7 @@ mod tests {
                 spec(&format!("w-{}", hex(&r)), &format!("Account {i}"))
             })
             .collect();
-        assert!(block.seal(0, &k, &many).is_err());
+        assert!(block.seal(0, &k, &set(many)).is_err());
         assert!(block == before);
     }
 
@@ -698,8 +772,8 @@ mod tests {
         let base = Block::random();
         let (a, b) = (key("111111"), key("222222"));
         let (mut phone, mut desk) = (base.clone(), base.clone());
-        phone.seal(1, &a, &[spec("w-1", "Phone's")]).unwrap();
-        desk.seal(5, &b, &[spec("w-2", "Desk's")]).unwrap();
+        phone.seal(1, &a, &set(vec![spec("w-1", "Phone's")])).unwrap();
+        desk.seal(5, &b, &set(vec![spec("w-2", "Desk's")])).unwrap();
         let merged = Block::merge(Some(&base), &phone, &desk);
         assert!(merged.open(&a).is_some() && merged.open(&b).is_some());
         // The other way round gives the same.
@@ -812,6 +886,13 @@ mod tests {
         assert_eq!(v.accounts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Deep cold"]);
         let id = v.accounts[0].id.clone();
         s.private_rename(&id, "Deeper cold").await.unwrap();
+        // Its screen's layout is kept with it (and nowhere else).
+        assert!(v.modules.is_none());
+        let m = |id: String| InstalledModule { id, size: "small".into(), config: Value::Null };
+        s.private_save_modules(vec![m("balance".into()), m(format!("watch:{id}"))]).await.unwrap();
+        s.private_open("111111").await.unwrap();
+        assert_eq!(s.private_view().await.unwrap().modules.unwrap().len(), 2);
+        assert_eq!(files_with(dir.path(), &format!("watch:{id}")), Vec::<String>::new());
 
         // A second PIN keeps a set of its own.
         s.private_open("222222").await.unwrap();

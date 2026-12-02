@@ -98,8 +98,8 @@ export function AddHardwareSheet() {
         device: device.name,
         private: useWallet.getState().privateOpen,
       });
-      const { accounts: all, layout, privateOpen } = useWallet.getState();
-      if (!privateOpen && !walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
+      const { accounts: all, layout } = useWallet.getState();
+      if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
       notify("ok", `Added ${account.name}`);
       if (direct && accountNo === "0") void lookForMore(account.name);

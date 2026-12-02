@@ -5,7 +5,6 @@ import { refreshSpendingHealth, resetSpendingHealth } from "./components/Spendin
 import { refreshEcashContact } from "./components/EcashContact";
 import { ConfirmHost } from "./components/Confirm";
 import { PinHost } from "./components/PinPrompt";
-import { PrivateHome } from "./PrivateHome";
 import { api } from "./api";
 import { DesktopShell, useDesktopLayout } from "./Desktop";
 import { Home } from "./Home";
@@ -122,7 +121,7 @@ export function App() {
 
   // Locking closes the private accounts (the wallet drops them too).
   useEffect(() => {
-    if (status !== "unlocked" && useWallet.getState().privateOpen) useWallet.setState({ privateOpen: false, accounts: [], activity: [] });
+    if (status !== "unlocked" && useWallet.getState().privateOpen) useWallet.setState({ privateOpen: false, accounts: [], activity: [], layout: null });
   }, [status]);
 
   useEffect(() => {
@@ -192,7 +191,7 @@ export function App() {
       {status === "unlocked" && (
         // Keyed, so hiding or showing balances redraws every amount.
         <Fragment key={hideBalances ? "hidden" : "shown"}>
-          {privateOpen ? <PrivateHome /> : desktop ? <DesktopShell /> : <Home />}
+          {privateOpen ? <Home title="Private accounts" /> : desktop ? <DesktopShell /> : <Home />}
           <ActiveSheet />
         </Fragment>
       )}

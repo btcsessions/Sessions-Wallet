@@ -75,6 +75,7 @@ export const tauriApi: WalletApi = {
   privateView: () => invoke("private_view"),
   privateConfirm: (pin) => invoke("private_confirm", { pin }),
   privateActivity: (limit) => invoke("private_activity", { limit }),
+  privateSaveModules: (modules) => invoke("private_save_modules", { modules }),
   makeAccountPrivate: (id) => invoke("make_account_private", { id }),
   makeAccountPublic: (id) => invoke("make_account_public", { id }),
   addAccount: (spec) => invoke("add_account", { spec }),

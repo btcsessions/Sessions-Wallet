@@ -166,6 +166,7 @@ pub fn run() {
             commands::private_view,
             commands::private_confirm,
             commands::private_activity,
+            commands::private_save_modules,
             commands::make_account_private,
             commands::make_account_public,
             commands::create_wallet,
