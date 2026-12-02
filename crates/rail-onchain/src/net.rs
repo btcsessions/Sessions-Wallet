@@ -159,6 +159,8 @@ pub(crate) struct Net {
     pub lanes: Arc<Lanes>,
     /// Written once the first full scan has finished (see [`Inner::scanned`]).
     pub marker: Option<PathBuf>,
+    /// Wide syncs so far this session.
+    pub wide_rounds: std::sync::atomic::AtomicU32,
     /// A background job is queued or running.
     running: AtomicBool,
     /// ... and has its turn on the server (not just queued).
@@ -184,6 +186,7 @@ impl Net {
             lanes: chain.lanes().clone(),
             chain,
             marker,
+            wide_rounds: Default::default(),
             running: AtomicBool::new(false),
             active: AtomicBool::new(false),
             progress: Notify::new(),
@@ -487,15 +490,44 @@ async fn first_scan(inner: &Mutex<Inner>, net: &Net) -> Result<bool> {
     Ok(true)
 }
 
+/// Every address this wallet has handed out, and (when `ahead`) the next
+/// [`STOP_GAP`] it hasn't, receive and change. Another app on the same keys
+/// (the hardware wallet's own, say) hands out addresses this one has never
+/// shown: without looking ahead, a payment to one is never seen.
+pub(crate) fn wide_sync_request(
+    w: &Wallet,
+    ahead: bool,
+) -> bdk_wallet::chain::spk_client::SyncRequest<(KeychainKind, u32)> {
+    let mut b = w.start_sync_with_revealed_spks();
+    if ahead {
+        let index = w.spk_index();
+        for k in [KeychainKind::External, KeychainKind::Internal] {
+            let from = index.last_revealed_index(k).map_or(0, |i| i + 1);
+            if let Some(spks) = index.unbounded_spk_iter(k) {
+                let next: Vec<_> = spks
+                    .skip(from as usize)
+                    .take(STOP_GAP)
+                    .map(|(i, spk)| ((k, i), spk))
+                    .collect();
+                b = b.spks_with_indexes(next);
+            }
+        }
+    }
+    b.build()
+}
+
+/// Look ahead on a session's first wide sync, then on every this-many-th
+/// (about every 15 minutes): it costs a request per address.
+const AHEAD_EVERY: u32 = 3;
+
 async fn wide_sync(inner: &Mutex<Inner>, net: &Net) -> Result<bool> {
     let before = fingerprint(&inner.lock().await.wallet);
+    let round = net.wide_rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let ahead = round % AHEAD_EVERY == 0;
     let update = with_retries("wide sync", net.chain.extra_tries(), || async {
         let (request, known) = {
             let i = inner.lock().await;
-            (
-                i.wallet.start_sync_with_revealed_spks().build(),
-                Known::of(&i.wallet),
-            )
+            (wide_sync_request(&i.wallet, ahead), Known::of(&i.wallet))
         };
         net.chain.sync(request, known).await
     })

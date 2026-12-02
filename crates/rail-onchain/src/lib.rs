@@ -1494,6 +1494,65 @@ mod tests {
         assert!(!a.info().await.unwrap().scanning);
     }
 
+    /// A payment to an address this app never showed (the hardware wallet's
+    /// own app handed it out) is found: the wide sync looks past the
+    /// addresses it has revealed, and the wallet takes what it finds there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn payments_to_addresses_this_app_never_showed_are_found() {
+        use bdk_wallet::bitcoin::{absolute, transaction, Amount, OutPoint, Transaction, TxIn, TxOut};
+        use std::sync::atomic::Ordering::SeqCst;
+        let server = fake_esplora(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        // A second account of the same keys (index 1), nothing received yet.
+        let a = hot_on(dir.path(), "second", 1, &server.url);
+        a.sync().await.unwrap();
+        until_scanned(&a).await;
+
+        // The address another app would hand out fifth.
+        let (spk, asked_plain, asked_ahead) = {
+            let inner = a.inner.lock().await;
+            let spk = inner.wallet.peek_address(KeychainKind::External, 4).script_pubkey();
+            let has = |ahead| {
+                net::wide_sync_request(&inner.wallet, ahead)
+                    .iter_spks_with_expected_txids()
+                    .any(|s| s.spk == spk)
+            };
+            (spk.clone(), has(false), has(true))
+        };
+        assert!(!asked_plain, "revealed addresses alone don't include it");
+        assert!(asked_ahead, "looking ahead does");
+
+        // The wide sync asks the server about the next 20 of each keychain.
+        let before = server.served.load(SeqCst);
+        a.inner.lock().await.last_wide_sync = None;
+        a.sync().await.unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while server.served.load(SeqCst) - before < 40 {
+            assert!(std::time::Instant::now() < deadline, "only {} requests", server.served.load(SeqCst) - before);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+
+        // And what the server returns for it lands in the balance.
+        let tx = Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::new("11".repeat(32).parse().unwrap(), 0),
+                ..Default::default()
+            }],
+            output: vec![TxOut { value: Amount::from_sat(250_000), script_pubkey: spk }],
+        };
+        let mut update = bdk_wallet::Update::default();
+        update.tx_update.seen_ats.insert((tx.compute_txid(), 1_800_000_000));
+        update.tx_update.txs.push(std::sync::Arc::new(tx));
+        {
+            let mut inner = a.inner.lock().await;
+            inner.wallet.apply_update(update).unwrap();
+        }
+        let info = a.info().await.unwrap();
+        assert_eq!(info.balance.pending_in + info.balance.confirmed, 250_000);
+    }
+
     /// A wallet database without the scan marker (the old app saved the
     /// database before the first scan finished) is scanned again.
     #[tokio::test]
