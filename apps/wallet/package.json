@@ -28,6 +28,7 @@
     "@trezor/connect-web": "^10.0.1",
     "buffer": "^6.0.3",
     "events": "^3.3.0",
+    "jsbarcode": "^3.12.3",
     "qr-scanner": "^1.4.2",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

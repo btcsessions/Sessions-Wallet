@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { GiftCard, PastOrder } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
+import { Barcode, barcodeText } from "../components/Barcode";
 import { Icon } from "../components/Icon";
 import { CopyButton, Sheet, useBusy, useSecureScreen } from "../components/ui";
 import { errorText, relativeTime } from "../format";
@@ -264,6 +265,7 @@ export function CardSheet({ id }: { id: string }) {
   const card = useSpend((s) => s.cards.find((c) => c.id === id));
   const refresh = useSpend((s) => s.refresh);
   const [busy, run] = useBusy();
+  const [showBars, setShowBars] = useState(false);
   // A code is as good as money: keep it out of screenshots and the app switcher.
   useSecureScreen(true);
 
@@ -279,6 +281,7 @@ export function CardSheet({ id }: { id: string }) {
     );
   }
   const extras = Object.entries(card.extra ?? {});
+  const bars = card.code ? barcodeText(card.code) : null;
   const archive = (archived: boolean) =>
     run(async () => {
       const reached = await (await api()).cardArchive(card.id, archived);
@@ -322,6 +325,19 @@ export function CardSheet({ id }: { id: string }) {
           {card.code && <Secret label="Code" value={card.code} />}
           {card.pin && <Secret label="PIN" value={card.pin} />}
         </div>
+      )}
+      {bars && (
+        <>
+          {showBars && <Barcode value={bars} />}
+          <button className="btn block" style={{ marginBottom: showBars ? 6 : 14 }} onClick={() => setShowBars(!showBars)}>
+            {showBars ? "Hide barcode" : "Show barcode"}
+          </button>
+          {showBars && (
+            <p className="group-note" style={{ margin: "0 4px 14px", textAlign: "center" }}>
+              Drawn from the code, in the kind of barcode most tills read. If a till won't scan it, read out the code or open the card's page.
+            </p>
+          )}
+        </>
       )}
       {card.link && (
         <>
