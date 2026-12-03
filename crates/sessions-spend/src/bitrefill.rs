@@ -428,6 +428,7 @@ fn card_from_order(order: &Value, invoice_id: &str, now: u64) -> Option<Card> {
                 .unwrap_or(now),
             archived: ["is_archived", "archived"].iter().any(|k| order.get(*k).and_then(Value::as_bool) == Some(true)),
             archive_unsent: false,
+            barcode: None,
             deleted: false,
         }
         .settled()

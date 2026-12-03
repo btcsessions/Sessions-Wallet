@@ -429,6 +429,10 @@ export interface WalletApi {
   /** Where the change reached: Bitrefill too, Bitrefill later, or only here (a card typed in). */
   cardArchive(id: string, archived: boolean): Promise<"bitrefill" | "later" | "here">;
   cardDelete(id: string): Promise<void>;
+  /** Find the barcode in a picture, given as brightness values (base64, one byte a pixel). On this device only. */
+  cardReadBarcode(width: number, height: number, luma: string): Promise<{ kind: string; text: string } | null>;
+  /** Keep the barcode read from the shop's page with a card; `null` forgets it. */
+  cardSetBarcode(id: string, barcode: { kind: string; text: string } | null): Promise<void>;
   /** Open a saved card's own link in the browser: its main one, or the one under a named detail. */
   cardOpenLink(id: string, detail?: string): Promise<void>;
   /** The last requests to Bitrefill in outline, with no codes or links in it. */

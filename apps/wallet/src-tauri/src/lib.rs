@@ -177,6 +177,8 @@ pub fn run() {
             spend::card_save,
             spend::card_archive,
             spend::card_delete,
+            spend::card_set_barcode,
+            spend::card_read_barcode,
             spend::card_open_link,
             spend::spend_diagnostics,
             commands::status,

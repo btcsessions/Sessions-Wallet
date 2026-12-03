@@ -250,6 +250,8 @@ export const tauriApi: WalletApi = {
   cardSave: (card) => invoke("card_save", { card }),
   cardArchive: (id, archived) => invoke("card_archive", { id, archived }),
   cardDelete: (id) => invoke("card_delete", { id }),
+  cardReadBarcode: (width, height, luma) => invoke("card_read_barcode", { width, height, luma }),
+  cardSetBarcode: (id, barcode) => invoke("card_set_barcode", { id, kind: barcode?.kind ?? null, text: barcode?.text ?? null }),
   cardOpenLink: (id, detail) => invoke("card_open_link", { id, detail: detail ?? null }),
   spendDiagnostics: () => invoke("spend_diagnostics"),
   onSpendSignedIn: (cb) => listen<{ ok: boolean; error: string | null }>("spend://signed-in", (e) => cb(e.payload)),

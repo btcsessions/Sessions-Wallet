@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { GiftCard, PastOrder } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
-import { Barcode, barcodeText } from "../components/Barcode";
+import { KIND_NAMES, barsFromCode, readBars, type Bars } from "../barcode";
+import { Barcode } from "../components/Barcode";
 import { Icon } from "../components/Icon";
 import { CopyButton, Sheet, useBusy, useSecureScreen } from "../components/ui";
 import { errorText, relativeTime } from "../format";
@@ -266,6 +267,8 @@ export function CardSheet({ id }: { id: string }) {
   const refresh = useSpend((s) => s.refresh);
   const [busy, run] = useBusy();
   const [showBars, setShowBars] = useState(false);
+  const [reading, setReading] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   // A code is as good as money: keep it out of screenshots and the app switcher.
   useSecureScreen(true);
 
@@ -281,7 +284,34 @@ export function CardSheet({ id }: { id: string }) {
     );
   }
   const extras = Object.entries(card.extra ?? {});
-  const bars = card.code ? barcodeText(card.code) : null;
+  // The shop's own barcode when one was added; otherwise the code on its own.
+  const bars = card.barcode ?? (card.code ? barsFromCode(card.code) : null);
+
+  const setBars = (found: Bars | null) =>
+    run(async () => {
+      await (await api()).cardSetBarcode(card.id, found);
+      await refresh();
+      if (found) {
+        setShowBars(true);
+        notify("ok", "Barcode saved with this card");
+      }
+    });
+
+  const fromPicture = async (file: File | undefined, input: HTMLInputElement) => {
+    // So the same picture can be picked again.
+    input.value = "";
+    if (!file) return;
+    setReading(true);
+    try {
+      const found = await readBars(file);
+      if (!found) notify("error", "No barcode found in that picture. Try a screenshot with the barcode large and sharp.");
+      else await setBars(found);
+    } catch {
+      notify("error", "That picture couldn't be read");
+    } finally {
+      setReading(false);
+    }
+  };
   const archive = (archived: boolean) =>
     run(async () => {
       const reached = await (await api()).cardArchive(card.id, archived);
@@ -326,17 +356,37 @@ export function CardSheet({ id }: { id: string }) {
           {card.pin && <Secret label="PIN" value={card.pin} />}
         </div>
       )}
-      {bars && (
+      {(bars || card.code || card.pin) && (
         <>
-          {showBars && <Barcode value={bars} />}
-          <button className="btn block" style={{ marginBottom: showBars ? 6 : 14 }} onClick={() => setShowBars(!showBars)}>
-            {showBars ? "Hide barcode" : "Show barcode"}
-          </button>
+          {showBars && bars && <Barcode bars={bars} />}
           {showBars && (
-            <p className="group-note" style={{ margin: "0 4px 14px", textAlign: "center" }}>
-              Drawn from the code, in the kind of barcode most tills read. If a till won't scan it, read out the code or open the card's page.
+            <p className="group-note" style={{ margin: "0 4px 10px", textAlign: "center" }}>
+              {card.barcode
+                ? `The barcode from the shop's page (${KIND_NAMES[card.barcode.kind] ?? "barcode"}).`
+                : bars
+                  ? "Drawn from the code alone. Many shops put more in theirs, so a till may not take this one: add the one from the shop's page."
+                  : "No barcode yet. Add the one from the shop's page."}
             </p>
           )}
+          <div className="notice-actions" style={{ marginBottom: 14 }}>
+            {(bars || showBars) && (
+              <button className="btn grow" onClick={() => setShowBars(!showBars)}>
+                {showBars ? "Hide barcode" : "Show barcode"}
+              </button>
+            )}
+            {(showBars || !bars) && (
+              <button className="btn grow" disabled={reading} onClick={() => picker.current?.click()}>
+                {reading ? <span className="spinner small" aria-hidden /> : <Icon name="photo" size={18} />}
+                {card.barcode ? "Replace from a screenshot" : "Barcode from a screenshot"}
+              </button>
+            )}
+          </div>
+          {showBars && card.barcode && (
+            <button className="text-button" style={{ display: "block", margin: "-6px auto 14px" }} onClick={() => setBars(null)}>
+              Remove this barcode
+            </button>
+          )}
+          <input ref={picker} type="file" accept="image/*" hidden onChange={(e) => void fromPicture(e.target.files?.[0], e.target)} />
         </>
       )}
       {card.link && (

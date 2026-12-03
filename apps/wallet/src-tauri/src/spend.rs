@@ -806,6 +806,29 @@ pub async fn card_delete(state: State<'_, AppState>, id: String) -> Result<()> {
     save_cards(&state, &saved)
 }
 
+/// Find the barcode in a picture the user picked. The picture comes as
+/// brightness values (base64, one byte a pixel) and is only looked at here.
+#[tauri::command]
+pub async fn card_read_barcode(width: u32, height: u32, luma: String) -> Result<Option<sessions_spend::cards::Barcode>> {
+    tokio::task::spawn_blocking(move || sessions_spend::barcode::read_base64(&luma, width as usize, height as usize))
+        .await
+        .map_err(|_| Error::Invalid("That picture couldn't be read".into()))
+}
+
+/// Keep the barcode read from a picture of the shop's page with a card,
+/// or forget it (no kind and text).
+#[tauri::command]
+pub async fn card_set_barcode(state: State<'_, AppState>, id: String, kind: Option<String>, text: Option<String>) -> Result<()> {
+    let barcode = match (kind, text) {
+        (Some(kind), Some(text)) => Some(sessions_spend::cards::Barcode::checked(&kind, &text)?),
+        _ => None,
+    };
+    let keys = keys(&state).await?;
+    let mut saved = CardBox::load(&state.paths.cards())?;
+    saved.set_barcode(&keys.cards, &id, barcode)?;
+    save_cards(&state, &saved)
+}
+
 /// Open a saved card's own link in the browser: its main one, or one kept
 /// among its details (`detail` is that detail's name). Only a link saved
 /// on a card can be opened this way.
@@ -843,12 +866,13 @@ pub async fn spend_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
         for (n, c) in CardBox::load(&state.paths.cards()).map(|b| b.cards(&keys.cards)).unwrap_or_default().iter().take(12).enumerate() {
             let order = c.order_id.as_deref().map(|id| format!("{} long, {}", id.len(), if bitrefill::order_id_ok(id) { "theirs" } else { "not an order id" }));
             out.push_str(&format!(
-                "card {}: {}, code {}, pin {}, link {}, order id {}, archived {}{}, also: {}\n",
+                "card {}: {}, code {}, pin {}, link {}, barcode {}, order id {}, archived {}{}, also: {}\n",
                 n + 1,
                 c.source,
                 if c.code.is_some() { "yes" } else { "no" },
                 if c.pin.is_some() { "yes" } else { "no" },
                 if c.link.is_some() { "yes" } else { "no" },
+                c.barcode.as_ref().map(|b| format!("{}, {} long", b.kind, b.text.chars().count())).unwrap_or_else(|| "none".into()),
                 order.unwrap_or_else(|| "none".into()),
                 if c.archived { "yes" } else { "no" },
                 if c.archive_unsent { " (not sent)" } else { "" },

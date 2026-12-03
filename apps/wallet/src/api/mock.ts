@@ -1635,6 +1635,14 @@ export const mockApi: WalletApi = {
   async cardDelete(id) {
     giftCards = giftCards.filter((c) => c.id !== id);
   },
+  async cardReadBarcode(width, height) {
+    await sleep(500);
+    // The preview can't read pictures: a tiny one stands for "nothing found".
+    return width * height < 100_000 ? null : { kind: "code128", text: "917993666311186034928155207716" };
+  },
+  async cardSetBarcode(id, barcode) {
+    giftCards = giftCards.map((c) => (c.id === id ? { ...c, barcode } : c));
+  },
   async cardOpenLink() {
     /* nowhere to go in the preview */
   },

@@ -933,6 +933,8 @@ export interface GiftCard {
   pin?: string;
   link?: string;
   instructions?: string;
+  /** The barcode read from the shop's page, when one has been added. */
+  barcode?: { kind: string; text: string } | null;
   extra?: Record<string, string>;
   addedAt: number;
   archived: boolean;

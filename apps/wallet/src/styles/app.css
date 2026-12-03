@@ -3499,11 +3499,19 @@ button {
   margin: 0 0 10px;
 }
 
+.gift-barcode {
+  min-height: 60px;
+}
+
 .gift-barcode svg {
   display: block;
   width: 100%;
   height: auto;
-  max-height: 150px;
+  max-height: 170px;
+}
+
+.gift-barcode.square svg {
+  max-height: 260px;
 }
 
 .gift-detail-link {

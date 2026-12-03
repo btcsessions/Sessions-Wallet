@@ -59,6 +59,10 @@ pub struct Card {
     pub link: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// The barcode the shop's own page shows for this card, read from a
+    /// picture of it. (Shops often put more in it than the card's number.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barcode: Option<Barcode>,
     /// Anything else Bitrefill sent with the card (serial number, expiry…).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
@@ -71,6 +75,32 @@ pub struct Card {
     pub archive_unsent: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+}
+
+/// A barcode, as what it is and what it says, so it can be drawn again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Barcode {
+    /// One of [`BARCODE_KINDS`].
+    pub kind: String,
+    pub text: String,
+}
+
+/// The kinds of barcode a card can keep (the names the screen draws by).
+pub const BARCODE_KINDS: [&str; 12] =
+    ["code128", "code39", "code93", "ean13", "ean8", "upca", "upce", "interleaved2of5", "qrcode", "pdf417", "datamatrix", "azteccode"];
+
+impl Barcode {
+    /// A barcode worth keeping: a known kind, and printable text of a
+    /// sensible length.
+    pub fn checked(kind: &str, text: &str) -> Result<Self> {
+        let ok = BARCODE_KINDS.contains(&kind)
+            && (1..=600).contains(&text.chars().count())
+            && text.chars().all(|c| !c.is_control() || c == '\n' || c == '\r' || c == '\t' || c == '\u{1d}');
+        if !ok {
+            return Err(SpendError::Invalid("That barcode can't be kept".into()));
+        }
+        Ok(Self { kind: kind.into(), text: text.into() })
+    }
 }
 
 impl Card {
@@ -339,6 +369,13 @@ impl CardBox {
         Ok(true)
     }
 
+    /// Keep the barcode read from the shop's page, or forget it (`None`).
+    pub fn set_barcode(&mut self, key: &CardKey, id: &str, barcode: Option<Barcode>) -> Result<()> {
+        let mut card = self.get(key, id).ok_or_else(|| SpendError::Invalid("That card isn't here any more".into()))?;
+        card.barcode = barcode;
+        self.put(key, card)
+    }
+
     pub fn set_archived(&mut self, key: &CardKey, id: &str, archived: bool) -> Result<()> {
         let mut card = self.get(key, id).ok_or_else(|| SpendError::Invalid("That card is gone".into()))?;
         // One from Bitrefill: they are told too (see `archive_sent`).
@@ -433,6 +470,31 @@ mod tests {
         let forged = Sealed { id: "bf-2".into(), v: sealed.v.clone() };
         assert!(open(&key, &forged).is_err());
         assert!(open(&key, &sealed).is_ok());
+    }
+
+    #[test]
+    fn a_card_keeps_the_barcode_read_from_the_shops_page() {
+        let key = CardKey::derive("s");
+        let mut b = CardBox::default();
+        b.put(&key, card("bf-1", "Grocer", 10)).unwrap();
+        let bars = Barcode::checked("code128", "917993666311186034928155207716").unwrap();
+        b.set_barcode(&key, "bf-1", Some(bars.clone())).unwrap();
+        // Sealed with the rest of the card, and back again.
+        let again = CardBox::from_json(&b.to_json());
+        assert_eq!(again.get(&key, "bf-1").unwrap().barcode, Some(bars));
+        assert!(!serde_json::to_string(&again.to_json()).unwrap().contains("9179936663"));
+        b.set_barcode(&key, "bf-1", None).unwrap();
+        assert_eq!(b.get(&key, "bf-1").unwrap().barcode, None);
+        assert!(b.set_barcode(&key, "bf-9", None).is_err());
+        // Only known kinds, and text that could be a barcode's.
+        assert!(Barcode::checked("qrcode", "https://example.com/c/1").is_ok());
+        assert!(Barcode::checked("made-up", "123").is_err());
+        assert!(Barcode::checked("code128", "").is_err());
+        assert!(Barcode::checked("code128", "12\u{0}3").is_err());
+        assert!(Barcode::checked("pdf417", &"1".repeat(601)).is_err());
+        // A card saved before barcodes were kept reads as having none.
+        let plain = serde_json::to_value(card("bf-2", "Fuel", 20)).unwrap();
+        assert!(plain.get("barcode").is_none());
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! possible without buying anything (registering, the catalogue, a product);
 //! what a purchase returns is read tolerantly and noted in [`bitrefill`].
 
+pub mod barcode;
 pub mod bitrefill;
 pub mod cards;
 pub mod mcp;
