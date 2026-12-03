@@ -3253,3 +3253,352 @@ button {
   font-size: 14px;
   font-weight: 600;
 }
+
+/* ───────── Spend: tabs, gift cards, the Bitrefill shop ───────── */
+
+/* Phones: Wallet and Spend, drawn like the Send and Receive buttons. */
+.tabs {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 8px var(--gutter) calc(var(--safe-bottom) + 10px);
+  background: var(--material);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-top: 0.5px solid var(--separator);
+}
+
+.tabs .btn {
+  min-height: 56px;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 15px;
+}
+
+.tabs .btn.primary svg {
+  color: var(--on-accent);
+}
+
+/* Room for the tabs under the last tile, and toasts above them. */
+.with-tabs .app {
+  padding-bottom: calc(var(--safe-bottom) + 112px);
+}
+
+.with-tabs ~ .toast {
+  bottom: calc(var(--safe-bottom) + 96px);
+}
+
+.notice-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.notice .spinner {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 4px;
+}
+
+.text-button.danger {
+  color: var(--red);
+}
+
+.btn.danger-outline {
+  color: var(--red);
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--red);
+}
+
+[data-skin="sessions"] .btn.danger-outline {
+  box-shadow: inset 0 0 0 2px var(--red);
+}
+
+/* A saved card: a strip in the shop's colour. */
+.gift-strip {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 68px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: var(--shop, #4a4f63);
+  color: #fff;
+  text-align: left;
+  transition: transform 0.12s ease;
+}
+
+.gift-strip:active {
+  transform: scale(0.985);
+}
+
+.gift-strip-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.gift-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gift-strip-top .num {
+  flex: none;
+}
+
+.gift-strip-sub {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.gift-stack,
+.gift-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gift-title {
+  justify-content: space-between;
+}
+
+.gift-title .grow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gift-count {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+/* The Bitrefill tile is one big button. */
+.gift-tile {
+  position: relative;
+  text-align: left;
+  align-items: flex-start;
+  cursor: pointer;
+  padding-right: 68px;
+}
+
+.gift-tile .tile-title {
+  --tint: var(--electro-ink, var(--blue));
+}
+
+.gift-go {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  margin-top: -19px;
+}
+
+/* A card, large: on its own sheet and at checkout. */
+.gift-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 14px;
+  min-height: 112px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  background: var(--shop, #4a4f63);
+  color: #fff;
+}
+
+.gift-hero-name {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.gift-hero-sub {
+  font-size: 13px;
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.gift-hero-value {
+  flex: none;
+  font-family: var(--font-number);
+  font-weight: 700;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.gift-secret {
+  gap: 10px;
+  min-height: 56px;
+}
+
+.gift-secret-label {
+  flex: none;
+  width: 44px;
+  font-size: 15px;
+  color: var(--label-2);
+}
+
+.gift-code {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.gift-text {
+  margin: 0 16px;
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  color: var(--label);
+}
+
+.gift-text.small {
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.gift-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.gift-actions .btn {
+  min-height: 56px;
+  padding: 0 6px;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 14px;
+}
+
+.gift-amounts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.gift-amounts .btn {
+  min-height: 46px;
+  padding: 0 4px;
+  font-size: 16px;
+}
+
+.gift-amounts .btn[aria-pressed="true"] {
+  background: var(--label);
+  color: var(--bg);
+  box-shadow: none;
+}
+
+.gift-row {
+  width: 100%;
+  text-align: left;
+  min-height: 60px;
+}
+
+.gift-initial {
+  color: #fff;
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.gift-signin {
+  max-width: 460px;
+  margin: 18px auto 0;
+  text-align: center;
+}
+
+.gift-signin h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-title);
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.012em;
+}
+
+.gift-signin > p {
+  margin: 0 auto 20px;
+  max-width: 44ch;
+  color: var(--label-2);
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.gift-signin .gift-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--label);
+}
+
+.empty .spinner {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 6px;
+}
+
+[data-skin="sessions"] .gift-strip {
+  border-radius: 10px;
+}
+
+[data-skin="sessions"] .gift-hero {
+  border-radius: 10px;
+}
+
+[data-skin="sessions"] .gift-hero-value {
+  font-weight: 400;
+  font-size: 40px;
+  letter-spacing: 0.01em;
+}
+
+[data-skin="sessions"] .gift-signin h2 {
+  font-weight: 400;
+  font-size: 30px;
+  text-transform: uppercase;
+}
+
+[data-skin="sessions"] .gift-count {
+  font-weight: 600;
+}
+
+/* Two-line rows inside buttons: the title over its note. */
+.gift-row .row-title,
+.gift-row .row-sub,
+.gift-lines .row-title,
+.gift-lines .row-sub {
+  display: block;
+}
+
+.notice-problem {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--label-2);
+}

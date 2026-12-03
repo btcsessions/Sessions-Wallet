@@ -1,0 +1,45 @@
+id: esso-and-mobil-canada
+name: Esso and Mobil Canada
+country_code: CA
+currency: CAD
+categories[1]: gasoline
+recipient_type: none
+in_stock: true
+ratings:
+  rating_value: 4.9
+  rating_count: 18
+  review_count: 10
+  score_distribution[5]: 0,0,0,1,17
+reviews[3]{content,score,score_max,author_name,created_time,date}:
+  "Works well, thanks.",5,5,Reviewer 1,"2025-12-22T17:57:59.658Z",2025-12-22
+  "Works well, thanks.",5,5,Reviewer 2,"2025-12-22T17:57:59.658Z",2025-12-22
+  "Works well, thanks.",5,5,Reviewer 3,"2025-12-22T17:57:59.658Z",2025-12-22
+packages[13]{package_value,package_currency,payment_price,payment_currency}:
+  "5",CAD,"5.22",CAD
+  "10",CAD,"10.08",CAD
+  "20",CAD,"20.00",CAD
+  "50",CAD,"50.00",CAD
+  "100",CAD,"100.00",CAD
+  "150",CAD,"150.01",CAD
+  "200",CAD,"200.01",CAD
+  "250",CAD,"249.99",CAD
+  "300",CAD,"300.00",CAD
+  "350",CAD,"350.00",CAD
+  "400",CAD,"400.00",CAD
+  "450",CAD,"450.00",CAD
+  "500",CAD,"500.00",CAD
+range:
+  min: 5
+  max: 500
+  step: 0.01
+  currency: CAD
+  note: "Custom denominations supported. Pass any value within [min, max] (multiples of step) as package_value; the listed packages are sample values."
+url: "https://www.bitrefill.com/esso-and-mobil-canada/"
+subtitles: "Fuel, car washes & snacks at 2,000+ stations."
+descriptions: "<p>Description left out of this test file.</p>"
+instructions: "<ul>\n<b>How to use your e-card:</b>\n<li>In store: Print out this page, or show the barcode on your phone</li>\n<li>At the pump: add the card in the station's app</li>\n</ul>"
+termsConditions: "<p>Terms left out of this test file. Not redeemable for cash.</p>"
+payment_methods:
+  address_based[24]: ethereum,eth_base,usdc_base,usdt_erc20,usdt_trc20,usdc_erc20,usdc_polygon,usdt_polygon,usdc_arbitrum,usdt_arbitrum,usdc_solana,usdt_solana,solana,eth_arbitrum,usdc_bsc,usdt_bsc,lightning,ark,bitcoin,dogecoin,dash,litecoin,ton,usdt_ton
+  link_only[6]: fiat_card,google_pay,apple_pay,ideal,eps,p24
+  balance[2]: balance,cashback

@@ -4,6 +4,7 @@
 import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
+import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -349,6 +350,32 @@ let linkStarted = 0;
 const ledgerListeners = new Set<(s: import("./types").LedgerState) => void>();
 let mockPrivate: import("./types").PrivateQuote | null = null;
 let mockDevices: import("./types").LinkedDevice[] = [{ id: "me", name: "Android phone", kind: "phone", seenAt: Math.floor(Date.now() / 1000), thisDevice: true }];
+
+
+// --- Spend (pretend shop, pretend cards) -------------------------------------
+const spendListeners = new Set<(r: { ok: boolean; error: string | null }) => void>();
+let spendSignedIn = false;
+let spendOrders: SpendOrder[] = [];
+const spendChecks = new Map<string, number>();
+const SHOP: (GiftProduct & { min: number; max: number; packages: number[]; note: string })[] = [
+  { id: "northside-grocer-ca", name: "Northside Grocer", currency: "CAD", inStock: true, categories: ["groceries"], min: 10, max: 500, packages: [10, 25, 50, 100, 200], note: "Groceries in store and online." },
+  { id: "brew-lane-coffee-ca", name: "Brew Lane Coffee", currency: "CAD", inStock: true, categories: ["food", "restaurants"], min: 0, max: 0, packages: [5, 10, 25, 50], note: "Coffee and snacks at every Brew Lane." },
+  { id: "fuel-and-go-ca", name: "Fuel & Go", currency: "CAD", inStock: true, categories: ["gasoline"], min: 25, max: 250, packages: [25, 50, 100], note: "Fuel, car washes and snacks." },
+  { id: "streambox-ca", name: "StreamBox", currency: "CAD", inStock: true, categories: ["streaming"], min: 0, max: 0, packages: [15, 30, 60], note: "Films and series, any device." },
+  { id: "harbour-hardware-ca", name: "Harbour Hardware", currency: "CAD", inStock: false, categories: ["home"], min: 0, max: 0, packages: [25, 50, 100], note: "Tools, paint and garden." },
+  { id: "skyway-air-ca", name: "Skyway Air", currency: "CAD", inStock: true, categories: ["travel", "flights"], min: 50, max: 1000, packages: [50, 100, 250, 500], note: "Flights across Canada and beyond." },
+];
+let giftCards: GiftCard[] = [
+  { id: "bf-demo-1", source: "bitrefill", orderId: "demo-1", productId: "northside-grocer-ca", name: "Northside Grocer", value: "50", currency: "CAD", code: "6034 9281 5520 7716", pin: "4821", instructions: "Show the code at the till, or enter it at checkout online.", addedAt: now() - 3600, archived: false },
+  { id: "bf-demo-2", source: "bitrefill", orderId: "demo-2", productId: "fuel-and-go-ca", name: "Fuel & Go", value: "20", currency: "CAD", link: "https://example.com/card/demo-2", instructions: "Open the card's page and show the barcode at the till.", addedAt: now() - 12 * 86_400, archived: false },
+  { id: "m-demo-3", source: "manual", name: "Brew Lane Coffee", value: "25", currency: "CAD", code: "9906 1147 3320 5582", addedAt: now() - 19 * 86_400, archived: false },
+  { id: "bf-demo-4", source: "bitrefill", orderId: "demo-4", name: "Skyway Air", value: "100", currency: "CAD", code: "SKY-88H2-KQ0P", addedAt: now() - 40 * 86_400, archived: true },
+];
+function shopItem(id: string) {
+  const p = SHOP.find((x) => x.id === id);
+  if (!p) throw "That product isn't recognised";
+  return p;
+}
 
 export const mockApi: WalletApi = {
   isMock: true,
@@ -1445,5 +1472,153 @@ export const mockApi: WalletApi = {
   },
   async btcPrice(currency) {
     return currency === "CAD" ? 152_340 : 111_800;
+  },
+  async spendState() {
+    return { signedIn: spendSignedIn, orders: [...spendOrders] };
+  },
+  async bitrefillSignIn() {
+    // Pretend the browser opened and came back.
+    void sleep(1200).then(() => {
+      spendSignedIn = true;
+      spendListeners.forEach((cb) => cb({ ok: true, error: null }));
+    });
+  },
+  async bitrefillFinishSignIn() {
+    spendSignedIn = true;
+    return { signedIn: true, orders: [...spendOrders] };
+  },
+  async bitrefillSignOut() {
+    spendSignedIn = false;
+    return { signedIn: false, orders: [...spendOrders] };
+  },
+  async bitrefillSearch(query) {
+    if (!spendSignedIn) throw "Sign in to Bitrefill to continue";
+    await sleep(350);
+    const q = query.query.trim().toLowerCase();
+    const all = SHOP.filter((p) => !q || p.name.toLowerCase().includes(q));
+    const products = all.filter((p) => !query.category || p.categories.includes(query.category));
+    const counts = new Map<string, number>();
+    for (const p of all) for (const c of p.categories) counts.set(c, (counts.get(c) ?? 0) + 1);
+    return {
+      products: products.map(({ id, name, currency, inStock, categories }) => ({ id, name, currency, inStock, categories })),
+      categories: [...counts].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count),
+      found: products.length,
+      page: 1,
+      perPage: 40,
+    };
+  },
+  async bitrefillProduct(id) {
+    await sleep(300);
+    const p = shopItem(id);
+    const d: GiftDetails = {
+      id: p.id,
+      name: p.name,
+      currency: p.currency,
+      country: "CA",
+      inStock: p.inStock,
+      subtitle: p.note,
+      // About what CAD costs in sats in the preview.
+      packages: p.packages.map((v) => ({ value: String(v), currency: p.currency, priceSat: Math.round((v / 152_340) * 1e8) })),
+      range: p.max ? { min: p.min, max: p.max, step: 0.01 } : null,
+      instructions: "How to use your card:\n• In store: show the code at the till.\n• Online: enter the code at checkout.",
+      terms: "Not redeemable for cash. Treat this card like cash: it can't be replaced if lost.",
+      buyable: p.inStock,
+      blocked: p.inStock ? null : "Out of stock right now. Try again later.",
+    };
+    return d;
+  },
+  async bitrefillBuy(productId, value) {
+    await sleep(500);
+    const p = shopItem(productId);
+    const order: SpendOrder = {
+      invoiceId: `demo-${Date.now()}`,
+      productId,
+      name: p.name,
+      value,
+      currency: p.currency,
+      // A real (expired) invoice from the BOLT11 spec, so the Send screen can read it.
+      bolt11:
+        "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh",
+      createdAt: now(),
+      expiresAt: now() + 900,
+      state: "waiting",
+    };
+    spendOrders = [...spendOrders, order];
+    return order;
+  },
+  async bitrefillCheck(invoiceId) {
+    await sleep(300);
+    const order = spendOrders.find((o) => o.invoiceId === invoiceId);
+    if (!order) return { order: null, cards: [], progress: "waiting" as const };
+    // Pretend it's paid on the second look and delivered on the third.
+    const looks = (spendChecks.get(invoiceId) ?? 0) + 1;
+    spendChecks.set(invoiceId, looks);
+    if (looks < 2) return { order, cards: [], progress: "waiting" as const };
+    if (looks < 3) {
+      order.state = "paid";
+      return { order, cards: [], progress: "paid" as const };
+    }
+    const card: GiftCard = {
+      id: `bf-${invoiceId}`,
+      source: "bitrefill",
+      orderId: invoiceId,
+      productId: order.productId,
+      name: order.name,
+      value: order.value,
+      currency: order.currency,
+      code: "7741 0093 6625 1840",
+      pin: "0731",
+      instructions: "Show the code at the till, or enter it at checkout online.",
+      addedAt: now(),
+      archived: false,
+    };
+    giftCards = [card, ...giftCards];
+    spendOrders = spendOrders.filter((o) => o.invoiceId !== invoiceId);
+    return { order: null, cards: [card], progress: "delivered" as const };
+  },
+  async bitrefillDismiss(invoiceId) {
+    spendOrders = spendOrders.filter((o) => o.invoiceId !== invoiceId);
+    return { signedIn: spendSignedIn, orders: [...spendOrders] };
+  },
+  async bitrefillImport() {
+    await sleep(600);
+    return { found: 3, added: 0 };
+  },
+  async cards() {
+    return [...giftCards].sort((a, b) => b.addedAt - a.addedAt);
+  },
+  async cardSave(edit) {
+    if (!edit.name.trim()) throw "Give the card a name";
+    if (!edit.code?.trim() && !edit.pin?.trim() && !edit.link?.trim()) throw "Add the card's code or its link";
+    if (edit.link?.trim() && !edit.link.trim().startsWith("https://")) throw "Links must start with https://";
+    const clean = (v?: string) => v?.trim() || undefined;
+    const old = giftCards.find((c) => c.id === edit.id);
+    const card: GiftCard = {
+      ...(old ?? { id: `m-${Date.now()}`, source: "manual" as const, addedAt: now(), archived: false }),
+      name: edit.name.trim(),
+      value: clean(edit.value),
+      currency: clean(edit.currency)?.toUpperCase(),
+      code: clean(edit.code),
+      pin: clean(edit.pin),
+      link: clean(edit.link),
+    };
+    giftCards = old ? giftCards.map((c) => (c.id === card.id ? card : c)) : [card, ...giftCards];
+    return card;
+  },
+  async cardArchive(id, archived) {
+    giftCards = giftCards.map((c) => (c.id === id ? { ...c, archived } : c));
+  },
+  async cardDelete(id) {
+    giftCards = giftCards.filter((c) => c.id !== id);
+  },
+  async cardOpenLink() {
+    /* nowhere to go in the preview */
+  },
+  async spendDiagnostics() {
+    return "Sessions Wallet preview\nBitrefill: pretend shop\nNo requests leave the preview.";
+  },
+  async onSpendSignedIn(cb) {
+    spendListeners.add(cb);
+    return () => spendListeners.delete(cb);
   },
 };

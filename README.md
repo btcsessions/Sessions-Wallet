@@ -12,6 +12,7 @@ A self-custodial bitcoin wallet you build yourself. It starts as a dead-simple s
 | Ecash | Cashu tokens from a mint you pick, send sats as a link | CDK |
 | Move | Shift sats between any two accounts in one step | core planner |
 | Watch-only, fees, price | Readouts | |
+| Spend (early, off by default) | Buy gift cards from Bitrefill with Spending and keep them in the wallet | Bitrefill |
 
 Runs on macOS, Windows, Linux, iOS, Android and GrapheneOS (no Google services needed) from one codebase.
 
@@ -26,6 +27,7 @@ crates/rail-onchain     On-chain accounts (BDK): hot, multisig, hardware, watch-
 crates/rail-spark       Spending account (Breez SDK – Spark)
 crates/rail-liquid      Liquid swaps (Boltz): no L-BTC is ever held
 crates/rail-ecash       Cashu ecash accounts (CDK)
+crates/sessions-spend   Spend: Bitrefill sign-in and orders, saved gift cards
 ```
 
 **Accounts, methods and moves.** Every account says which payment methods it can receive and pay (bitcoin address, BOLT11, Spark address, Liquid address…). To pay something or move between accounts, the planner matches the payer's methods with the receiver's, routing through a swap provider or a hub account (usually Spending) when there's no direct path. The UI shows the route and the exact fee before you confirm.
@@ -64,7 +66,7 @@ Dependency note: the Boltz client depends on a yanked `secp256k1` beta that is p
 
 ## Privacy
 
-By default, on-chain data, fee estimates and prices come from mempool.space. Point the wallet at your own node (Umbrel, Start9, mempool) in Settings and your on-chain accounts talk only to it. Other modules necessarily talk to their own services: Spending to Spark operators and Breez, Liquid swaps to Boltz and a Liquid explorer, ecash to your chosen mint.
+By default, on-chain data, fee estimates and prices come from mempool.space. Point the wallet at your own node (Umbrel, Start9, mempool) in Settings and your on-chain accounts talk only to it. Other modules necessarily talk to their own services: Spending to Spark operators and Breez, Liquid swaps to Boltz and a Liquid explorer, ecash to your chosen mint. The Spend screen, when switched on, talks to Bitrefill once you sign in there: Bitrefill sees what you browse and buy, and nothing about your other accounts.
 
 ## License
 

@@ -24,6 +24,7 @@ mod node;
 mod nostr_id;
 mod nwc;
 mod passkey;
+mod spend;
 mod state;
 mod vault;
 
@@ -160,6 +161,22 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            spend::spend_state,
+            spend::bitrefill_sign_in,
+            spend::bitrefill_finish_sign_in,
+            spend::bitrefill_sign_out,
+            spend::bitrefill_search,
+            spend::bitrefill_product,
+            spend::bitrefill_buy,
+            spend::bitrefill_check,
+            spend::bitrefill_dismiss,
+            spend::bitrefill_import,
+            spend::cards,
+            spend::card_save,
+            spend::card_archive,
+            spend::card_delete,
+            spend::card_open_link,
+            spend::spend_diagnostics,
             commands::status,
             commands::private_open,
             commands::private_close,

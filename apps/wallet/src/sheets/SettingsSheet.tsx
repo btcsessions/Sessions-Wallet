@@ -12,6 +12,7 @@ import type { BackupStatus } from "../api/types";
 import { Icon } from "../components/Icon";
 import { NodeConnection } from "../components/NodeConnection";
 import { AutoLockSetting } from "../components/AutoLockSetting";
+import { SpendSetting } from "../components/SpendSetting";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
@@ -90,6 +91,8 @@ export function SettingsSheet() {
           </button>
         )}
       </div>
+
+      <SpendSetting />
 
       {layout?.advanced && (
         <>

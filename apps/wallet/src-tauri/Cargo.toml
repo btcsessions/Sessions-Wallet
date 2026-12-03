@@ -23,9 +23,11 @@ rail-onchain.workspace = true
 rail-spark.workspace = true
 rail-liquid.workspace = true
 rail-ecash.workspace = true
+sessions-spend.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+# `net`: the port the browser comes back to after "Sign in with Bitrefill".
+tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

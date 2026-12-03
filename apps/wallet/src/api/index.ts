@@ -58,6 +58,14 @@ import type {
   InviteFilter,
   NwcConnection,
   NwcNew,
+  SpendView,
+  SpendOrder,
+  GiftSearch,
+  GiftSearchQuery,
+  GiftDetails,
+  GiftCard,
+  GiftCardEdit,
+  OrderCheck,
   VaultKey,
   NewVault,
   VaultImportPreview,
@@ -394,6 +402,33 @@ export interface WalletApi {
   onPayment(cb: (a: Arrival) => void): Promise<() => void>;
   /** Called with the account id when that account's balance or history changes (payment seen, confirmation, history finished loading). Returns an unsubscribe. */
   onWalletChanged(cb: (account: string) => void): Promise<() => void>;
+
+  // Spend: Bitrefill and saved gift cards.
+  spendState(): Promise<SpendView>;
+  /** Opens Bitrefill's sign-in page in the browser. On a computer `onSpendSignedIn` follows; on a phone the app's link does (`bitrefillFinishSignIn`). */
+  bitrefillSignIn(): Promise<void>;
+  /** The address the browser came back to (phones). */
+  bitrefillFinishSignIn(url: string): Promise<SpendView>;
+  bitrefillSignOut(): Promise<SpendView>;
+  bitrefillSearch(query: GiftSearchQuery): Promise<GiftSearch>;
+  bitrefillProduct(id: string): Promise<GiftDetails>;
+  /** Asks for a Lightning invoice for one card; the order is tracked from here on. */
+  bitrefillBuy(productId: string, value: string): Promise<SpendOrder>;
+  /** Where an order has got to; a delivered one is saved as a card. */
+  bitrefillCheck(invoiceId: string): Promise<OrderCheck>;
+  bitrefillDismiss(invoiceId: string): Promise<SpendView>;
+  /** Bring in the cards from the account's recent orders. */
+  bitrefillImport(): Promise<{ found: number; added: number }>;
+  cards(): Promise<GiftCard[]>;
+  cardSave(card: GiftCardEdit): Promise<GiftCard>;
+  cardArchive(id: string, archived: boolean): Promise<void>;
+  cardDelete(id: string): Promise<void>;
+  /** Open a saved card's own link in the browser. */
+  cardOpenLink(id: string): Promise<void>;
+  /** The last requests to Bitrefill in outline, with no codes or links in it. */
+  spendDiagnostics(): Promise<string>;
+  /** `spend://signed-in`: the browser came back (computers). Returns an unsubscribe. */
+  onSpendSignedIn(cb: (r: { ok: boolean; error: string | null }) => void): Promise<() => void>;
 }
 
 declare const __APP_BUILD__: boolean;

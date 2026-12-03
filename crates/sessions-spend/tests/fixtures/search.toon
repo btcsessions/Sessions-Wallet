@@ -1,0 +1,102 @@
+categories[37]{count,highlighted,value}:
+  70,food,food
+  57,restaurants,restaurants
+  51,games,games
+  30,travel,travel
+  28,in-game-currencies,in-game-currencies
+  27,apparel,apparel
+  18,entertainment,entertainment
+  14,game-stores,game-stores
+  10,home,home
+  9,flights,flights
+  9,experiences,experiences
+  9,department-stores,department-stores
+  8,groceries,groceries
+  8,accommodation,accommodation
+  7,game-top-ups,game-top-ups
+  7,sports-n-outdoors,sports-n-outdoors
+  6,ai,ai
+  6,multi-brand,multi-brand
+  6,health-beauty,health-beauty
+  5,vpn,vpn
+  4,kids,kids
+  4,streaming,streaming
+  4,literature,literature
+  4,car-rental,car-rental
+  3,cruises,cruises
+  3,bitcoin,bitcoin
+  3,cosmetics,cosmetics
+  3,food-delivery,food-delivery
+  3,online-travel-agencies,online-travel-agencies
+  2,train,train
+  2,pharmacy,pharmacy
+  2,gasoline,gasoline
+  2,transportation,transportation
+  2,online-marketplaces,online-marketplaces
+  1,spa,spa
+  1,bus,bus
+  1,electronics,electronics
+products[6]:
+  - _id: amazon_ca-canada
+    categories[1]: online-marketplaces
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords: []
+    name: Amazon.ca Canada
+    slug: amazon_ca-canada
+    type: giftcards
+    product_url: "https://www.bitrefill.com/amazon_ca-canada/"
+  - _id: uber-eats-canada
+    categories[2]: food,food-delivery
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords[2]: delivery,takeout
+    name: Uber Eats Canada
+    slug: uber-eats-canada
+    type: giftcards
+    product_url: "https://www.bitrefill.com/uber-eats-canada/"
+  - _id: uber-canada
+    categories[1]: transportation
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords[2]: delivery,takeout
+    name: Uber Canada
+    slug: uber-canada
+    type: giftcards
+    product_url: "https://www.bitrefill.com/uber-canada/"
+  - _id: doordash-ca
+    categories[2]: food,food-delivery
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords[15]: doordash,dordash,coffee,tim,timhortons,timmyho,hortons,breakfast,lunch,dinner,snack,delivery,takeout,food,eat
+    name: DoorDash Canada
+    slug: doordash-ca
+    type: giftcards
+    product_url: "https://www.bitrefill.com/doordash-ca/"
+  - _id: walmart-canada
+    categories[1]: department-stores
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords[6]: groceries,tv,food,walm,mart,costco
+    name: Walmart Canada
+    slug: walmart-canada
+    type: giftcards
+    product_url: "https://www.bitrefill.com/walmart-canada/"
+  - _id: esso-and-mobil-canada
+    categories[1]: gasoline
+    countries[1]: CA
+    currency: CAD
+    in_stock: true
+    keywords[1]: gas
+    name: Esso and Mobil Canada
+    slug: esso-and-mobil-canada
+    type: giftcards
+    product_url: "https://www.bitrefill.com/esso-and-mobil-canada/"
+found: 259
+page: 1
+per_page: 6

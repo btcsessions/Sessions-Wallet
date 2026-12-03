@@ -834,3 +834,111 @@ export interface SyncStatus {
 
 /** `both`: merge; `sendMine`: this device's setup replaces the others'; `takeTheirs`: the reverse. */
 export type SyncDirection = "both" | "sendMine" | "takeTheirs";
+
+// --- Spend: Bitrefill and saved gift cards ---------------------------------
+
+/** A gift card order that's been asked for and isn't a card yet. */
+export interface SpendOrder {
+  invoiceId: string;
+  productId: string;
+  name: string;
+  value: string;
+  currency: string;
+  /** The Lightning invoice that pays for it. */
+  bolt11: string;
+  createdAt: number;
+  /** Unix seconds the price lock runs out. */
+  expiresAt: number;
+  state: "waiting" | "paid" | "onHold" | "failed";
+}
+
+export interface SpendView {
+  /** Signed in to Bitrefill on this device. */
+  signedIn: boolean;
+  orders: SpendOrder[];
+}
+
+export interface GiftProduct {
+  id: string;
+  name: string;
+  currency: string;
+  inStock: boolean;
+  categories: string[];
+}
+
+export interface GiftSearch {
+  products: GiftProduct[];
+  categories: { id: string; count: number }[];
+  found: number;
+  page: number;
+  perPage: number;
+}
+
+export interface GiftSearchQuery {
+  query: string;
+  /** Two letters, e.g. `CA`. */
+  country: string;
+  category?: string | null;
+  page?: number | null;
+}
+
+export interface GiftPackage {
+  value: string;
+  currency: string;
+  priceSat: number | null;
+}
+
+export interface GiftDetails {
+  id: string;
+  name: string;
+  currency: string;
+  country: string;
+  inStock: boolean;
+  subtitle: string;
+  packages: GiftPackage[];
+  /** Any amount in this range can be bought, not only the packages. */
+  range: { min: number; max: number; step: number } | null;
+  instructions: string;
+  terms: string;
+  buyable: boolean;
+  /** Why it can't be bought in the wallet, when it can't. */
+  blocked: string | null;
+}
+
+/** A saved gift card. */
+export interface GiftCard {
+  id: string;
+  source: "bitrefill" | "manual";
+  orderId?: string;
+  invoiceId?: string;
+  productId?: string;
+  name: string;
+  value?: string;
+  currency?: string;
+  code?: string;
+  pin?: string;
+  link?: string;
+  instructions?: string;
+  extra?: Record<string, string>;
+  addedAt: number;
+  archived: boolean;
+}
+
+export interface GiftCardEdit {
+  /** Leave out for a new card typed in by hand. */
+  id?: string;
+  name: string;
+  value?: string;
+  currency?: string;
+  code?: string;
+  pin?: string;
+  link?: string;
+}
+
+export interface OrderCheck {
+  /** The order, while it's still under way. */
+  order: SpendOrder | null;
+  /** Cards it turned into, now saved. */
+  cards: GiftCard[];
+  progress: "waiting" | "paid" | "delivered" | "onHold" | "failed";
+}

@@ -877,6 +877,10 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
     if let Some(block) = block_of(Some(&snap.data)) {
         write_atomic(&state.paths.hidden(), &block.to_bytes())?;
     }
+    // Likewise the saved gift cards.
+    if let Some(cards) = snap.data.pointer(&format!("/layouts/{SPEND}/cards")) {
+        crate::spend::cards_from_backup(&state.paths, cards)?;
+    }
 
     let envelope = snap
         .data
@@ -924,6 +928,8 @@ pub const DEVICE_KIND: &str = if cfg!(any(target_os = "android", target_os = "io
 } else {
     "desktop"
 };
+/// Where the saved gift cards sit among `layouts` (not a kind of device).
+const SPEND: &str = "spend";
 /// How often to look for the other devices' changes, once linked.
 const PULL_LINKED: Duration = Duration::from_secs(2 * 60);
 /// … and when this is the only device (picks up a new link).
@@ -1006,6 +1012,13 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
         DEVICE_KIND.into(),
         serde_json::to_value(&config.layout).unwrap_or(Value::Null),
     );
+    // Saved gift cards (sealed records, see `spend`). They ride in this map
+    // because every version copies it along untouched: a field of their own
+    // would be dropped by an older linked device, which would then upload a
+    // backup without it, and the two would trade uploads forever.
+    if let Some(cards) = crate::spend::cards_for_backup(&state.paths) {
+        layouts.insert(SPEND.into(), serde_json::json!({ "cards": cards }));
+    }
     let mut devices = from_base("devices");
     let today = now_secs() / 86_400 * 86_400;
     let me = b.device_id();

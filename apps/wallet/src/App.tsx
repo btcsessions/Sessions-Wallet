@@ -34,6 +34,10 @@ import { VaultSheet } from "./sheets/VaultSheet";
 import { VaultExportSheet } from "./sheets/VaultPanel";
 import { ProposalSheet } from "./sheets/VaultSign";
 import { useWallet } from "./state/store";
+import { useSpend } from "./state/spend";
+import { Spend, SpendTabs } from "./Spend";
+import { BitrefillSheet } from "./sheets/BitrefillSheet";
+import { CardEditSheet, CardSheet, CardsSheet } from "./sheets/CardsSheet";
 
 function ActiveSheet() {
   const sheet = useWallet((s) => s.sheet);
@@ -84,6 +88,14 @@ function ActiveSheet() {
       return <ContactsSheet add={sheet.add} />;
     case "ecash-token":
       return <EcashTokenSheet account={sheet.account} />;
+    case "bitrefill":
+      return <BitrefillSheet key={sheet.product ?? "shop"} product={sheet.product} />;
+    case "cards":
+      return <CardsSheet />;
+    case "card":
+      return <CardSheet key={sheet.id} id={sheet.id} />;
+    case "card-edit":
+      return <CardEditSheet key={sheet.id ?? "new"} id={sheet.id} />;
   }
 }
 
@@ -117,6 +129,10 @@ export function App() {
   const desktop = useWallet((s) => s.desktop);
   const privateOpen = useWallet((s) => s.privateOpen);
   const hideBalances = useWallet((s) => s.hideBalances);
+  const spendOn = useSpend((s) => s.enabled);
+  const spendTab = useSpend((s) => s.tab);
+  // Phones: the Wallet and Spend tabs. Never with private accounts on screen.
+  const tabs = spendOn && !desktop && !privateOpen;
   useDesktopLayout();
 
   // Locking closes the private accounts (the wallet drops them too).
@@ -133,6 +149,9 @@ export function App() {
     if (!("__TAURI_INTERNALS__" in window)) return;
     let stop: (() => void) | undefined;
     const handle = (urls: string[] | null) => {
+      // The browser coming back from "Sign in with Bitrefill" (phones).
+      const back = urls?.find((u) => u.startsWith("sessionswallet://bitrefill/"));
+      if (back) void useSpend.getState().cameBack(back);
       const join = urls?.find((u) => u.startsWith("sessionswallet://join/"));
       if (!join) return;
       const st = useWallet.getState();
@@ -144,6 +163,23 @@ export function App() {
       handle(await getCurrent().catch(() => null));
       stop = await onOpenUrl(handle);
     });
+    return () => stop?.();
+  }, []);
+
+  // Spend: load it once the wallet is open, forget it when it locks, and
+  // hear the browser come back after a sign-in (computers).
+  useEffect(() => {
+    if (status !== "unlocked") {
+      useSpend.getState().clear();
+      return;
+    }
+    if (spendOn) void useSpend.getState().refresh().catch(() => {});
+  }, [status, spendOn]);
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    void api()
+      .then((a) => a.onSpendSignedIn((r) => void useSpend.getState().signedIn(r)))
+      .then((off) => (stop = off));
     return () => stop?.();
   }, []);
 
@@ -191,7 +227,18 @@ export function App() {
       {status === "unlocked" && (
         // Keyed, so hiding or showing balances redraws every amount.
         <Fragment key={hideBalances ? "hidden" : "shown"}>
-          {privateOpen ? <Home title="Private accounts" /> : desktop ? <DesktopShell /> : <Home />}
+          {privateOpen ? (
+            <Home title="Private accounts" />
+          ) : desktop ? (
+            <DesktopShell />
+          ) : tabs ? (
+            <div className="with-tabs">
+              {spendTab === "spend" ? <Spend /> : <Home />}
+              <SpendTabs />
+            </div>
+          ) : (
+            <Home />
+          )}
           <ActiveSheet />
         </Fragment>
       )}

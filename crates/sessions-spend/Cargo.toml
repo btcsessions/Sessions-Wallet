@@ -1,0 +1,27 @@
+[package]
+name = "sessions-spend"
+description = "Spending modules for Sessions Wallet: gift cards through Bitrefill, and the saved cards"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sessions-core.workspace = true
+# Authenticated encryption (the same sealing the backup uses).
+sessions-backup.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bitcoin.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+# Same HTTP and TLS stack as the app (rustls with bundled roots: works on
+# Android without the platform trust store).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+base64 = "0.22"
+rand = "0.8"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread"] }

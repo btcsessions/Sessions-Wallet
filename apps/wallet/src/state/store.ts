@@ -31,7 +31,12 @@ export type SheetName =
   | { name: "group"; groupId?: string }
   | { name: "vault" }
   | { name: "vault-export"; account: string }
-  | { name: "proposal"; id: string };
+  | { name: "proposal"; id: string }
+  // Spend: the Bitrefill shop (optionally straight to one product), and saved cards.
+  | { name: "bitrefill"; product?: string }
+  | { name: "cards" }
+  | { name: "card"; id: string }
+  | { name: "card-edit"; id?: string };
 
 interface Toast {
   kind: "ok" | "error";
@@ -78,7 +83,7 @@ interface State {
   /** Desktop window: a sidebar and pages instead of a phone screen. */
   desktop: boolean;
   /** Desktop: what the main area shows. */
-  page: { kind: "home" } | { kind: "account"; id: string };
+  page: { kind: "home" } | { kind: "account"; id: string } | { kind: "spend" };
   toast: Toast | null;
   syncing: boolean;
   isMock: boolean;

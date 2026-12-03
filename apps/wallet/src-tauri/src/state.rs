@@ -156,6 +156,8 @@ pub struct AppState {
     pub screen_locked: std::sync::atomic::AtomicBool,
     /// Saves a Nostr Wallet Connect connection's budget use (set by the app).
     pub nwc_saver: std::sync::OnceLock<Arc<dyn sessions_nwc::ConnectionStore>>,
+    /// The Spend screen: Bitrefill sign-in and requests (see `spend`).
+    pub spend: crate::spend::Spend,
 }
 
 impl AppState {
@@ -184,6 +186,7 @@ impl AppState {
             alerts: Arc::default(),
             screen_locked: std::sync::atomic::AtomicBool::new(false),
             nwc_saver: std::sync::OnceLock::new(),
+            spend: Default::default(),
         }
     }
 

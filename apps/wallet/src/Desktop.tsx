@@ -7,6 +7,8 @@ import { accountColor, accountKind, amountParts, held } from "./format";
 import { Home } from "./Home";
 import { AccountSheet } from "./sheets/AccountSheet";
 import { useWallet } from "./state/store";
+import { useSpend } from "./state/spend";
+import { Spend } from "./Spend";
 
 /** Window width from which the wallet uses the desktop layout. */
 export const DESKTOP_MIN_WIDTH = 900;
@@ -60,6 +62,7 @@ function NavItem({ active, onClick, children, label }: { active: boolean; onClic
 
 function Sidebar() {
   const { accounts, page, showPage, open, unit, price, currency, syncing, layout } = useWallet();
+  const spendOn = useSpend((s) => s.enabled);
   const total = accounts.reduce((s, a) => s + held(a), 0);
   // Only what's on the home screen (and the page open now); the rest is in Settings › All accounts.
   const shown = accounts.filter((a) => homeCard(accounts, layout, a) || (page.kind === "account" && page.id === a.id));
@@ -79,6 +82,13 @@ function Sidebar() {
         <span className="grow">Overview</span>
         <span className="nav-amount num">{fmt(total)}</span>
       </NavItem>
+
+      {spendOn && (
+        <NavItem active={page.kind === "spend"} onClick={() => showPage({ kind: "spend" })}>
+          <Icon name="bag" size={18} />
+          <span className="grow">Spend</span>
+        </NavItem>
+      )}
 
       <p className="nav-label">Accounts</p>
       <div className="nav-list">
@@ -159,6 +169,8 @@ export function DesktopShell() {
           <InlineSheet.Provider value={{ onClose: () => showPage({ kind: "home" }) }}>
             <AccountSheet key={account.id} id={account.id} />
           </InlineSheet.Provider>
+        ) : page.kind === "spend" ? (
+          <Spend />
         ) : (
           <Home title="Overview" />
         )}

@@ -5,6 +5,7 @@ members = [
     "crates/sessions-backup",
     "crates/sessions-nwc",
     "crates/sessions-group",
+    "crates/sessions-spend",
     "crates/rail-onchain",
     "crates/rail-spark",
     "crates/rail-liquid",
@@ -23,6 +24,7 @@ default-members = [
     "crates/sessions-backup",
     "crates/sessions-nwc",
     "crates/sessions-group",
+    "crates/sessions-spend",
     "crates/sessions-group",
     "crates/rail-onchain",
     "crates/rail-spark",
@@ -42,6 +44,7 @@ sessions-core = { path = "crates/sessions-core" }
 sessions-backup = { path = "crates/sessions-backup" }
 sessions-nwc = { path = "crates/sessions-nwc" }
 sessions-group = { path = "crates/sessions-group" }
+sessions-spend = { path = "crates/sessions-spend" }
 rail-onchain = { path = "crates/rail-onchain" }
 rail-spark = { path = "crates/rail-spark" }
 rail-liquid = { path = "crates/rail-liquid" }

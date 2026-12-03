@@ -1,0 +1,33 @@
+id: amazon_ca-canada
+name: Amazon.ca Canada
+country_code: CA
+currency: CAD
+categories[1]: online-marketplaces
+recipient_type: none
+in_stock: true
+ratings:
+  rating_value: 4.9
+  rating_count: 86
+  review_count: 49
+  score_distribution[5]: 0,0,3,0,83
+reviews[3]{content,score,score_max,author_name,created_time,date}:
+  "Works well, thanks.",5,5,Reviewer 1,"2025-12-22T17:57:59.658Z",2025-12-22
+  "Works well, thanks.",5,5,Reviewer 2,"2025-12-22T17:57:59.658Z",2025-12-22
+  "Works well, thanks.",5,5,Reviewer 3,"2025-12-22T17:57:59.658Z",2025-12-22
+packages[7]{package_value,package_currency,payment_price,payment_currency}:
+  "1000",CAD,"0.01257089",BTC
+  "500",CAD,"0.00628538",BTC
+  "200",CAD,"0.00251440",BTC
+  "100",CAD,"0.00125720",BTC
+  "50",CAD,"0.00064703",BTC
+  "20",CAD,"0.00025881",BTC
+  "5",CAD,"0.00006470",BTC
+url: "https://www.bitrefill.com/amazon_ca-canada/"
+subtitles: "Shop electronics, cookware, fashion, beauty & more."
+descriptions: "<p>Description left out of this test file.</p>"
+instructions: "<ul>\n<b>How to use your e-card:</b>\n<li>In store: Print out this page, or show the barcode on your phone</li>\n<li>At the pump: add the card in the station's app</li>\n</ul>"
+termsConditions: "<p>Terms left out of this test file. Not redeemable for cash.</p>"
+payment_methods:
+  address_based[24]: ethereum,eth_base,usdc_base,usdt_erc20,usdt_trc20,usdc_erc20,usdc_polygon,usdt_polygon,usdc_arbitrum,usdt_arbitrum,usdc_solana,usdt_solana,solana,eth_arbitrum,usdc_bsc,usdt_bsc,lightning,ark,bitcoin,dogecoin,dash,litecoin,ton,usdt_ton
+  link_only[6]: fiat_card,google_pay,apple_pay,ideal,eps,p24
+  balance[2]: balance,cashback
