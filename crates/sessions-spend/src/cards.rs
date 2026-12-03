@@ -85,6 +85,23 @@ impl Card {
         format!("bf-{safe}")
     }
 
+    /// Bitrefill calls a card's main number its "pin" when there is only
+    /// one, and puts a real PIN, if any, among the extras ("PIN Code").
+    /// Here the number to hand over is always the code. Cards saved before
+    /// this was known are put right as they're read.
+    pub fn settled(mut self) -> Self {
+        if self.source == "bitrefill" && self.code.is_none() && self.pin.is_some() {
+            self.code = self.pin.take();
+            let key = self
+                .extra
+                .keys()
+                .find(|k| matches!(k.to_lowercase().replace(['_', '-'], " ").trim(), "pin" | "pin code" | "pin number" | "security code"))
+                .cloned();
+            self.pin = key.and_then(|k| self.extra.remove(&k));
+        }
+        self
+    }
+
     pub fn manual_id() -> String {
         let n: u64 = rand::random();
         format!("m-{n:016x}")
@@ -260,6 +277,7 @@ impl CardBox {
             .iter()
             .filter_map(|r| open(key, r).ok())
             .filter(|c| !c.deleted)
+            .map(Card::settled)
             .collect();
         cards.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.id.cmp(&b.id)));
         cards
@@ -267,7 +285,7 @@ impl CardBox {
 
     pub fn get(&self, key: &CardKey, id: &str) -> Option<Card> {
         let record = self.records.iter().find(|r| r.id == id)?;
-        open(key, record).ok().filter(|c| !c.deleted)
+        open(key, record).ok().filter(|c| !c.deleted).map(Card::settled)
     }
 
     /// Add a card, or replace the one with its id.
@@ -415,6 +433,37 @@ mod tests {
         let forged = Sealed { id: "bf-2".into(), v: sealed.v.clone() };
         assert!(open(&key, &forged).is_err());
         assert!(open(&key, &sealed).is_ok());
+    }
+
+    #[test]
+    fn bitrefills_lone_pin_is_shown_as_the_code() {
+        let key = CardKey::derive("s");
+        let mut b = CardBox::default();
+        // As saved by 0.1.60 to 0.1.62: the number under "pin", the PIN among the extras.
+        let mut old = card("bf-1", "Grocer", 10);
+        old.code = None;
+        old.pin = Some("6034928155207716".into());
+        old.extra.insert("PIN Code".into(), "4821".into());
+        old.extra.insert("other".into(), "x".into());
+        b.put(&key, old).unwrap();
+        let read = b.get(&key, "bf-1").unwrap();
+        assert_eq!((read.code.as_deref(), read.pin.as_deref()), (Some("6034928155207716"), Some("4821")));
+        assert_eq!(read.extra.keys().collect::<Vec<_>>(), ["other"]);
+        assert_eq!(b.cards(&key)[0].code.as_deref(), Some("6034928155207716"));
+        // No PIN among the extras: just the code.
+        let mut lone = card("bf-2", "Fuel", 20);
+        lone.code = None;
+        lone.pin = Some("ABCD".into());
+        let lone = lone.settled();
+        assert_eq!((lone.code.as_deref(), lone.pin), (Some("ABCD"), None));
+        // A card with both, and one typed in by hand, are left as they are.
+        let both = card("bf-3", "Air", 30).settled();
+        assert_eq!((both.code.as_deref(), both.pin.as_deref()), (Some("6034 9281 5520 7716"), Some("4821")));
+        let mut typed = card("m-1", "Cafe", 40);
+        typed.source = "manual".into();
+        typed.code = None;
+        let typed = typed.settled();
+        assert_eq!((typed.code, typed.pin.as_deref()), (None, Some("4821")));
     }
 
     #[test]

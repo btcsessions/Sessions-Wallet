@@ -429,8 +429,8 @@ export interface WalletApi {
   /** Where the change reached: Bitrefill too, Bitrefill later, or only here (a card typed in). */
   cardArchive(id: string, archived: boolean): Promise<"bitrefill" | "later" | "here">;
   cardDelete(id: string): Promise<void>;
-  /** Open a saved card's own link in the browser. */
-  cardOpenLink(id: string): Promise<void>;
+  /** Open a saved card's own link in the browser: its main one, or the one under a named detail. */
+  cardOpenLink(id: string, detail?: string): Promise<void>;
   /** The last requests to Bitrefill in outline, with no codes or links in it. */
   spendDiagnostics(): Promise<string>;
   /** `spend://signed-in`: the browser came back (computers). Returns an unsubscribe. */

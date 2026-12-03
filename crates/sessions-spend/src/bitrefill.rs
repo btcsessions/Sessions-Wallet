@@ -430,6 +430,7 @@ fn card_from_order(order: &Value, invoice_id: &str, now: u64) -> Option<Card> {
             archive_unsent: false,
             deleted: false,
         }
+        .settled()
         .tidy(),
     )
 }
@@ -874,6 +875,29 @@ mod tests {
         let silent = serde_json::json!({ "id": "i1", "orders": [{ "id": "o9", "status": "delivered", "name": "Shop", "redemption_info": { "code": "Z" } }] });
         assert_eq!(read_invoice_cards(&silent, 0)[0].archived, None);
         assert!(read_invoice_cards(&serde_json::json!({ "message": "none" }), 0).is_empty());
+    }
+
+    #[test]
+    fn a_real_invoice_gives_a_code_a_pin_and_bitrefills_link() {
+        // The shape Bitrefill sent on 2026-12-03 (values made up).
+        let invoice = serde_json::json!({ "invoice_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "invoice_status": "complete", "orders_delivery_status": "all_delivered",
+            "orders": [{ "access_link": "https://www.bitrefill.com/order/abc", "delivered_time": "2026-12-03T13:42:00.000Z", "invoice_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                "is_archived": false, "is_esim_topup": false, "order_id": "65a1b2c3d4e5f60718293a4b", "payment_method": "lightning",
+                "product": { "currency": "CAD", "id": "amazon_ca", "name": "Amazon.ca Canada", "url": "https://x", "value": "50" },
+                "redemption_available": true,
+                "redemption_info": { "extraFields": { "PIN Code": "4821" }, "instructions": "<p>Show it.</p>", "other": "Serial 99", "pin": "6034928155207716" },
+                "refunded": false, "spent_history": [], "status": "delivered" }] });
+        let cards = read_invoice_cards(&invoice, 0);
+        let c = &cards[0].card;
+        assert_eq!((c.code.as_deref(), c.pin.as_deref()), (Some("6034928155207716"), Some("4821")));
+        assert_eq!(c.link.as_deref(), Some("https://www.bitrefill.com/order/abc"));
+        assert_eq!((c.name.as_str(), c.value.as_deref(), c.currency.as_deref()), ("Amazon.ca Canada", Some("50"), Some("CAD")));
+        assert_eq!(c.order_id.as_deref(), Some("65a1b2c3d4e5f60718293a4b"));
+        assert!(order_id_ok(c.order_id.as_deref().unwrap()));
+        assert_eq!(c.extra.get("other").map(String::as_str), Some("Serial 99"));
+        assert!(!c.extra.contains_key("PIN Code"));
+        assert_eq!(cards[0].archived, Some(false));
+        assert_eq!(read_invoice(&invoice, 0).unwrap().progress, Progress::Delivered);
     }
 
     #[test]

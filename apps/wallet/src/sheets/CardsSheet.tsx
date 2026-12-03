@@ -330,7 +330,7 @@ export function CardSheet({ id }: { id: string }) {
             Open the card's page
           </button>
           <p className="group-note" style={{ marginTop: 8 }}>
-            {card.code ? "The shop's own page for this card, in your browser." : "This card is used from the shop's own page, which opens in your browser. If it shows a code there, you can save it here with Edit."}
+            {card.code ? (card.source === "bitrefill" ? "This card's page on Bitrefill, in your browser." : "The shop's own page for this card, in your browser.") : "This card is used from the shop's own page, which opens in your browser. If it shows a code there, you can save it here with Edit."}
           </p>
         </>
       )}
@@ -350,9 +350,15 @@ export function CardSheet({ id }: { id: string }) {
             {extras.map(([k, v]) => (
               <div className="cell gift-detail" key={k}>
                 <span className="gift-secret-label">{k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase())}</span>
-                <span className="gift-detail-value" data-no-tap>
-                  {v}
-                </span>
+                {/^https:\/\/\S+$/.test(v) ? (
+                  <button className="text-button strong gift-detail-link" onClick={() => run(async () => (await api()).cardOpenLink(card.id, k))}>
+                    <Icon name="external" size={16} /> Open in your browser
+                  </button>
+                ) : (
+                  <span className="gift-detail-value" data-no-tap>
+                    {v}
+                  </span>
+                )}
               </div>
             ))}
           </div>

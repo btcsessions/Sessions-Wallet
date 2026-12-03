@@ -806,14 +806,18 @@ pub async fn card_delete(state: State<'_, AppState>, id: String) -> Result<()> {
     save_cards(&state, &saved)
 }
 
-/// Open a saved card's own link in the browser. Only a link saved on a card
-/// can be opened this way.
+/// Open a saved card's own link in the browser: its main one, or one kept
+/// among its details (`detail` is that detail's name). Only a link saved
+/// on a card can be opened this way.
 #[tauri::command]
-pub async fn card_open_link(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
+pub async fn card_open_link(app: AppHandle, state: State<'_, AppState>, id: String, detail: Option<String>) -> Result<()> {
     let keys = keys(&state).await?;
     let link = CardBox::load(&state.paths.cards())?
         .get(&keys.cards, &id)
-        .and_then(|c| c.link)
+        .and_then(|c| match &detail {
+            Some(name) => c.extra.get(name).cloned(),
+            None => c.link,
+        })
         .filter(|l| link_ok(l))
         .ok_or_else(|| Error::Invalid("This card has no link to open".into()))?;
     app.opener()

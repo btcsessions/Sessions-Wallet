@@ -12,7 +12,7 @@ A self-custodial bitcoin wallet you build yourself. It starts as a dead-simple s
 | Ecash | Cashu tokens from a mint you pick, send sats as a link | CDK |
 | Move | Shift sats between any two accounts in one step | core planner |
 | Watch-only, fees, price | Readouts | |
-| Spend (early, off by default) | Buy gift cards from Bitrefill with Spending and keep them in the wallet | Bitrefill |
+| Spend (early) | Buy gift cards from Bitrefill with Spending and keep them in the wallet | Bitrefill |
 
 Runs on macOS, Windows, Linux, iOS, Android and GrapheneOS (no Google services needed) from one codebase.
 
