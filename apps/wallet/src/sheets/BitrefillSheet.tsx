@@ -89,9 +89,31 @@ function Shop({ onPick }: { onPick: (p: GiftProduct) => void }) {
     };
   }, [query, category, country]);
 
-  // The busiest categories for what's shown, the chosen one always among them.
+  // The next page of the same search, added under what's already shown.
+  const [loadingMore, setLoadingMore] = useState(false);
+  const more = () => {
+    if (!result || loadingMore) return;
+    const key = `${country}|${category ?? ""}|${query.toLowerCase()}`;
+    setLoadingMore(true);
+    setError(null);
+    api()
+      .then((a) => a.bitrefillSearch({ query, country, category, page: result.page + 1 }))
+      .then((r) => {
+        const have = new Set(result.products.map((p) => p.id));
+        const merged = { ...result, page: r.page, found: r.found, products: [...result.products, ...r.products.filter((p) => !have.has(p.id))] };
+        // Nothing new came: there is no more, whatever the count said.
+        if (merged.products.length === result.products.length) merged.found = merged.products.length;
+        searched.set(key, merged);
+        // Still looking at the same search?
+        setResult((now) => (now === result ? merged : now));
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoadingMore(false));
+  };
+
+  // Every category for what's shown, busiest first, the chosen one always among them.
   const categories = useMemo(() => {
-    const top = (result?.categories ?? []).slice(0, 10).map((c) => c.id);
+    const top = (result?.categories ?? []).map((c) => c.id);
     return category && !top.includes(category) ? [category, ...top] : top;
   }, [result, category]);
   const countryOptions = useMemo(() => {
@@ -162,9 +184,15 @@ function Shop({ onPick }: { onPick: (p: GiftProduct) => void }) {
       )}
       {result && !result.products.length && !loading && <p className="empty">Nothing found. Try another word, category or country.</p>}
       {result && result.found > result.products.length && (
-        <p className="group-note" style={{ margin: "10px 4px 0", textAlign: "center" }}>
-          Showing {result.products.length} of {result.found}. Search by name to find the rest.
-        </p>
+        <>
+          <button className="btn block" style={{ marginTop: 12 }} disabled={loadingMore || loading} onClick={more}>
+            {loadingMore ? <span className="spinner small" aria-hidden /> : null}
+            Show more
+          </button>
+          <p className="group-note" style={{ margin: "8px 4px 0", textAlign: "center" }}>
+            Showing {result.products.length} of {result.found}.
+          </p>
+        </>
       )}
       <p className="group-note" style={{ margin: "18px 4px 0", textAlign: "center" }}>
         Sold and delivered by Bitrefill. Cards you buy are saved in My cards.

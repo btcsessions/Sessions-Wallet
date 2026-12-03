@@ -418,10 +418,11 @@ export interface WalletApi {
   bitrefillCheck(invoiceId: string): Promise<OrderCheck>;
   bitrefillDismiss(invoiceId: string): Promise<SpendView>;
   /** Bring in the cards from the account's recent orders. */
-  bitrefillImport(): Promise<{ found: number; added: number }>;
+  bitrefillImport(): Promise<{ found: number; added: number; changed: number }>;
   cards(): Promise<GiftCard[]>;
   cardSave(card: GiftCardEdit): Promise<GiftCard>;
-  cardArchive(id: string, archived: boolean): Promise<void>;
+  /** Where the change reached: Bitrefill too, Bitrefill later, or only here (a card typed in). */
+  cardArchive(id: string, archived: boolean): Promise<"bitrefill" | "later" | "here">;
   cardDelete(id: string): Promise<void>;
   /** Open a saved card's own link in the browser. */
   cardOpenLink(id: string): Promise<void>;

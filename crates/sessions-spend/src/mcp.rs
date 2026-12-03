@@ -54,6 +54,52 @@ pub async fn call(http: &reqwest::Client, endpoint: &str, token: &str, tool: &st
     read(status, &body)
 }
 
+/// The tools this sign-in may use, each with the arguments it takes. (The
+/// list is longer signed in than as a guest, and Bitrefill changes limits
+/// without notice: asking beats assuming.)
+pub async fn list_tools(http: &reqwest::Client, endpoint: &str, token: &str) -> Result<Vec<Value>> {
+    let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+    let response = http
+        .post(endpoint)
+        .bearer_auth(token)
+        .header("Accept", "application/json, text/event-stream")
+        .json(&request)
+        .send()
+        .await?;
+    let status = response.status().as_u16();
+    let body = response.text().await?;
+    read_tools(status, &body)
+}
+
+pub fn read_tools(status: u16, body: &str) -> Result<Vec<Value>> {
+    match status {
+        200..=299 => {}
+        401 => return Err(SpendError::Unauthorized),
+        429 => return Err(SpendError::RateLimited),
+        _ => {
+            return Err(SpendError::Server {
+                code: format!("HTTP {status}"),
+                message: format!("the server answered with an error ({status})"),
+            })
+        }
+    }
+    let message = rpc_message(body).ok_or_else(|| SpendError::Unreadable("no message".into()))?;
+    message
+        .pointer("/result/tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| SpendError::Unreadable("tool list".into()))
+}
+
+/// What one tool takes: its arguments' names with their kinds and limits.
+pub fn tool_properties<'a>(tools: &'a [Value], name: &str) -> Option<&'a serde_json::Map<String, Value>> {
+    tools
+        .iter()
+        .find(|t| t.get("name").and_then(Value::as_str) == Some(name))?
+        .pointer("/inputSchema/properties")?
+        .as_object()
+}
+
 /// Make sense of an HTTP answer to a tool call.
 pub fn read(status: u16, body: &str) -> Result<Answer> {
     match status {
@@ -176,6 +222,16 @@ mod tests {
         assert_eq!(a.value["found"], 259);
         assert_eq!(a.value["products"][0]["slug"], "amazon_ca-canada");
         assert!(a.text.starts_with("categories[37]"));
+    }
+
+    #[test]
+    fn reads_the_tool_list() {
+        let body = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"list-invoices\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\",\"maximum\":20}}}}]}}\n\n";
+        let tools = read_tools(200, body).unwrap();
+        assert_eq!(tool_properties(&tools, "list-invoices").unwrap()["limit"]["maximum"], 20);
+        assert!(tool_properties(&tools, "update-order").is_none());
+        assert!(matches!(read_tools(401, ""), Err(SpendError::Unauthorized)));
+        assert!(matches!(read_tools(200, "{\"result\":{}}"), Err(SpendError::Unreadable(_))));
     }
 
     #[test]

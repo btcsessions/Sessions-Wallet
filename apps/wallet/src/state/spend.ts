@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api";
-import type { GiftCard, SpendOrder, SpendView } from "../api/types";
+import type { GiftCard, InstalledModule, SpendOrder, SpendView } from "../api/types";
 import { errorText } from "../format";
 import { useWallet } from "./store";
 
@@ -27,6 +27,33 @@ function save(key: string, v: unknown) {
     /* preferences are best-effort */
   }
 }
+
+/** The Spend screen's modules, and the sizes each comes in (first is the default). */
+export const SPEND_MODULES: { id: string; name: string; blurb: string; sizes: InstalledModule["size"][] }[] = [
+  { id: "cards", name: "My cards", blurb: "Your saved gift cards.", sizes: ["large", "small"] },
+  { id: "bitrefill", name: "Bitrefill", blurb: "Buy gift cards with bitcoin.", sizes: ["medium", "small"] },
+];
+
+/** This device's Spend layout: what was saved, minus anything unknown. A
+ * module added in a later version shows up at the end the first time. */
+function loadLayout(): InstalledModule[] {
+  const saved = load<{ seen: string[]; modules: InstalledModule[] } | null>("spendLayout", null);
+  const fresh = SPEND_MODULES.map((m) => ({ id: m.id, size: m.sizes[0] }));
+  if (!saved || !Array.isArray(saved.modules) || !Array.isArray(saved.seen)) return fresh;
+  const kept = saved.modules.flatMap((m) => {
+    const def = SPEND_MODULES.find((d) => d.id === m?.id);
+    return def ? [{ id: def.id, size: def.sizes.includes(m.size) ? m.size : def.sizes[0] }] : [];
+  });
+  const unique = kept.filter((m, i) => kept.findIndex((x) => x.id === m.id) === i);
+  return [...unique, ...fresh.filter((m) => !saved.seen.includes(m.id) && !unique.some((x) => x.id === m.id))];
+}
+
+function saveLayout(modules: InstalledModule[]) {
+  save("spendLayout", { seen: SPEND_MODULES.map((m) => m.id), modules });
+}
+
+/** How often the account is looked at for new or archived cards without being asked. */
+const SYNC_EVERY_MS = 30 * 60_000;
 
 /** Countries offered in the shop (Bitrefill sells per country). */
 export const COUNTRIES: { code: string; name: string }[] = [
@@ -76,6 +103,12 @@ interface SpendState {
   /** Phones: which tab is showing. */
   tab: "wallet" | "spend";
   setTab(t: "wallet" | "spend"): void;
+  /** The modules on this device's Spend screen, in order. */
+  layout: InstalledModule[];
+  addModule(id: string): void;
+  removeModule(id: string): void;
+  resizeModule(id: string): void;
+  reorder(ids: string[]): void;
   view: SpendView | null;
   cards: GiftCard[];
   /** The browser is open on Bitrefill's sign-in page. */
@@ -97,6 +130,8 @@ interface SpendState {
   signOut(): Promise<void>;
   /** Bring in the account's past orders. `quiet`: say nothing unless cards were added. */
   importCards(quiet?: boolean): Promise<void>;
+  /** The same, quietly, and no more than every half hour (opening the Spend screen). */
+  syncCards(): void;
   /** Look at each order under way once; returns the cards that just arrived. */
   checkOrders(): Promise<GiftCard[]>;
   dismissOrder(invoiceId: string): Promise<void>;
@@ -116,6 +151,32 @@ export const useSpend = create<SpendState>((set, get) => ({
     set({ tab });
     useWallet.getState().setEditing(false);
     window.scrollTo({ top: 0 });
+  },
+  layout: loadLayout(),
+  addModule(id) {
+    const def = SPEND_MODULES.find((m) => m.id === id);
+    if (!def || get().layout.some((m) => m.id === id)) return;
+    const layout = [...get().layout, { id, size: def.sizes[0] }];
+    saveLayout(layout);
+    set({ layout });
+  },
+  removeModule(id) {
+    const layout = get().layout.filter((m) => m.id !== id);
+    saveLayout(layout);
+    set({ layout });
+  },
+  resizeModule(id) {
+    const sizes = SPEND_MODULES.find((m) => m.id === id)?.sizes ?? [];
+    if (sizes.length < 2) return;
+    const layout = get().layout.map((m) => (m.id === id ? { ...m, size: sizes[(sizes.indexOf(m.size) + 1) % sizes.length] } : m));
+    saveLayout(layout);
+    set({ layout });
+  },
+  reorder(ids) {
+    const byId = new Map(get().layout.map((m) => [m.id, m]));
+    const layout = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+    saveLayout(layout);
+    set({ layout });
   },
   view: null,
   cards: [],
@@ -190,8 +251,9 @@ export const useSpend = create<SpendState>((set, get) => ({
     try {
       const a = await api();
       const r = await a.bitrefillImport();
+      save("spendSynced", Date.now());
+      if (r.added > 0 || r.changed > 0) set({ cards: await a.cards() });
       if (r.added > 0) {
-        set({ cards: await a.cards() });
         wallet.notify("ok", r.added === 1 ? "1 card added from your Bitrefill account" : `${r.added} cards added from your Bitrefill account`);
       } else if (!quiet) {
         wallet.notify("ok", r.found ? "Your Bitrefill cards are already here" : "No cards found in your recent Bitrefill orders");
@@ -199,6 +261,13 @@ export const useSpend = create<SpendState>((set, get) => ({
     } catch (e) {
       if (!quiet) wallet.notify("error", errorText(e));
     }
+  },
+  syncCards() {
+    if (!get().view?.signedIn) return;
+    if (Date.now() - load("spendSynced", 0) < SYNC_EVERY_MS) return;
+    // Marked first: a failure waits for the next half hour too.
+    save("spendSynced", Date.now());
+    void get().importCards(true);
   },
 
   async checkOrders() {

@@ -47,6 +47,8 @@ pub struct Spend {
     gate: tokio::sync::Mutex<()>,
     /// The last few answers' outlines, for "Copy details for support".
     notes: std::sync::Mutex<VecDeque<String>>,
+    /// What Bitrefill's tools take, as last asked (with when, Unix seconds).
+    tools: tokio::sync::Mutex<Option<(u64, Vec<Value>)>>,
     /// The task waiting for the browser to come back (computers).
     waiting: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
@@ -388,6 +390,34 @@ async fn check(state: &AppState, invoice_id: &str) -> Result<Checked> {
     Ok(checked)
 }
 
+/// What this sign-in's tools take, asked for at most once an hour. An
+/// empty list when it can't be had: callers then use what was known when
+/// this version was written.
+async fn tools(state: &AppState, keys: &Keys) -> Vec<Value> {
+    let mut cached = state.spend.tools.lock().await;
+    if let Some((at, list)) = cached.as_ref() {
+        if now() < at + 3600 {
+            return list.clone();
+        }
+    }
+    let endpoints = Endpoints::default();
+    let Ok(access) = token(state, keys, &endpoints, false).await else {
+        return Vec::new();
+    };
+    match mcp::list_tools(&state.spend.http(), mcp::ENDPOINT, &access).await {
+        Ok(list) => {
+            let names: Vec<&str> = list.iter().filter_map(|t| t.get("name").and_then(Value::as_str)).collect();
+            state.spend.note(format!("tools: {}", names.join(", ")));
+            *cached = Some((now(), list.clone()));
+            list
+        }
+        Err(e) => {
+            state.spend.note(format!("tools: failed: {e}"));
+            Vec::new()
+        }
+    }
+}
+
 /// `bitrefill_import`: what bringing in the account's past orders did.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -396,21 +426,126 @@ pub struct Imported {
     pub found: usize,
     /// How many of them were new to this wallet.
     pub added: usize,
+    /// Cards here that were archived or restored to match Bitrefill.
+    pub changed: usize,
 }
 
-/// Bring in the cards from the account's recent paid orders (the newest
-/// 50; one request).
+/// The most pages of past orders one import reads (20 orders a page).
+const IMPORT_PAGES: u64 = 5;
+/// The most orders looked up one by one in an import.
+const IMPORT_LOOKUPS: usize = 20;
+/// Between requests in an import: well inside Bitrefill's 30 a minute.
+const IMPORT_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Bring in the cards from the account's paid orders, newest first, and
+/// bring "archived" into step both ways. A handful of requests at most.
 async fn import(state: &AppState) -> Result<Imported> {
     let keys = keys(state).await?;
-    let answer = call(state, &keys, "list-invoices", bitrefill::list_arguments(50)).await?;
-    let found = bitrefill::read_invoices(&answer.value, now());
-    let mut saved = CardBox::load(&state.paths.cards())?;
+    let tools = tools(state, &keys).await;
+    let takes = mcp::tool_properties(&tools, "list-invoices");
+    let mut found = Vec::new();
+    let mut thin: Vec<String> = Vec::new();
+    for page in 1..=IMPORT_PAGES {
+        let Some((arguments, limit)) = bitrefill::list_arguments(takes, page) else { break };
+        if page > 1 {
+            tokio::time::sleep(IMPORT_PAUSE).await;
+        }
+        let list = match call(state, &keys, "list-invoices", arguments).await {
+            Ok(answer) => bitrefill::read_invoices(&answer.value, now()),
+            // The first page failing is the import failing; a later one
+            // leaves what was read so far.
+            Err(e) if page == 1 => return Err(e),
+            Err(_) => break,
+        };
+        let full = list.invoices as u64 >= limit;
+        found.extend(list.cards);
+        thin.extend(list.without_orders);
+        if !full {
+            break;
+        }
+    }
+    // Orders that came as a bare list: ask for each one this wallet
+    // doesn't already hold a card from.
+    if !thin.is_empty() {
+        let held: Vec<String> = CardBox::load(&state.paths.cards())?
+            .cards(&keys.cards)
+            .into_iter()
+            .filter_map(|c| c.invoice_id)
+            .collect();
+        for id in thin.iter().filter(|id| !held.contains(id)).take(IMPORT_LOOKUPS) {
+            tokio::time::sleep(IMPORT_PAUSE).await;
+            match call(state, &keys, "get-invoice-by-id", json!({ "invoice_id": id })).await {
+                Ok(answer) => found.extend(bitrefill::read_invoice_cards(&answer.value, now())),
+                Err(_) => break,
+            }
+        }
+    }
     let total = found.len();
-    let added = saved.add_new(&keys.cards, found)?;
-    if added > 0 {
+    let (mut added, mut changed) = (0, 0);
+    // Read again now the waiting is over, so nothing saved meanwhile is lost.
+    let mut saved = CardBox::load(&state.paths.cards())?;
+    for f in found {
+        if !saved.has(&f.card.id) {
+            saved.put(&keys.cards, f.card)?;
+            added += 1;
+        } else if let Some(archived) = f.archived {
+            if saved.archived_elsewhere(&keys.cards, &f.card.id, archived)? {
+                changed += 1;
+            }
+        }
+    }
+    if added + changed > 0 {
         save_cards(state, &saved)?;
     }
-    Ok(Imported { found: total, added })
+    // Anything archived or restored here that Bitrefill hasn't heard about.
+    let unsent: Vec<Card> = saved.cards(&keys.cards).into_iter().filter(|c| c.archive_unsent).take(10).collect();
+    for card in unsent {
+        tokio::time::sleep(IMPORT_PAUSE).await;
+        if !send_archive(state, &keys, &tools, &card).await? {
+            break;
+        }
+    }
+    Ok(Imported { found: total, added, changed })
+}
+
+/// Tell Bitrefill a card was archived or restored here. `false`: it
+/// couldn't be told (now, or at all) and the change waits.
+async fn send_archive(state: &AppState, keys: &Keys, tools: &[Value], card: &Card) -> Result<bool> {
+    let Some(order_id) = card.order_id.as_deref().filter(|id| bitrefill::order_id_ok(id)) else {
+        return Ok(false);
+    };
+    // Only if this sign-in has the tool, taking what we'd send.
+    if !mcp::tool_properties(tools, "update-order").is_some_and(|p| p.contains_key("order_id") && p.contains_key("is_archived")) {
+        return Ok(false);
+    }
+    if call(state, keys, "update-order", bitrefill::archive_arguments(order_id, card.archived)).await.is_err() {
+        return Ok(false);
+    }
+    let mut saved = CardBox::load(&state.paths.cards())?;
+    // Unless it was changed again while Bitrefill was being told.
+    if saved.get(&keys.cards, &card.id).is_some_and(|c| c.archived == card.archived) {
+        saved.archive_sent(&keys.cards, &card.id)?;
+        save_cards(state, &saved)?;
+    }
+    Ok(true)
+}
+
+/// Archive or restore a card, and tell Bitrefill when it's one of theirs.
+/// Says where the change reached: `bitrefill`, `later` (theirs, not told
+/// yet) or `here` (a card typed in by hand).
+async fn archive(state: &AppState, id: &str, archived: bool) -> Result<&'static str> {
+    let keys = keys(state).await?;
+    let mut saved = CardBox::load(&state.paths.cards())?;
+    saved.set_archived(&keys.cards, id, archived)?;
+    save_cards(state, &saved)?;
+    let Some(card) = saved.get(&keys.cards, id).filter(|c| c.archive_unsent) else {
+        return Ok("here");
+    };
+    if load_local(state, &keys).tokens.is_none() {
+        return Ok("later");
+    }
+    let tools = tools(state, &keys).await;
+    Ok(if send_archive(state, &keys, &tools, &card).await? { "bitrefill" } else { "later" })
 }
 
 /// What the card form sends.
@@ -544,6 +679,8 @@ pub async fn bitrefill_finish_sign_in(state: State<'_, AppState>, url: String) -
 #[tauri::command]
 pub async fn bitrefill_sign_out(state: State<'_, AppState>) -> Result<SpendView> {
     let keys = keys(&state).await?;
+    // The next sign-in may be another account, with other tools.
+    *state.spend.tools.lock().await = None;
     let _gate = state.spend.gate.lock().await;
     let mut local = load_local(&state, &keys);
     if let (Some(client), Some(tokens)) = (local.client_id.clone(), local.tokens.take()) {
@@ -609,11 +746,8 @@ pub async fn card_save(state: State<'_, AppState>, card: CardEdit) -> Result<Car
 }
 
 #[tauri::command]
-pub async fn card_archive(state: State<'_, AppState>, id: String, archived: bool) -> Result<()> {
-    let keys = keys(&state).await?;
-    let mut saved = CardBox::load(&state.paths.cards())?;
-    saved.set_archived(&keys.cards, &id, archived)?;
-    save_cards(&state, &saved)
+pub async fn card_archive(state: State<'_, AppState>, id: String, archived: bool) -> Result<&'static str> {
+    archive(&state, &id, archived).await
 }
 
 #[tauri::command]
@@ -652,6 +786,32 @@ pub async fn spend_diagnostics(state: State<'_, AppState>) -> Result<String> {
         if view.signed_in { "signed in" } else { "signed out" },
         view.orders.iter().map(|o| o.state.as_str()).collect::<Vec<_>>().join(", "),
     );
+    // What the account's tools take (names and limits; nothing personal).
+    if view.signed_in {
+        if let Ok(keys) = keys(&state).await {
+            let tools = tools(&state, &keys).await;
+            for name in ["list-invoices", "get-invoice-by-id", "update-order"] {
+                let takes = mcp::tool_properties(&tools, name)
+                    .map(|p| {
+                        let brief: serde_json::Map<String, Value> = p
+                            .iter()
+                            .map(|(k, v)| {
+                                let mut keep = serde_json::Map::new();
+                                for f in ["type", "minimum", "maximum", "default", "enum", "format", "pattern"] {
+                                    if let Some(x) = v.get(f) {
+                                        keep.insert(f.into(), x.clone());
+                                    }
+                                }
+                                (k.clone(), Value::Object(keep))
+                            })
+                            .collect();
+                        Value::Object(brief).to_string()
+                    })
+                    .unwrap_or_else(|| "not offered".into());
+                out.push_str(&format!("{name} takes: {takes}\n"));
+            }
+        }
+    }
     let notes = state.spend.notes.lock().unwrap_or_else(|e| e.into_inner());
     if notes.is_empty() {
         out.push_str("No requests yet this session.\n");
@@ -727,6 +887,35 @@ mod tests {
         let (_d2, other) = wallet(LEGAL).await;
         std::fs::copy(s.paths.spend_local(), other.paths.spend_local()).unwrap();
         assert!(!view(&other).await.unwrap().signed_in);
+    }
+
+    #[tokio::test]
+    async fn archiving_while_signed_out_waits_to_tell_bitrefill() {
+        let (_dir, s) = wallet(ABANDON).await;
+        let k = keys(&s).await.unwrap();
+        let mut saved = CardBox::default();
+        let typed_in = save_card(&mut saved, &k.cards, typed("Corner Coffee", "ABCD-1234")).unwrap();
+        let bought = Card {
+            id: Card::bitrefill_id("65a1b2c3d4e5f60718293a4b"),
+            source: "bitrefill".into(),
+            order_id: Some("65a1b2c3d4e5f60718293a4b".into()),
+            name: "Grocer".into(),
+            code: Some("X".into()),
+            added_at: 1,
+            ..Card::default()
+        };
+        saved.put(&k.cards, bought.clone()).unwrap();
+        save_cards(&s, &saved).unwrap();
+        // No sign-in: nothing is sent anywhere, and the change is remembered as unsent.
+        assert_eq!(archive(&s, &typed_in.id, true).await.unwrap(), "here");
+        assert_eq!(archive(&s, &bought.id, true).await.unwrap(), "later");
+        let back = CardBox::load(&s.paths.cards()).unwrap();
+        let card = back.get(&k.cards, &bought.id).unwrap();
+        assert!(card.archived && card.archive_unsent);
+        assert!(back.get(&k.cards, &typed_in.id).unwrap().archived);
+        // Without the tool on offer, nothing is sent either.
+        assert!(!send_archive(&s, &k, &[], &card).await.unwrap());
+        assert!(archive(&s, "bf-missing", true).await.is_err());
     }
 
     #[tokio::test]

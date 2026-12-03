@@ -367,7 +367,7 @@ const SHOP: (GiftProduct & { min: number; max: number; packages: number[]; note:
 ];
 let giftCards: GiftCard[] = [
   { id: "bf-demo-1", source: "bitrefill", orderId: "demo-1", productId: "northside-grocer-ca", name: "Northside Grocer", value: "50", currency: "CAD", code: "6034 9281 5520 7716", pin: "4821", instructions: "Show the code at the till, or enter it at checkout online.", addedAt: now() - 3600, archived: false },
-  { id: "bf-demo-2", source: "bitrefill", orderId: "demo-2", productId: "fuel-and-go-ca", name: "Fuel & Go", value: "20", currency: "CAD", link: "https://example.com/card/demo-2", instructions: "Open the card's page and show the barcode at the till.", addedAt: now() - 12 * 86_400, archived: false },
+  { id: "bf-demo-2", source: "bitrefill", orderId: "demo-2", productId: "fuel-and-go-ca", name: "Fuel & Go", value: "20", currency: "CAD", link: "https://example.com/card/demo-2", extra: { fallback_link: "https://gift.example.com/giftcards/preview/v3/key_05b77022-c482-4b22-a10a-02bccac6f788" }, instructions: "Open the card's page and show the barcode at the till.", addedAt: now() - 12 * 86_400, archived: false },
   { id: "m-demo-3", source: "manual", name: "Brew Lane Coffee", value: "25", currency: "CAD", code: "9906 1147 3320 5582", addedAt: now() - 19 * 86_400, archived: false },
   { id: "bf-demo-4", source: "bitrefill", orderId: "demo-4", name: "Skyway Air", value: "100", currency: "CAD", code: "SKY-88H2-KQ0P", addedAt: now() - 40 * 86_400, archived: true },
 ];
@@ -1499,12 +1499,15 @@ export const mockApi: WalletApi = {
     const products = all.filter((p) => !query.category || p.categories.includes(query.category));
     const counts = new Map<string, number>();
     for (const p of all) for (const c of p.categories) counts.set(c, (counts.get(c) ?? 0) + 1);
+    // Short pages here, so "Show more" can be tried in the preview.
+    const perPage = 5;
+    const page = Math.max(1, query.page ?? 1);
     return {
-      products: products.map(({ id, name, currency, inStock, categories }) => ({ id, name, currency, inStock, categories })),
+      products: products.slice((page - 1) * perPage, page * perPage).map(({ id, name, currency, inStock, categories }) => ({ id, name, currency, inStock, categories })),
       categories: [...counts].map(([id, count]) => ({ id, count })).sort((a, b) => b.count - a.count),
       found: products.length,
-      page: 1,
-      perPage: 40,
+      page,
+      perPage,
     };
   },
   async bitrefillProduct(id) {
@@ -1582,7 +1585,7 @@ export const mockApi: WalletApi = {
   },
   async bitrefillImport() {
     await sleep(600);
-    return { found: 3, added: 0 };
+    return { found: 3, added: 0, changed: 0 };
   },
   async cards() {
     return [...giftCards].sort((a, b) => b.addedAt - a.addedAt);
@@ -1607,6 +1610,8 @@ export const mockApi: WalletApi = {
   },
   async cardArchive(id, archived) {
     giftCards = giftCards.map((c) => (c.id === id ? { ...c, archived } : c));
+    const card = giftCards.find((c) => c.id === id);
+    return card?.source === "bitrefill" ? (spendSignedIn ? "bitrefill" : "later") : "here";
   },
   async cardDelete(id) {
     giftCards = giftCards.filter((c) => c.id !== id);

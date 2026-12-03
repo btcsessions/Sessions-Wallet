@@ -174,9 +174,10 @@ export function CardSheet({ id }: { id: string }) {
   const extras = Object.entries(card.extra ?? {});
   const archive = (archived: boolean) =>
     run(async () => {
-      await (await api()).cardArchive(card.id, archived);
+      const reached = await (await api()).cardArchive(card.id, archived);
       await refresh();
-      notify("ok", archived ? "Archived. It's under Archived in My cards." : "Back among your active cards");
+      const too = reached === "bitrefill" ? ", here and in your Bitrefill account" : "";
+      notify("ok", archived ? `Archived${too}. It's under Archived in My cards.` : `Back among your active cards${too}`);
       if (archived) open({ name: "cards" });
     });
   const remove = () =>
@@ -240,9 +241,9 @@ export function CardSheet({ id }: { id: string }) {
           </p>
           <div className="group">
             {extras.map(([k, v]) => (
-              <div className="cell" key={k}>
-                <span className="grow">{k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase())}</span>
-                <span className="value gift-code" style={{ textAlign: "right" }}>
+              <div className="cell gift-detail" key={k}>
+                <span className="gift-secret-label">{k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase())}</span>
+                <span className="gift-detail-value" data-no-tap>
                   {v}
                 </span>
               </div>

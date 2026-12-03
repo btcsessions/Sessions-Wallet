@@ -66,6 +66,9 @@ pub struct Card {
     pub added_at: u64,
     #[serde(default)]
     pub archived: bool,
+    /// Archived or restored here, and Bitrefill hasn't been told yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub archive_unsent: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
 }
@@ -307,8 +310,35 @@ impl CardBox {
 
     pub fn set_archived(&mut self, key: &CardKey, id: &str, archived: bool) -> Result<()> {
         let mut card = self.get(key, id).ok_or_else(|| SpendError::Invalid("That card is gone".into()))?;
+        // One from Bitrefill: they are told too (see `archive_sent`).
+        card.archive_unsent = card.source == "bitrefill" && card.order_id.is_some();
         card.archived = archived;
         self.put(key, card)
+    }
+
+    /// Bitrefill now agrees with this card about being archived.
+    pub fn archive_sent(&mut self, key: &CardKey, id: &str) -> Result<()> {
+        match self.get(key, id) {
+            Some(mut card) if card.archive_unsent => {
+                card.archive_unsent = false;
+                self.put(key, card)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Bitrefill says this card is (or isn't) archived there. Taken on
+    /// here, unless a change made here is still waiting to be sent.
+    /// Returns whether anything changed.
+    pub fn archived_elsewhere(&mut self, key: &CardKey, id: &str, archived: bool) -> Result<bool> {
+        match self.get(key, id) {
+            Some(mut card) if !card.archive_unsent && card.archived != archived => {
+                card.archived = archived;
+                self.put(key, card)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Delete a card for good. One from Bitrefill leaves an empty record
@@ -372,6 +402,41 @@ mod tests {
         let forged = Sealed { id: "bf-2".into(), v: sealed.v.clone() };
         assert!(open(&key, &forged).is_err());
         assert!(open(&key, &sealed).is_ok());
+    }
+
+    #[test]
+    fn archiving_is_kept_in_step_with_bitrefill() {
+        let key = CardKey::derive("s");
+        let mut b = CardBox::default();
+        let mut bought = card("bf-1", "Grocer", 10);
+        bought.source = "bitrefill".into();
+        bought.order_id = Some("65a1b2c3d4e5f60718293a4b".into());
+        b.put(&key, bought).unwrap();
+        let mut typed = card("m-1", "Fuel", 20);
+        typed.source = "manual".into();
+        typed.order_id = None;
+        b.put(&key, typed).unwrap();
+
+        // Archived here: waiting to be sent, and Bitrefill's older word doesn't undo it.
+        b.set_archived(&key, "bf-1", true).unwrap();
+        assert!(b.get(&key, "bf-1").unwrap().archive_unsent);
+        assert!(!b.archived_elsewhere(&key, "bf-1", false).unwrap());
+        assert!(b.get(&key, "bf-1").unwrap().archived);
+        // Sent: from now on Bitrefill's word is taken.
+        b.archive_sent(&key, "bf-1").unwrap();
+        assert!(!b.get(&key, "bf-1").unwrap().archive_unsent);
+        assert!(!b.archived_elsewhere(&key, "bf-1", true).unwrap());
+        assert!(b.archived_elsewhere(&key, "bf-1", false).unwrap());
+        assert!(!b.get(&key, "bf-1").unwrap().archived);
+        // A card typed in by hand is nothing to do with Bitrefill.
+        b.set_archived(&key, "m-1", true).unwrap();
+        assert!(!b.get(&key, "m-1").unwrap().archive_unsent);
+        // A card that's gone: nothing happens.
+        assert!(!b.archived_elsewhere(&key, "bf-9", true).unwrap());
+        b.archive_sent(&key, "bf-9").unwrap();
+        // A version before this one reads the card without the new field.
+        let old: Card = serde_json::from_str(r#"{"id":"bf-2","source":"bitrefill","name":"X","addedAt":1}"#).unwrap_or_else(|_| serde_json::from_str(r#"{"id":"bf-2","source":"bitrefill","name":"X","added_at":1}"#).unwrap());
+        assert!(!old.archive_unsent);
     }
 
     #[test]

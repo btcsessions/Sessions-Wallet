@@ -427,6 +427,7 @@ fn card_from_order(order: &Value, invoice_id: &str, now: u64) -> Option<Card> {
                 .and_then(|t| unix_from_iso(&t))
                 .unwrap_or(now),
             archived: ["is_archived", "archived"].iter().any(|k| order.get(*k).and_then(Value::as_bool) == Some(true)),
+            archive_unsent: false,
             deleted: false,
         }
         .tidy(),
@@ -461,17 +462,95 @@ pub fn read_invoice(value: &Value, now: u64) -> Result<Invoice> {
     })
 }
 
-/// What `list-invoices` is asked: the newest paid orders, with their cards.
-pub fn list_arguments(limit: u64) -> Value {
-    json!({ "limit": limit.clamp(1, 50), "include_orders": true })
+/// The most invoices asked for at once when Bitrefill doesn't say (the
+/// limit it enforced in December 2026).
+pub const LIST_LIMIT: u64 = 20;
+
+type Properties = serde_json::Map<String, Value>;
+
+/// What `list-invoices` is asked for page `page` (from 1) of the paid
+/// orders, newest first. `takes` is what the tool says it accepts, when
+/// known: the page size is its own maximum, and nothing it doesn't name is
+/// sent. `None`: there is no such page to ask for (the tool can't page).
+pub fn list_arguments(takes: Option<&Properties>, page: u64) -> Option<(Value, u64)> {
+    let page = page.max(1);
+    let limit = takes
+        .and_then(|t| t.get("limit"))
+        .and_then(|l| l.get("maximum"))
+        .and_then(Value::as_u64)
+        .unwrap_or(LIST_LIMIT)
+        .clamp(1, 50);
+    let has = |name: &str| takes.is_none_or(|t| t.contains_key(name));
+    let mut args = serde_json::Map::new();
+    if has("limit") {
+        args.insert("limit".into(), json!(limit));
+    }
+    if has("include_orders") {
+        args.insert("include_orders".into(), json!(true));
+    }
+    if page > 1 {
+        // Only a way of paging the tool itself names is used.
+        let takes = takes?;
+        if takes.contains_key("page") {
+            args.insert("page".into(), json!(page));
+        } else {
+            let skip = ["start", "offset", "skip"].into_iter().find(|k| takes.contains_key(*k))?;
+            args.insert(skip.into(), json!((page - 1) * limit));
+        }
+    }
+    Some((Value::Object(args), limit))
+}
+
+/// A card found in the account, with what Bitrefill says about it being
+/// archived there (`None`: it didn't say).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub card: Card,
+    pub archived: Option<bool>,
+}
+
+/// A `list-invoices` answer.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InvoiceList {
+    /// How many invoices the answer held.
+    pub invoices: usize,
+    pub cards: Vec<Found>,
+    /// Invoices that came without their orders: each has to be asked for.
+    pub without_orders: Vec<String>,
+}
+
+fn archived_flag(order: &Value) -> Option<bool> {
+    ["is_archived", "archived"].iter().find_map(|k| order.get(*k).and_then(Value::as_bool))
+}
+
+/// The cards in one invoice (as `get-invoice-by-id` gives it).
+pub fn read_invoice_cards(value: &Value, now: u64) -> Vec<Found> {
+    let v = unwrap(value);
+    let id = pick(v, &["invoice_id", "id", "_id"]).unwrap_or_default();
+    let mut cards = Vec::new();
+    collect_cards(v, &id, now, &mut cards);
+    cards
+}
+
+fn collect_cards(invoice: &Value, id: &str, now: u64, cards: &mut Vec<Found>) {
+    let orders = invoice.get("orders").and_then(Value::as_array);
+    for order in orders.map(Vec::as_slice).unwrap_or_default() {
+        // Only what was actually delivered.
+        let delivered = pick(order, &["status"]).is_none_or(|s| s == "delivered");
+        if let Some(card) = card_from_order(order, id, now).filter(|_| delivered) {
+            if !cards.iter().any(|c: &Found| c.card.id == card.id) {
+                cards.push(Found { card, archived: archived_flag(order) });
+            }
+        }
+    }
 }
 
 /// The cards in a `list-invoices` answer, whatever the list is called.
-pub fn read_invoices(value: &Value, now: u64) -> Vec<Card> {
+pub fn read_invoices(value: &Value, now: u64) -> InvoiceList {
     let v = unwrap(value);
     let list = match v {
         Value::Array(a) => Some(a),
-        Value::Object(o) => ["invoices", "data", "items", "results"]
+        Value::Object(o) => ["invoices", "data", "items", "results", "history"]
             .iter()
             .find_map(|k| o.get(*k).and_then(Value::as_array))
             .or_else(|| {
@@ -481,21 +560,30 @@ pub fn read_invoices(value: &Value, now: u64) -> Vec<Card> {
             }),
         _ => None,
     };
-    let mut cards = Vec::new();
+    let mut out = InvoiceList::default();
     for invoice in list.map(Vec::as_slice).unwrap_or_default() {
+        out.invoices += 1;
         let id = pick(invoice, &["invoice_id", "id", "_id"]).unwrap_or_default();
-        let orders = invoice.get("orders").and_then(Value::as_array);
-        for order in orders.map(Vec::as_slice).unwrap_or_default() {
-            // Only what was actually delivered.
-            let delivered = pick(order, &["status"]).is_none_or(|s| s == "delivered");
-            if let Some(card) = card_from_order(order, &id, now).filter(|_| delivered) {
-                if !cards.iter().any(|c: &Card| c.id == card.id) {
-                    cards.push(card);
-                }
+        if invoice.get("orders").and_then(Value::as_array).is_none() {
+            if !id.is_empty() && !out.without_orders.contains(&id) {
+                out.without_orders.push(id);
             }
+            continue;
         }
+        collect_cards(invoice, &id, now, &mut out.cards);
     }
-    cards
+    out
+}
+
+/// Bitrefill's own id for an order, which `update-order` wants: 24 hex
+/// characters. (An invoice's id is a different thing and won't do.)
+pub fn order_id_ok(id: &str) -> bool {
+    id.len() == 24 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// What `update-order` is asked to archive an order, or bring it back.
+pub fn archive_arguments(order_id: &str, archived: bool) -> Value {
+    json!({ "order_id": order_id, "is_archived": archived })
 }
 
 /// `2025-12-22T17:57:59.658Z` (or a plain number of seconds) as Unix seconds.
@@ -748,19 +836,62 @@ mod tests {
             { "id": "i2", "orders": [order("o3", "delivered", Some("CCC")), order("o4", "delivered", None)] },
             { "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] },
         ]});
-        let cards = read_invoices(&answer, 9);
-        assert_eq!(cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["bf-o1", "bf-o3"]);
-        assert_eq!(cards[0].value.as_deref(), Some("25"));
-        assert_eq!(cards[0].added_at, 9);
-        assert!(cards[1].archived);
+        let list = read_invoices(&answer, 9);
+        let cards = &list.cards;
+        assert_eq!(list.invoices, 3);
+        assert_eq!(cards.iter().map(|c| c.card.id.as_str()).collect::<Vec<_>>(), ["bf-o1", "bf-o3"]);
+        assert_eq!(cards[0].card.value.as_deref(), Some("25"));
+        assert_eq!(cards[0].card.added_at, 9);
+        assert!(cards[1].card.archived);
+        assert_eq!((cards[0].archived, cards[1].archived), (Some(false), Some(true)));
         // A bare list, or one under a name we haven't seen.
         let bare = serde_json::json!([{ "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] }]);
-        assert_eq!(read_invoices(&bare, 0).len(), 1);
-        let other = serde_json::json!({ "total": 1, "history": [{ "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] }] });
-        assert_eq!(read_invoices(&other, 0).len(), 1);
-        assert!(read_invoices(&serde_json::json!({ "message": "none" }), 0).is_empty());
-        assert_eq!(list_arguments(500)["limit"], 50);
-        assert_eq!(list_arguments(50)["include_orders"], true);
+        assert_eq!(read_invoices(&bare, 0).cards.len(), 1);
+        let other = serde_json::json!({ "total": 1, "things": [{ "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] }] });
+        assert_eq!(read_invoices(&other, 0).cards.len(), 1);
+        assert_eq!(read_invoices(&serde_json::json!({ "message": "none" }), 0), InvoiceList::default());
+        // Bitrefill doesn't say whether it's archived: that's "unknown", not "no".
+        let silent = serde_json::json!([{ "id": "i1", "orders": [{ "id": "o9", "status": "delivered", "name": "Shop", "redemption_info": { "code": "Z" } }] }]);
+        assert_eq!(read_invoices(&silent, 0).cards[0].archived, None);
+        // Invoices that come without their orders are named, to be asked for one by one.
+        let thin = serde_json::json!({ "invoices": [{ "id": "i7", "status": "complete" }, { "id": "i8", "orders": [] }] });
+        let thin = read_invoices(&thin, 0);
+        assert_eq!((thin.invoices, thin.without_orders.clone(), thin.cards.len()), (2, vec!["i7".to_string()], 0));
+        // One invoice on its own.
+        let one = serde_json::json!({ "id": "i1", "orders": [order("o1", "delivered", Some("AAA")), order("o3", "delivered", Some("CCC"))] });
+        let one = read_invoice_cards(&one, 0);
+        assert_eq!(one.len(), 2);
+        assert_eq!(one[0].card.invoice_id.as_deref(), Some("i1"));
+    }
+
+    #[test]
+    fn the_import_asks_only_for_what_the_tool_takes() {
+        let props = |v: serde_json::Value| v.as_object().cloned().unwrap();
+        // Unknown tool: the limit Bitrefill enforced, and one page only.
+        let (args, limit) = list_arguments(None, 1).unwrap();
+        assert_eq!((args["limit"].as_u64(), args["include_orders"].as_bool(), limit), (Some(20), Some(true), 20));
+        assert!(list_arguments(None, 2).is_none());
+        // The tool's own maximum, and its own way of paging.
+        let paged = props(serde_json::json!({ "limit": { "maximum": 20 }, "page": {}, "include_orders": {} }));
+        let (args, _) = list_arguments(Some(&paged), 3).unwrap();
+        assert_eq!((args["limit"].as_u64(), args["page"].as_u64()), (Some(20), Some(3)));
+        let skipping = props(serde_json::json!({ "limit": { "maximum": 10 }, "start": {} }));
+        let (args, limit) = list_arguments(Some(&skipping), 3).unwrap();
+        assert_eq!((args["start"].as_u64(), limit), (Some(20), 10));
+        assert!(args.get("include_orders").is_none());
+        let fixed = props(serde_json::json!({ "limit": { "maximum": 500 } }));
+        assert_eq!(list_arguments(Some(&fixed), 1).unwrap().1, 50);
+        assert!(list_arguments(Some(&fixed), 2).is_none());
+        let dates = props(serde_json::json!({ "after": {}, "before": {} }));
+        assert_eq!(list_arguments(Some(&dates), 1).unwrap().0, serde_json::json!({}));
+    }
+
+    #[test]
+    fn archiving_at_bitrefill_needs_their_order_id() {
+        assert!(order_id_ok("65a1b2c3d4e5f60718293a4b"));
+        assert!(!order_id_ok("7c9e6679-7425-40de-944b-e07fc1f90ae7"));
+        assert!(!order_id_ok("o1"));
+        assert_eq!(archive_arguments("65a1b2c3d4e5f60718293a4b", true), serde_json::json!({ "order_id": "65a1b2c3d4e5f60718293a4b", "is_archived": true }));
     }
 
     #[test]

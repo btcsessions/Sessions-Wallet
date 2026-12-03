@@ -1,9 +1,13 @@
+import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useEffect } from "react";
 import { Icon } from "./components/Icon";
+import { Tile, type TileDef } from "./Home";
+import type { ModuleProps } from "./modules/catalog";
 import { buzz } from "./components/SuccessCheck";
 import type { GiftCard, SpendOrder } from "./api/types";
 import { relativeTime } from "./format";
-import { cardColor, cardValue, useSpend } from "./state/spend";
+import { SPEND_MODULES, cardColor, cardValue, useSpend } from "./state/spend";
 import { useWallet } from "./state/store";
 
 /** One saved card as a coloured strip (the list and the Spend screen's stack). */
@@ -125,81 +129,154 @@ function useOrderWatch() {
   }, [key]);
 }
 
+/** Saved gift cards: the newest few when large, just the count when small. */
+function CardsModule({ module }: ModuleProps) {
+  const { open } = useWallet();
+  const cards = useSpend((s) => s.cards);
+  const active = cards.filter((c) => !c.archived);
+  const count = active.length === 1 ? "1 card" : `${active.length} cards`;
+  if (module.size === "small") {
+    return (
+      <>
+        <div className="tile-title">
+          <Icon name="card" size={16} />
+          My cards
+        </div>
+        <div className="big-stat">{active.length}</div>
+        <div className="tile-foot" style={{ marginTop: 0 }}>
+          {active.length === 1 ? "gift card" : "gift cards"}
+        </div>
+        <div className="tile-actions">
+          <button className="round-action" data-tile-open aria-label="Open My cards" onClick={() => open({ name: "cards" })}>
+            <Icon name="chevron" size={18} stroke={2.2} />
+          </button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <div className="tile-title gift-title">
+        <span className="grow">
+          <Icon name="card" size={16} />
+          My cards
+        </span>
+        {active.length > 0 && <span className="gift-count">{count}</span>}
+      </div>
+      {active.length ? (
+        <div className="gift-stack">
+          {active.slice(0, 3).map((c) => (
+            <CardStrip key={c.id} card={c} detail={`${cardHas(c)} · ${relativeTime(c.addedAt)}`} onOpen={() => open({ name: "card", id: c.id })} />
+          ))}
+        </div>
+      ) : (
+        <p className="tile-foot" style={{ marginTop: 0 }}>
+          Gift cards you buy here are kept here, with your wallet backup. You can add cards you already have too.
+        </p>
+      )}
+      <button className="btn small" data-tile-open style={{ marginTop: 12, alignSelf: "flex-start" }} onClick={() => open({ name: "cards" })}>
+        {active.length > 3 ? `All ${active.length} cards` : active.length ? "All cards" : "Open My cards"}
+        {active.length > 0 && <Icon name="chevron" size={14} />}
+      </button>
+    </>
+  );
+}
+
+/** The Bitrefill shop. */
+function BitrefillModule({ module }: ModuleProps) {
+  const { open } = useWallet();
+  const signedIn = useSpend((s) => s.view?.signedIn);
+  const small = module.size === "small";
+  return (
+    <div className={`gift-shop ${small ? "small" : ""}`}>
+      <div className="tile-title">
+        <Icon name="gift" size={16} />
+        Bitrefill
+      </div>
+      <div className="big-stat">Gift cards</div>
+      {!small && (
+        <div className="tile-foot" style={{ marginTop: 6 }}>
+          {signedIn ? "Thousands of shops. Pay from Spending, get the card here." : "Sign in to shop. Pay from Spending, get the card here."}
+        </div>
+      )}
+      <button className="round-action gift-go" data-tile-open aria-label="Open the Bitrefill shop" onClick={() => open({ name: "bitrefill" })}>
+        <Icon name="search" size={18} stroke={2.2} />
+      </button>
+    </div>
+  );
+}
+
+const COMPONENTS: Record<string, TileDef["component"]> = { cards: CardsModule, bitrefill: BitrefillModule };
+
+function tileDef(id: string): TileDef | undefined {
+  const m = SPEND_MODULES.find((x) => x.id === id);
+  return m && COMPONENTS[id] ? { name: m.name, sizes: m.sizes, component: COMPONENTS[id] } : undefined;
+}
+
 /** The Spend screen: ways to spend bitcoin, as tiles like the home screen's. */
 export function Spend() {
-  const { open, notify } = useWallet();
-  const hideBalances = useWallet((s) => s.hideBalances);
-  const { view, cards, refresh } = useSpend();
-  const active = cards.filter((c) => !c.archived);
+  const { open, notify, editing, setEditing } = useWallet();
+  const { view, refresh, layout, addModule, removeModule, resizeModule, reorder } = useSpend();
+  const sheetOpen = useWallet((s) => s.sheet !== null);
   useOrderWatch();
+  // The same drag rules as the home screen.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   useEffect(() => {
-    void refresh().catch((e) => notify("error", String(e)));
+    void refresh()
+      // Cards bought or archived on Bitrefill's own site, now and then.
+      .then(() => useSpend.getState().syncCards())
+      .catch((e) => notify("error", String(e)));
   }, [refresh, notify]);
 
+  const ids = layout.map((m) => m.id);
+  const missing = SPEND_MODULES.filter((m) => !ids.includes(m.id));
+  const onDragEnd = (e: DragEndEvent) => {
+    if (!e.over || e.active.id === e.over.id) return;
+    reorder(arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
+  };
+
   return (
-    <main className="app">
+    <main className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
       <div className="topbar">
         <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
           <Icon name="gear" size={22} stroke={1.8} />
         </button>
         <div className="topbar-actions">
-          <button className="icon-button" aria-label={hideBalances ? "Show codes and balances" : "Hide codes and balances"} aria-pressed={hideBalances} onClick={() => useWallet.getState().setHideBalances(!hideBalances)}>
-            <Icon name={hideBalances ? "eye-off" : "eye"} size={20} stroke={1.8} />
+          <button className={`text-button ${editing ? "strong" : ""}`} onClick={() => setEditing(!editing)}>
+            {editing ? "Done" : "Edit"}
           </button>
         </div>
       </div>
       <h1 className="large-title">Spend</h1>
 
-      {view?.orders.map((o) => <OrderNotice key={o.invoiceId} order={o} />)}
+      {!editing && view?.orders.map((o) => <OrderNotice key={o.invoiceId} order={o} />)}
 
-      <div className="grid">
-        <section className="tile" data-size="large" style={{ minHeight: 0 }}>
-          <div className="tile-title gift-title">
-            <span className="grow">
-              <Icon name="card" size={16} />
-              My cards
-            </span>
-            {active.length > 0 && <span className="gift-count">{active.length === 1 ? "1 card" : `${active.length} cards`}</span>}
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => navigator.vibrate?.(8)} onDragEnd={onDragEnd}>
+        <SortableContext items={ids} strategy={rectSortingStrategy}>
+          <div className="grid">
+            {layout.map((m) => (
+              <Tile key={m.id} module={m} editing={editing} def={tileDef(m.id)} onRemove={removeModule} onResize={(id) => resizeModule(id)} />
+            ))}
+            {editing &&
+              missing.map((m) => (
+                <button key={m.id} className="add-tile" onClick={() => addModule(m.id)}>
+                  <Icon name="plus" size={22} />
+                  Add {m.name}
+                </button>
+              ))}
           </div>
-          {active.length ? (
-            <>
-              <div className="gift-stack">
-                {active.slice(0, 3).map((c) => (
-                  <CardStrip key={c.id} card={c} detail={`${cardHas(c)} · ${relativeTime(c.addedAt)}`} onOpen={() => open({ name: "card", id: c.id })} />
-                ))}
-              </div>
-              <button className="btn small" style={{ marginTop: 12, alignSelf: "flex-start" }} onClick={() => open({ name: "cards" })}>
-                {active.length > 3 ? `All ${active.length} cards` : "All cards"}
-                <Icon name="chevron" size={14} />
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="tile-foot" style={{ marginTop: 0 }}>
-                Gift cards you buy here are kept here, with your wallet backup. You can add cards you already have too.
-              </p>
-              <button className="btn small" style={{ marginTop: 12, alignSelf: "flex-start" }} onClick={() => open({ name: "cards" })}>
-                Open My cards
-              </button>
-            </>
-          )}
-        </section>
-
-        <button className="tile gift-tile" data-size="medium" onClick={() => open({ name: "bitrefill" })}>
-          <span className="tile-title">
-            <Icon name="gift" size={16} />
-            Bitrefill
-          </span>
-          <span className="big-stat">Gift cards</span>
-          <span className="tile-foot" style={{ marginTop: 6 }}>
-            {view?.signedIn ? "Thousands of shops. Pay from Spending, get the card here." : "Sign in to shop. Pay from Spending, get the card here."}
-          </span>
-          <span className="round-action gift-go" aria-hidden>
-            <Icon name="search" size={18} stroke={2.2} />
-          </span>
-        </button>
-      </div>
+        </SortableContext>
+      </DndContext>
+      {!editing && layout.length === 0 && (
+        <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill or My cards back.
+        </p>
+      )}
     </main>
   );
 }

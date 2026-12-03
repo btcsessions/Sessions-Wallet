@@ -9,16 +9,34 @@ import type { InstalledModule } from "./api/types";
 import { Icon } from "./components/Icon";
 import { Scanner, scanText } from "./components/Scanner";
 import { api } from "./api";
-import { moduleDef } from "./modules/catalog";
+import { moduleDef, type ModuleDef } from "./modules/catalog";
 import { useWallet } from "./state/store";
 import { pinPrompt } from "./components/PinPrompt";
 import { errorText } from "./format";
 import { SweepOffers } from "./components/Sweep";
 import { CheckinReminder } from "./components/Checkins";
 
-function Tile({ module, editing }: { module: InstalledModule; editing: boolean }) {
-  const { removeModule, resizeModule, setEditing } = useWallet();
-  const def = moduleDef(module.id);
+/** What a tile needs to know about its module (the Spend screen brings its own). */
+export type TileDef = Pick<ModuleDef, "name" | "sizes" | "component">;
+
+export function Tile({
+  module,
+  editing,
+  def: given,
+  onRemove,
+  onResize,
+}: {
+  module: InstalledModule;
+  editing: boolean;
+  def?: TileDef;
+  onRemove?: (id: string) => void;
+  onResize?: (id: string, sizes: InstalledModule["size"][]) => void;
+}) {
+  const wallet = useWallet();
+  const { setEditing } = wallet;
+  const removeModule = onRemove ?? wallet.removeModule;
+  const resizeModule = onResize ?? wallet.resizeModule;
+  const def: TileDef | undefined = given ?? moduleDef(module.id);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: module.id, disabled: !editing });
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
 
