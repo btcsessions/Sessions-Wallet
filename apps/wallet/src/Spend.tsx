@@ -281,19 +281,38 @@ export function Spend() {
   );
 }
 
-/** Phones: Wallet and Spend, side by side at the bottom. */
+/** Phones: the sections, side by side at the bottom. Wallet always; the
+ * others can be removed in edit mode and added back from "Add a module". */
 export function SpendTabs() {
-  const { tab, setTab } = useSpend();
+  const { tab, setTab, setEnabled } = useSpend();
+  const editing = useWallet((s) => s.editing);
+  const notify = useWallet((s) => s.notify);
   return (
-    <nav className="tabs" aria-label="Sections">
-      <button className={`btn ${tab === "wallet" ? "primary" : ""}`} aria-current={tab === "wallet" ? "page" : undefined} onClick={() => setTab("wallet")}>
-        <Icon name="wallet" size={22} />
-        Wallet
-      </button>
-      <button className={`btn ${tab === "spend" ? "primary" : ""}`} aria-current={tab === "spend" ? "page" : undefined} onClick={() => setTab("spend")}>
-        <Icon name="bag" size={22} />
-        Spend
-      </button>
+    <nav className={`tabs ${editing ? "editing" : ""}`} aria-label="Sections">
+      <div className="tab-slot">
+        <button className={`btn ${tab === "wallet" ? "primary" : ""}`} aria-current={tab === "wallet" ? "page" : undefined} onClick={() => setTab("wallet")}>
+          <Icon name="wallet" size={22} />
+          Wallet
+        </button>
+      </div>
+      <div className="tab-slot">
+        <button className={`btn ${tab === "spend" ? "primary" : ""}`} aria-current={tab === "spend" ? "page" : undefined} onClick={() => setTab("spend")}>
+          <Icon name="bag" size={22} />
+          Spend
+        </button>
+        {editing && (
+          <button
+            className="tile-badge remove"
+            aria-label="Remove the Spend tab"
+            onClick={() => {
+              setEnabled(false);
+              notify("ok", "Spend tab removed. Add it back from Edit, then Add a module.");
+            }}
+          >
+            <Icon name="minus" size={14} stroke={3} />
+          </button>
+        )}
+      </div>
     </nav>
   );
 }

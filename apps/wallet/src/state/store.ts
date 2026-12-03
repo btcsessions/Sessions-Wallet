@@ -16,7 +16,7 @@ export type SheetName =
   | { name: "gallery" }
   | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" }
   | { name: "account"; id: string }
-  | { name: "settings" }
+  | { name: "settings"; page?: string }
   | { name: "ecash-token"; account: string }
   | { name: "tx"; id: string; back?: string }
   | { name: "coins"; account: string }

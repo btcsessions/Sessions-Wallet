@@ -2,6 +2,7 @@ import { Icon } from "../components/Icon";
 import { Sheet } from "../components/ui";
 import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
+import { useSpend } from "../state/spend";
 import { ModeSwitch } from "../components/ModeSwitch";
 
 const PRIVATE_MODULES = new Set(["balance", "pay-receive", "activity", "hardware", "watch", "move", "price", "fees"]);
@@ -12,9 +13,40 @@ export function GallerySheet() {
   const advanced = layout?.advanced ?? false;
   // Private accounts are hardware and watch-only: only what works with them.
   const inPrivate = useWallet((s) => s.privateOpen);
+  const spendOn = useSpend((s) => s.enabled);
+  const setSpendOn = useSpend((s) => s.setEnabled);
 
   return (
     <Sheet title="Add a module">
+      {!inPrivate && (
+        <section className="gallery-section">
+          <h3>Tabs</h3>
+          <p className="lede">Whole screens of their own, next to Wallet.</p>
+          <div className="gallery-item">
+            <span className="gallery-icon" style={{ background: "#c2477f" }}>
+              <Icon name="bag" size={24} />
+            </span>
+            <div>
+              <h4>Spend</h4>
+              <p>Buy gift cards with bitcoin and keep them in the wallet.</p>
+            </div>
+            {spendOn ? (
+              <span className="added">Added</span>
+            ) : (
+              <button
+                className="btn small primary"
+                aria-label="Add the Spend tab"
+                onClick={() => {
+                  setSpendOn(true);
+                  notify("ok", "Added the Spend tab");
+                }}
+              >
+                Add
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       {SECTIONS.map((section) => {
         const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced));
         if (!items.length) return null;

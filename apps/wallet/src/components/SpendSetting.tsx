@@ -8,7 +8,7 @@ import { useBusy } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
-/** Settings: the Spend screen (off until switched on), and the Bitrefill sign-in. */
+/** Settings: the Spend tab, and the Bitrefill sign-in. */
 export function SpendSetting() {
   const { enabled, setEnabled, view, refresh, signOut } = useSpend();
   const notify = useWallet((s) => s.notify);
@@ -33,10 +33,10 @@ export function SpendSetting() {
 
   return (
     <>
-      <p className="group-label">Spend</p>
+      <p className="group-label">Spend tab</p>
       <div className="group">
         <label className="cell">
-          <span className="grow">Spend screen</span>
+          <span className="grow">Spend tab</span>
           <input type="checkbox" role="switch" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={SWITCH} />
         </label>
         {enabled && view?.signedIn && (
@@ -53,7 +53,7 @@ export function SpendSetting() {
         )}
       </div>
       <p className="group-note">
-        Early and off by default. Adds a Spend screen for buying gift cards from Bitrefill with the sats in Spending, and keeping them in the wallet. Bitrefill sees what you buy; this wallet's other accounts stay out of it.
+        An early version. A Spend tab for buying gift cards from Bitrefill with the sats in Spending, and keeping them in the wallet. Bitrefill sees what you buy; this wallet's other accounts stay out of it.
       </p>
     </>
   );

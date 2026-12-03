@@ -3275,6 +3275,17 @@ button {
   border-top: 0.5px solid var(--separator);
 }
 
+.tab-slot {
+  position: relative;
+  display: grid;
+}
+
+/* Edit mode: a tab that can be removed shows the same badge as a tile. */
+.tabs .tile-badge.remove {
+  top: -6px;
+  left: -6px;
+}
+
 .tabs .btn {
   min-height: 50px;
   padding-top: 4px;
@@ -3439,6 +3450,31 @@ button {
   padding-top: 8px;
   display: flex;
   gap: 8px;
+}
+
+/* Settings: the menu of sections. */
+.settings-row {
+  gap: 12px;
+  min-height: 64px;
+}
+
+.settings-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+[data-skin="sessions"] .settings-icon {
+  border-radius: 4px;
+}
+
+.settings-row .row-title,
+.settings-row .row-sub {
+  display: block;
 }
 
 /* A card's other details: the name above, the value under it, wrapping. */

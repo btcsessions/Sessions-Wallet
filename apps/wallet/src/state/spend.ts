@@ -7,8 +7,8 @@ import { useWallet } from "./store";
 /**
  * The Spend screen: gift cards through Bitrefill, and the saved cards.
  *
- * Off until switched on in Settings (this device only), so an update changes
- * nothing for anyone who hasn't asked for it.
+ * A tab of its own, on unless removed (this device only): in edit mode the
+ * tab has a remove button, and "Add a module" lists it under Tabs.
  */
 
 function load<T>(key: string, fallback: T): T {
@@ -139,7 +139,7 @@ interface SpendState {
 }
 
 export const useSpend = create<SpendState>((set, get) => ({
-  enabled: load("spendTab", false),
+  enabled: load("spendTab", true),
   setEnabled(enabled) {
     save("spendTab", enabled);
     set({ enabled, tab: enabled ? get().tab : "wallet" });

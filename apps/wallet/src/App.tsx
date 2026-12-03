@@ -69,7 +69,7 @@ function ActiveSheet() {
     case "account":
       return <AccountSheet key={sheet.id} id={sheet.id} />;
     case "settings":
-      return <SettingsSheet />;
+      return <SettingsSheet key={sheet.page ?? "menu"} page={sheet.page} />;
     case "nwc":
       return <NwcSheet />;
     case "group":

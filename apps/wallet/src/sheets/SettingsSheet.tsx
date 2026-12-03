@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Sheet, useBusy, useSecureScreen } from "../components/ui";
 import { useWallet } from "../state/store";
@@ -9,22 +9,74 @@ import { BiometricSetting } from "../components/BiometricSetting";
 import { AlertsSetting } from "../components/AlertsSetting";
 import { CheckinSetting } from "../components/Checkins";
 import type { BackupStatus } from "../api/types";
-import { Icon } from "../components/Icon";
+import { Icon, type IconName } from "../components/Icon";
+import { useSpend } from "../state/spend";
 import { NodeConnection } from "../components/NodeConnection";
 import { AutoLockSetting } from "../components/AutoLockSetting";
 import { SpendSetting } from "../components/SpendSetting";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-export function SettingsSheet() {
-  const { currencies, setCurrencies, layout, setStatus, close, setSpendStyle, open, accounts } = useWallet();
+type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "advanced";
+
+const TITLES: Record<Page, string> = {
+  menu: "Settings",
+  display: "Display",
+  wallet: "Wallet",
+  security: "Security",
+  backup: "Backup & devices",
+  spend: "Spend",
+  advanced: "Advanced",
+};
+
+/** One line of the settings menu: a tinted icon, a name, and what's inside. */
+function MenuRow({ icon, tint, title, sub, onClick }: { icon: IconName; tint: string; title: string; sub: string; onClick: () => void }) {
+  return (
+    <button className="cell settings-row" onClick={onClick}>
+      <span className="settings-icon" style={{ background: tint }} aria-hidden>
+        <Icon name={icon} size={18} />
+      </span>
+      <span className="grow gift-lines">
+        <span className="row-title">{title}</span>
+        <span className="row-sub">{sub}</span>
+      </span>
+      <Icon name="chevron" size={16} />
+    </button>
+  );
+}
+
+export function SettingsSheet({ page: first }: { page?: string }) {
+  const { currencies, setCurrencies, layout, setStatus, close, setSpendStyle, open, accounts, theme } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
+  const spendOn = useSpend((s) => s.enabled);
+  const [page, setPage] = useState<Page>(first && first in TITLES ? (first as Page) : "menu");
   const [phrase, setPhrase] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [passcode, setPasscode] = useState("");
   const [busy, run] = useBusy();
   useSecureScreen(!!phrase);
+  const advanced = layout?.advanced ?? false;
 
+  // Whether the recovery phrase is shown depends on how the wallet was made.
+  useEffect(() => {
+    let alive = true;
+    api()
+      .then((a) => a.backupStatus())
+      .then((s) => alive && setBackup(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const go = (p: Page) => {
+    // The words don't stay on screen behind another page.
+    setPhrase(null);
+    setPasscode("");
+    setPage(p);
+    // Each page starts at its top.
+    requestAnimationFrame(() => document.querySelector(".sheet-body, .sheet")?.scrollTo?.({ top: 0 }));
+  };
 
   const reveal = () =>
     run(async () => {
@@ -32,13 +84,49 @@ export function SettingsSheet() {
       setPasscode("");
     });
 
+  const back =
+    page === "menu" ? undefined : (
+      <button className="text-button" onClick={() => go("menu")}>
+        <Icon name="back" size={18} /> Settings
+      </button>
+    );
+
   return (
-    <Sheet title="Settings">
-      <p className="group-label">Mode</p>
-      <ModeSwitch />
+    <Sheet title={TITLES[page]} left={back}>
+      {page === "menu" && (
+        <>
+          <div className="group settings-menu">
+            <MenuRow icon="photo" tint="#8a5cf6" title="Display" sub={`${THEMES.find((t) => t.id === theme)?.name ?? "Theme"} theme · ${currencies.join(", ") || "sats only"}`} onClick={() => go("display")} />
+            <MenuRow
+              icon="wallet"
+              tint="#f7931a"
+              title="Wallet"
+              sub={`${advanced ? "Advanced" : "Basic"} mode · ${accounts.length === 1 ? "1 account" : `${accounts.length} accounts`} · contacts, alerts`}
+              onClick={() => go("wallet")}
+            />
+            <MenuRow icon="shield" tint="#2f9e6b" title="Security" sub="Unlocking, and your recovery phrase" onClick={() => go("security")} />
+            <MenuRow icon="stack" tint="#1c8fc7" title="Backup & devices" sub="Wallet backup, check-ins and linked devices" onClick={() => go("backup")} />
+            <MenuRow icon="bag" tint="#c2477f" title="Spend" sub={spendOn ? "Gift cards and your Bitrefill sign-in" : "The Spend tab is off"} onClick={() => go("spend")} />
+            {advanced && <MenuRow icon="server" tint="#5b6478" title="Advanced" sub="On-chain sends, your node, connected apps" onClick={() => go("advanced")} />}
+          </div>
+          <button
+            className="btn block"
+            style={{ marginTop: 22 }}
+            onClick={async () => {
+              await (await api()).lock();
+              close();
+              setStatus("locked");
+            }}
+          >
+            <Icon name="lock" size={18} />
+            Lock wallet
+          </button>
+        </>
+      )}
 
-      <ThemePicker />
-
+      {page === "display" && (
+        <>
+          <ThemePicker />
       <p className="group-label">Currencies</p>
       <div className="chips" style={{ flexWrap: "wrap" }}>
         {CURRENCIES.map((c) => {
@@ -56,83 +144,37 @@ export function SettingsSheet() {
         })}
       </div>
       <p className="group-note">Pick one or more. Tap your balance to switch between sats, BTC and each of these.</p>
-
-      <div style={{ height: 8 }} />
-      {layout?.advanced && (
-      <>
-      <p className="group-label">On-chain sends</p>
-      <div className="segmented" style={{ marginBottom: 6 }}>
-        <button aria-pressed={(layout?.spendStyle ?? "efficient") === "efficient"} onClick={() => setSpendStyle("efficient")}>
-          Efficient
-        </button>
-        <button aria-pressed={layout?.spendStyle === "private"} onClick={() => setSpendStyle("private")}>
-          Private
-        </button>
-      </div>
-      <p className="group-note" style={{ margin: "0 16px 22px" }}>
-        The default for sends from on-chain accounts. You can switch on each send. Private looks like a coinjoin and costs more in fees.
-      </p>
-
-      <NodeConnection />
-      </>
-      )}
-
-      <p className="group-label">Payments</p>
-      <div className="group">
-        <button className="cell" onClick={() => open({ name: "contacts" })}>
-          <span className="grow">Contacts</span>
-          <span className="value">{contacts.length || ""}</span>
-          <Icon name="chevron" size={16} />
-        </button>
-        {layout?.advanced && (
-          <button className="cell" onClick={() => open({ name: "nwc" })}>
-            <span className="grow">Connected apps (Nostr Wallet Connect)</span>
-            <Icon name="chevron" size={16} />
-          </button>
-        )}
-      </div>
-
-      <SpendSetting />
-
-      {layout?.advanced && (
-        <>
-          <p className="group-label">Group vaults</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "nostr-id" })}>
-              <span className="grow">Nostr identity</span>
-              <Icon name="chevron" size={16} />
-            </button>
-          </div>
         </>
       )}
 
-      <p className="group-label">Devices</p>
-      <div className="group">
-        <button className="cell" onClick={() => open({ name: "accounts" })}>
-          <span className="grow">All accounts</span>
-          <span className="value">{accounts.length}</span>
-          <Icon name="chevron" size={16} />
-        </button>
-        <button className="cell" onClick={() => open({ name: "devices" })}>
-          <span className="grow">Linked devices</span>
-          <span className="value">Phone and computer</span>
-          <Icon name="chevron" size={16} />
-        </button>
-      </div>
+      {page === "wallet" && (
+        <>
+          <p className="group-label">Mode</p>
+          <ModeSwitch />
+          <p className="group-label">Accounts and people</p>
+          <div className="group">
+            <button className="cell" onClick={() => open({ name: "accounts" })}>
+              <span className="grow">All accounts</span>
+              <span className="value">{accounts.length}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+            <button className="cell" onClick={() => open({ name: "contacts" })}>
+              <span className="grow">Contacts</span>
+              <span className="value">{contacts.length || ""}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+          <AlertsSetting />
+        </>
+      )}
 
-      <AlertsSetting />
-
-      <BiometricSetting />
-
-      <AutoLockSetting />
-
-      <BackupSection onStatus={setBackup} />
-
-      <CheckinSetting />
-
-      {/* Passkey wallets keep their words out of sight in Basic mode. */}
-      {(layout?.advanced || backup?.seedOrigin !== "passkey") && (
-      <>
+      {page === "security" && (
+        <>
+          <BiometricSetting />
+          <AutoLockSetting />
+          {/* Passkey wallets keep their words out of sight in Basic mode. */}
+          {(advanced || backup?.seedOrigin !== "passkey") && (
+            <>
       <p className="group-label">Recovery phrase</p>
       {phrase ? (
         <>
@@ -175,20 +217,57 @@ export function SettingsSheet() {
           </button>
         </>
       )}
-      </>
+            </>
+          )}
+        </>
       )}
 
-      <div style={{ height: 22 }} />
-      <button
-        className="btn block"
-        onClick={async () => {
-          await (await api()).lock();
-          close();
-          setStatus("locked");
-        }}
-      >
-        Lock wallet
-      </button>
+      {page === "backup" && (
+        <>
+          <BackupSection onStatus={setBackup} />
+          <CheckinSetting />
+          <p className="group-label">Devices</p>
+          <div className="group">
+            <button className="cell" onClick={() => open({ name: "devices" })}>
+              <span className="grow">Linked devices</span>
+              <span className="value">Phone and computer</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+        </>
+      )}
+
+      {page === "spend" && <SpendSetting />}
+
+      {page === "advanced" && (
+        <>
+      <p className="group-label">On-chain sends</p>
+      <div className="segmented" style={{ marginBottom: 6 }}>
+        <button aria-pressed={(layout?.spendStyle ?? "efficient") === "efficient"} onClick={() => setSpendStyle("efficient")}>
+          Efficient
+        </button>
+        <button aria-pressed={layout?.spendStyle === "private"} onClick={() => setSpendStyle("private")}>
+          Private
+        </button>
+      </div>
+      <p className="group-note" style={{ margin: "0 16px 22px" }}>
+        The default for sends from on-chain accounts. You can switch on each send. Private looks like a coinjoin and costs more in fees.
+      </p>
+
+      <NodeConnection />
+          <p className="group-label">Apps and identity</p>
+          <div className="group">
+            <button className="cell" onClick={() => open({ name: "nwc" })}>
+              <span className="grow">Connected apps (Nostr Wallet Connect)</span>
+              <Icon name="chevron" size={16} />
+            </button>
+            <button className="cell" onClick={() => open({ name: "nostr-id" })}>
+              <span className="grow">Nostr identity (group vaults)</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+        </>
+      )}
     </Sheet>
   );
 }

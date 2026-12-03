@@ -58,7 +58,7 @@ export function ChainWarning() {
           Allow
         </button>
       ) : (
-        <button className="text-button strong" style={{ padding: 0 }} onClick={() => open({ name: "settings" })}>
+        <button className="text-button strong" style={{ padding: 0 }} onClick={() => open({ name: "settings", page: "advanced" })}>
           Check connection
         </button>
       )}
