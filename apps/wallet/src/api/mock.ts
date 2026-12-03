@@ -1583,9 +1583,28 @@ export const mockApi: WalletApi = {
     spendOrders = spendOrders.filter((o) => o.invoiceId !== invoiceId);
     return { signedIn: spendSignedIn, orders: [...spendOrders] };
   },
-  async bitrefillImport() {
-    await sleep(600);
-    return { found: 3, added: 0, changed: 0 };
+  async bitrefillOrders(cursor) {
+    if (!spendSignedIn) throw "Sign in to Bitrefill to continue";
+    await sleep(500);
+    const shops = ["Northside Grocer", "Fuel & Go", "Brew Lane Coffee", "StreamBox", "Skyway Air", "Harbour Hardware"];
+    const from = cursor ? Number(cursor) : 0;
+    const orders = Array.from({ length: 5 }, (_, i) => {
+      const n = from + i;
+      const invoiceId = `past-${n}`;
+      return { invoiceId, name: shops[n % shops.length], value: String(10 + (n % 4) * 15), currency: "CAD", at: now() - (n + 1) * 9 * 86_400, cards: 1, here: giftCards.some((c) => c.invoiceId === invoiceId) };
+    });
+    return { orders, next: from + 5 < 12 ? String(from + 5) : null };
+  },
+  async bitrefillImportOrder(invoiceId) {
+    await sleep(700);
+    const n = Number(invoiceId.replace("past-", ""));
+    if (giftCards.some((c) => c.invoiceId === invoiceId)) return { found: 1, added: 0, changed: 0 };
+    const shops = ["Northside Grocer", "Fuel & Go", "Brew Lane Coffee", "StreamBox", "Skyway Air", "Harbour Hardware"];
+    giftCards = [{ id: `bf-${invoiceId}`, source: "bitrefill", orderId: invoiceId, invoiceId, name: shops[n % shops.length], value: String(10 + (n % 4) * 15), currency: "CAD", code: `PAST-${1000 + n}-DEMO`, addedAt: now() - (n + 1) * 9 * 86_400, archived: false }, ...giftCards];
+    return { found: 1, added: 1, changed: 0 };
+  },
+  async bitrefillSync() {
+    return { found: 0, added: 0, changed: 0 };
   },
   async cards() {
     return [...giftCards].sort((a, b) => b.addedAt - a.addedAt);

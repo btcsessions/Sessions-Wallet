@@ -37,7 +37,7 @@ import { useWallet } from "./state/store";
 import { useSpend } from "./state/spend";
 import { Spend, SpendTabs } from "./Spend";
 import { BitrefillSheet } from "./sheets/BitrefillSheet";
-import { CardEditSheet, CardSheet, CardsSheet } from "./sheets/CardsSheet";
+import { CardEditSheet, CardSheet, CardsSheet, PastOrdersSheet } from "./sheets/CardsSheet";
 
 function ActiveSheet() {
   const sheet = useWallet((s) => s.sheet);
@@ -92,6 +92,8 @@ function ActiveSheet() {
       return <BitrefillSheet key={sheet.product ?? "shop"} product={sheet.product} />;
     case "cards":
       return <CardsSheet />;
+    case "bitrefill-orders":
+      return <PastOrdersSheet />;
     case "card":
       return <CardSheet key={sheet.id} id={sheet.id} />;
     case "card-edit":

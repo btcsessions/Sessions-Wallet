@@ -128,9 +128,8 @@ interface SpendState {
   /** Computers: the wallet caught the browser coming back. */
   signedIn(result: { ok: boolean; error: string | null }): Promise<void>;
   signOut(): Promise<void>;
-  /** Bring in the account's past orders. `quiet`: say nothing unless cards were added. */
-  importCards(quiet?: boolean): Promise<void>;
-  /** The same, quietly, and no more than every half hour (opening the Spend screen). */
+  /** Bring "archived" into step with the Bitrefill account, quietly, and no
+   * more than every half hour (opening the Spend screen). */
   syncCards(): void;
   /** Look at each order under way once; returns the cards that just arrived. */
   checkOrders(): Promise<GiftCard[]>;
@@ -224,7 +223,6 @@ export const useSpend = create<SpendState>((set, get) => ({
       const view = await (await api()).bitrefillFinishSignIn(url);
       set({ view, signingIn: false });
       wallet.notify("ok", "Signed in to Bitrefill");
-      void get().importCards(true);
     } catch (e) {
       set({ signingIn: false });
       wallet.notify("error", errorText(e));
@@ -239,35 +237,20 @@ export const useSpend = create<SpendState>((set, get) => ({
     }
     await get().refresh().catch(() => {});
     wallet.notify("ok", "Signed in to Bitrefill");
-    void get().importCards(true);
   },
   async signOut() {
     const view = await (await api()).bitrefillSignOut();
     set({ view, signingIn: false });
   },
 
-  async importCards(quiet = false) {
-    const wallet = useWallet.getState();
-    try {
-      const a = await api();
-      const r = await a.bitrefillImport();
-      save("spendSynced", Date.now());
-      if (r.added > 0 || r.changed > 0) set({ cards: await a.cards() });
-      if (r.added > 0) {
-        wallet.notify("ok", r.added === 1 ? "1 card added from your Bitrefill account" : `${r.added} cards added from your Bitrefill account`);
-      } else if (!quiet) {
-        wallet.notify("ok", r.found ? "Your Bitrefill cards are already here" : "No cards found in your recent Bitrefill orders");
-      }
-    } catch (e) {
-      if (!quiet) wallet.notify("error", errorText(e));
-    }
-  },
   syncCards() {
     if (!get().view?.signedIn) return;
     if (Date.now() - load("spendSynced", 0) < SYNC_EVERY_MS) return;
     // Marked first: a failure waits for the next half hour too.
     save("spendSynced", Date.now());
-    void get().importCards(true);
+    void api()
+      .then((a) => a.bitrefillSync().then(async (r) => r.changed > 0 && set({ cards: await a.cards() })))
+      .catch(() => {});
   },
 
   async checkOrders() {
@@ -308,7 +291,7 @@ export function cardColor(name: string): string {
 }
 
 /** "$50 CAD"-style face value. */
-export function cardValue(card: { value?: string; currency?: string }): string {
+export function cardValue(card: { value?: string | null; currency?: string | null }): string {
   if (!card.value) return "";
   const n = Number(card.value);
   const amount = Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 }) : card.value;

@@ -35,6 +35,7 @@ export type SheetName =
   // Spend: the Bitrefill shop (optionally straight to one product), and saved cards.
   | { name: "bitrefill"; product?: string }
   | { name: "cards" }
+  | { name: "bitrefill-orders" }
   | { name: "card"; id: string }
   | { name: "card-edit"; id?: string };
 

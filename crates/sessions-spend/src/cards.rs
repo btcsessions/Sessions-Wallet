@@ -308,6 +308,19 @@ impl CardBox {
         Ok(added)
     }
 
+    /// Add a card the user asked for by name: one that isn't here, or one
+    /// that was deleted here before. Returns whether it was added.
+    pub fn bring_in(&mut self, key: &CardKey, card: Card) -> Result<bool> {
+        if let Some(record) = self.records.iter().find(|r| r.id == card.id) {
+            // Here already, or a record this version can't read: left alone.
+            if !open(key, record).is_ok_and(|c| c.deleted) {
+                return Ok(false);
+            }
+        }
+        self.put(key, card)?;
+        Ok(true)
+    }
+
     pub fn set_archived(&mut self, key: &CardKey, id: &str, archived: bool) -> Result<()> {
         let mut card = self.get(key, id).ok_or_else(|| SpendError::Invalid("That card is gone".into()))?;
         // One from Bitrefill: they are told too (see `archive_sent`).
@@ -473,6 +486,11 @@ mod tests {
         assert_eq!(names(&b), ["Air", "Coffee"]);
         assert!(b.get(&key, "bf-2").unwrap().archived);
         b.delete(&key, "nope").unwrap();
+        // Asked for by name, a deleted card comes back; one that's here is left as it is.
+        assert!(b.bring_in(&key, card("bf-1", "Grocer", 10)).unwrap());
+        assert!(!b.bring_in(&key, card("bf-2", "Coffee again", 30)).unwrap());
+        assert!(b.bring_in(&key, card("bf-7", "New", 50)).unwrap());
+        assert_eq!(names(&b), ["New", "Air", "Coffee", "Grocer"]);
     }
 
     #[test]

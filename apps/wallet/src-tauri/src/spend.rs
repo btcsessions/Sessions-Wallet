@@ -418,94 +418,132 @@ async fn tools(state: &AppState, keys: &Keys) -> Vec<Value> {
     }
 }
 
-/// `bitrefill_import`: what bringing in the account's past orders did.
+/// What bringing in a purchase, or a look at the account, did.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Imported {
-    /// Cards found in the account's recent orders.
+    /// Cards the purchase held.
     pub found: usize,
-    /// How many of them were new to this wallet.
+    /// How many of them were added to this wallet.
     pub added: usize,
     /// Cards here that were archived or restored to match Bitrefill.
     pub changed: usize,
 }
 
-/// The most pages of past orders one import reads (20 orders a page).
-const IMPORT_PAGES: u64 = 5;
-/// The most orders looked up one by one in an import.
-const IMPORT_LOOKUPS: usize = 20;
-/// Between requests in an import: well inside Bitrefill's 30 a minute.
-const IMPORT_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+/// One past purchase in the account, and whether its cards are here.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastOrderRow {
+    #[serde(flatten)]
+    pub order: bitrefill::PastOrder,
+    pub here: bool,
+}
 
-/// Bring in the cards from the account's paid orders, newest first, and
-/// bring "archived" into step both ways. A handful of requests at most.
-async fn import(state: &AppState) -> Result<Imported> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastOrdersPage {
+    pub orders: Vec<PastOrderRow>,
+    /// Hand back to get the next (older) page; `None` on the last.
+    pub next: Option<String>,
+}
+
+/// Between requests when several are made in a row: well inside
+/// Bitrefill's 30 a minute.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+/// The most cards one look at the account checks for being archived there.
+const SYNC_LOOKUPS: usize = 8;
+
+/// A page of the account's past purchases (one request). The list says
+/// what was bought and when, not the cards: those are brought in one
+/// purchase at a time, by [`import_order`].
+async fn past_orders(state: &AppState, cursor: Option<String>) -> Result<PastOrdersPage> {
     let keys = keys(state).await?;
+    let cursor = cursor.filter(|c| c.len() <= 400);
     let tools = tools(state, &keys).await;
-    let takes = mcp::tool_properties(&tools, "list-invoices");
-    let mut found = Vec::new();
-    let mut thin: Vec<String> = Vec::new();
-    for page in 1..=IMPORT_PAGES {
-        let Some((arguments, limit)) = bitrefill::list_arguments(takes, page) else { break };
-        if page > 1 {
-            tokio::time::sleep(IMPORT_PAUSE).await;
+    let arguments = bitrefill::list_arguments(mcp::tool_properties(&tools, "list-invoices"), cursor.as_deref());
+    let answer = call(state, &keys, "list-invoices", arguments).await?;
+    let page = bitrefill::read_past_orders(&answer.value);
+    let held: Vec<String> = CardBox::load(&state.paths.cards())?
+        .cards(&keys.cards)
+        .into_iter()
+        .filter_map(|c| c.invoice_id)
+        .collect();
+    Ok(PastOrdersPage {
+        orders: page.orders.into_iter().map(|order| PastOrderRow { here: held.contains(&order.invoice_id), order }).collect(),
+        // The same cursor again would go round in a circle.
+        next: page.next.filter(|n| Some(n) != cursor.as_ref()),
+    })
+}
+
+/// Bring in the cards of one past purchase (one request). A card deleted
+/// here before comes back: this time it was asked for.
+async fn import_order(state: &AppState, invoice_id: &str) -> Result<Imported> {
+    if !bitrefill::invoice_id_ok(invoice_id) {
+        return Err(Error::Invalid("That order isn't recognised".into()));
+    }
+    let keys = keys(state).await?;
+    let answer = call(state, &keys, "get-invoice-by-id", json!({ "invoice_id": invoice_id })).await?;
+    let found = bitrefill::read_invoice_cards(&answer.value, now());
+    let total = found.len();
+    let mut saved = CardBox::load(&state.paths.cards())?;
+    let mut added = 0;
+    for f in found {
+        if saved.bring_in(&keys.cards, f.card)? {
+            added += 1;
         }
-        let list = match call(state, &keys, "list-invoices", arguments).await {
-            Ok(answer) => bitrefill::read_invoices(&answer.value, now()),
-            // The first page failing is the import failing; a later one
-            // leaves what was read so far.
-            Err(e) if page == 1 => return Err(e),
-            Err(_) => break,
-        };
-        let full = list.invoices as u64 >= limit;
-        found.extend(list.cards);
-        thin.extend(list.without_orders);
-        if !full {
+    }
+    if added > 0 {
+        save_cards(state, &saved)?;
+    }
+    Ok(Imported { found: total, added, changed: 0 })
+}
+
+/// Bring "archived" into step with Bitrefill: send what was archived or
+/// restored here and not yet told, then ask about the newest few active
+/// cards, in case they were archived on Bitrefill's site. A handful of
+/// requests at most; the screen calls this no more than every half hour.
+async fn sync(state: &AppState) -> Result<Imported> {
+    let keys = keys(state).await?;
+    if load_local(state, &keys).tokens.is_none() {
+        return Ok(Imported { found: 0, added: 0, changed: 0 });
+    }
+    let tools = tools(state, &keys).await;
+    let cards = CardBox::load(&state.paths.cards())?.cards(&keys.cards);
+    for card in cards.iter().filter(|c| c.archive_unsent).take(10) {
+        if !send_archive(state, &keys, &tools, card).await? {
             break;
         }
+        tokio::time::sleep(PAUSE).await;
     }
-    // Orders that came as a bare list: ask for each one this wallet
-    // doesn't already hold a card from.
-    if !thin.is_empty() {
-        let held: Vec<String> = CardBox::load(&state.paths.cards())?
-            .cards(&keys.cards)
-            .into_iter()
-            .filter_map(|c| c.invoice_id)
-            .collect();
-        for id in thin.iter().filter(|id| !held.contains(id)).take(IMPORT_LOOKUPS) {
-            tokio::time::sleep(IMPORT_PAUSE).await;
-            match call(state, &keys, "get-invoice-by-id", json!({ "invoice_id": id })).await {
-                Ok(answer) => found.extend(bitrefill::read_invoice_cards(&answer.value, now())),
-                Err(_) => break,
-            }
+    let mut invoices: Vec<String> = Vec::new();
+    for card in cards.iter().filter(|c| c.source == "bitrefill" && !c.archived && !c.archive_unsent) {
+        if let Some(id) = card.invoice_id.as_ref().filter(|id| bitrefill::invoice_id_ok(id) && !invoices.contains(*id)) {
+            invoices.push(id.clone());
         }
     }
-    let total = found.len();
-    let (mut added, mut changed) = (0, 0);
+    let mut seen = Vec::new();
+    for id in invoices.iter().take(SYNC_LOOKUPS) {
+        match call(state, &keys, "get-invoice-by-id", json!({ "invoice_id": id })).await {
+            Ok(answer) => seen.extend(bitrefill::read_invoice_cards(&answer.value, now())),
+            Err(_) => break,
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    let mut changed = 0;
     // Read again now the waiting is over, so nothing saved meanwhile is lost.
     let mut saved = CardBox::load(&state.paths.cards())?;
-    for f in found {
-        if !saved.has(&f.card.id) {
-            saved.put(&keys.cards, f.card)?;
-            added += 1;
-        } else if let Some(archived) = f.archived {
+    for f in seen {
+        // Only when Bitrefill actually says, one way or the other.
+        if let Some(archived) = f.archived {
             if saved.archived_elsewhere(&keys.cards, &f.card.id, archived)? {
                 changed += 1;
             }
         }
     }
-    if added + changed > 0 {
+    if changed > 0 {
         save_cards(state, &saved)?;
     }
-    // Anything archived or restored here that Bitrefill hasn't heard about.
-    let unsent: Vec<Card> = saved.cards(&keys.cards).into_iter().filter(|c| c.archive_unsent).take(10).collect();
-    for card in unsent {
-        tokio::time::sleep(IMPORT_PAUSE).await;
-        if !send_archive(state, &keys, &tools, &card).await? {
-            break;
-        }
-    }
-    Ok(Imported { found: total, added, changed })
+    Ok(Imported { found: 0, added: 0, changed })
 }
 
 /// Tell Bitrefill a card was archived or restored here. `false`: it
@@ -726,8 +764,18 @@ pub async fn bitrefill_dismiss(state: State<'_, AppState>, invoice_id: String) -
 }
 
 #[tauri::command]
-pub async fn bitrefill_import(state: State<'_, AppState>) -> Result<Imported> {
-    import(&state).await
+pub async fn bitrefill_orders(state: State<'_, AppState>, cursor: Option<String>) -> Result<PastOrdersPage> {
+    past_orders(&state, cursor).await
+}
+
+#[tauri::command]
+pub async fn bitrefill_import_order(state: State<'_, AppState>, invoice_id: String) -> Result<Imported> {
+    import_order(&state, &invoice_id).await
+}
+
+#[tauri::command]
+pub async fn bitrefill_sync(state: State<'_, AppState>) -> Result<Imported> {
+    sync(&state).await
 }
 
 #[tauri::command]
@@ -776,16 +824,34 @@ pub async fn card_open_link(app: AppHandle, state: State<'_, AppState>, id: Stri
 /// What the last few requests to Bitrefill looked like, with every value
 /// left out: for working out a problem without sharing a code.
 #[tauri::command]
-pub async fn spend_diagnostics(state: State<'_, AppState>) -> Result<String> {
+pub async fn spend_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<String> {
     let view = view(&state).await?;
     let saved = CardBox::load(&state.paths.cards()).map(|b| b.records.len()).unwrap_or(0);
     let mut out = format!(
         "Sessions Wallet {} ({})\nBitrefill: {}\nOrders under way: {}\nSaved card records: {saved}\n",
-        env!("CARGO_PKG_VERSION"),
+        app.package_info().version,
         crate::backup::DEVICE_KIND,
         if view.signed_in { "signed in" } else { "signed out" },
         view.orders.iter().map(|o| o.state.as_str()).collect::<Vec<_>>().join(", "),
     );
+    // Each saved card's outline: what kind of thing it holds, never what.
+    if let Ok(keys) = keys(&state).await {
+        for (n, c) in CardBox::load(&state.paths.cards()).map(|b| b.cards(&keys.cards)).unwrap_or_default().iter().take(12).enumerate() {
+            let order = c.order_id.as_deref().map(|id| format!("{} long, {}", id.len(), if bitrefill::order_id_ok(id) { "theirs" } else { "not an order id" }));
+            out.push_str(&format!(
+                "card {}: {}, code {}, pin {}, link {}, order id {}, archived {}{}, also: {}\n",
+                n + 1,
+                c.source,
+                if c.code.is_some() { "yes" } else { "no" },
+                if c.pin.is_some() { "yes" } else { "no" },
+                if c.link.is_some() { "yes" } else { "no" },
+                order.unwrap_or_else(|| "none".into()),
+                if c.archived { "yes" } else { "no" },
+                if c.archive_unsent { " (not sent)" } else { "" },
+                c.extra.keys().cloned().collect::<Vec<_>>().join(", "),
+            ));
+        }
+    }
     // What the account's tools take (names and limits; nothing personal).
     if view.signed_in {
         if let Ok(keys) = keys(&state).await {

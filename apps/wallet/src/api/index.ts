@@ -63,7 +63,7 @@ import type {
   GiftSearch,
   GiftSearchQuery,
   GiftDetails,
-  GiftCard,
+  GiftCard, PastOrder,
   GiftCardEdit,
   OrderCheck,
   VaultKey,
@@ -418,7 +418,12 @@ export interface WalletApi {
   bitrefillCheck(invoiceId: string): Promise<OrderCheck>;
   bitrefillDismiss(invoiceId: string): Promise<SpendView>;
   /** Bring in the cards from the account's recent orders. */
-  bitrefillImport(): Promise<{ found: number; added: number; changed: number }>;
+  /** A page of the account's past purchases, newest first. `next` fetches the page before. */
+  bitrefillOrders(cursor?: string | null): Promise<{ orders: PastOrder[]; next: string | null }>;
+  /** Bring one past purchase's cards into My cards. */
+  bitrefillImportOrder(invoiceId: string): Promise<{ found: number; added: number; changed: number }>;
+  /** Bring "archived" into step with the Bitrefill account. */
+  bitrefillSync(): Promise<{ found: number; added: number; changed: number }>;
   cards(): Promise<GiftCard[]>;
   cardSave(card: GiftCardEdit): Promise<GiftCard>;
   /** Where the change reached: Bitrefill too, Bitrefill later, or only here (a card typed in). */

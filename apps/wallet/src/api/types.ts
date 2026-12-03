@@ -837,6 +837,20 @@ export type SyncDirection = "both" | "sendMine" | "takeTheirs";
 
 // --- Spend: Bitrefill and saved gift cards ---------------------------------
 
+/** A past purchase in the Bitrefill account: what and when, not the card itself. */
+export interface PastOrder {
+  invoiceId: string;
+  name: string;
+  value?: string | null;
+  currency?: string | null;
+  /** Unix seconds; 0 when unknown. */
+  at: number;
+  /** How many cards it held. */
+  cards: number;
+  /** Its cards are already in My cards. */
+  here: boolean;
+}
+
 /** A gift card order that's been asked for and isn't a card yet. */
 export interface SpendOrder {
   invoiceId: string;

@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { GiftCard } from "../api/types";
+import type { GiftCard, PastOrder } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
 import { Icon } from "../components/Icon";
 import { CopyButton, Sheet, useBusy, useSecureScreen } from "../components/ui";
-import { relativeTime } from "../format";
+import { errorText, relativeTime } from "../format";
 import { CardStrip, cardHas } from "../Spend";
 import { cardColor, cardValue, useSpend } from "../state/spend";
 import { useWallet } from "../state/store";
@@ -12,7 +12,7 @@ import { useWallet } from "../state/store";
 /** My cards: the ones in use, and the ones put away. */
 export function CardsSheet() {
   const { open, notify } = useWallet();
-  const { cards, view, refresh, importCards } = useSpend();
+  const { cards, view, refresh } = useSpend();
   const [tab, setTab] = useState<"active" | "archived">("active");
   const [busy, run] = useBusy();
   const active = cards.filter((c) => !c.archived);
@@ -79,15 +79,15 @@ export function CardsSheet() {
               <Icon name="chevron" size={16} />
             </button>
             {view?.signedIn && (
-              <button className="cell" disabled={busy} onClick={() => run(() => importCards(false))}>
+              <button className="cell" onClick={() => open({ name: "bitrefill-orders" })}>
                 <span className="row-icon">
                   <Icon name="down" size={18} />
                 </span>
                 <span className="grow gift-lines">
                   <span className="row-title">Bring in my Bitrefill cards</span>
-                  <span className="row-sub">From your account's recent orders</span>
+                  <span className="row-sub">Pick from your account's past orders</span>
                 </span>
-                {busy ? <span className="spinner small" aria-hidden /> : <Icon name="chevron" size={16} />}
+                <Icon name="chevron" size={16} />
               </button>
             )}
           </div>
@@ -127,6 +127,113 @@ export function CardsSheet() {
       )}
     </Sheet>
   );
+}
+
+/** The Bitrefill account's past purchases: pick the ones to keep in My cards. */
+export function PastOrdersSheet() {
+  const { open } = useWallet();
+  const refresh = useSpend((s) => s.refresh);
+  const [orders, setOrders] = useState<PastOrder[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  /** The purchase being brought in (one at a time: each is a request to Bitrefill). */
+  const [adding, setAdding] = useState<string | null>(null);
+
+  const load = (cursor: string | null) => {
+    setLoading(true);
+    setError(null);
+    api()
+      .then((a) => a.bitrefillOrders(cursor))
+      .then((page) => {
+        setOrders((have) => {
+          const known = new Set((cursor ? have ?? [] : []).map((o) => o.invoiceId));
+          return [...(cursor ? have ?? [] : []), ...page.orders.filter((o) => !known.has(o.invoiceId))];
+        });
+        setNext(page.next);
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => load(null), []);
+
+  const add = (o: PastOrder) => {
+    setAdding(o.invoiceId);
+    setError(null);
+    api()
+      .then((a) => a.bitrefillImportOrder(o.invoiceId))
+      .then(async (r) => {
+        await refresh().catch(() => {});
+        if (r.found === 0) setError(`Bitrefill has no card to show for the ${o.name} order. It may be one that's used on their site only.`);
+        else setOrders((have) => (have ?? []).map((x) => (x.invoiceId === o.invoiceId ? { ...x, here: true } : x)));
+      })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => setAdding(null));
+  };
+
+  return (
+    <Sheet
+      title="Bitrefill orders"
+      left={
+        <button className="text-button" onClick={() => open({ name: "cards" })}>
+          <Icon name="back" size={18} /> My cards
+        </button>
+      }
+    >
+      <p className="group-note" style={{ margin: "0 4px 12px" }}>
+        Your account's past orders, newest first. Add the cards you still use.
+      </p>
+      {error && (
+        <p className="notice danger" role="alert">
+          {error}
+        </p>
+      )}
+      {orders === null && loading && (
+        <p className="empty">
+          <span className="spinner small" aria-hidden /> Asking Bitrefill…
+        </p>
+      )}
+      {orders && orders.length === 0 && !loading && <p className="empty">No delivered orders in this account.</p>}
+      {orders && orders.length > 0 && (
+        <div className="group">
+          {orders.map((o) => (
+            <div className="cell" key={o.invoiceId}>
+              <span className="row-icon gift-initial" style={{ background: cardColor(o.name) }} aria-hidden>
+                {o.name.trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="grow gift-lines">
+                <span className="row-title">{o.name}</span>
+                <span className="row-sub">{[o.cards > 1 ? `${o.cards} cards` : cardValue(o), o.at ? shortDate(o.at) : ""].filter(Boolean).join(" · ")}</span>
+              </span>
+              {o.here ? (
+                <span className="row-sub" style={{ flex: "none" }}>
+                  In My cards
+                </span>
+              ) : adding === o.invoiceId ? (
+                <span className="spinner small" aria-hidden />
+              ) : (
+                <button className="btn small" disabled={adding !== null} onClick={() => add(o)}>
+                  Add
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {orders && next && (
+        <button className="btn block" style={{ marginTop: 12 }} disabled={loading} onClick={() => load(next)}>
+          {loading ? <span className="spinner small" aria-hidden /> : null}
+          Show older orders
+        </button>
+      )}
+    </Sheet>
+  );
+}
+
+function shortDate(unix: number): string {
+  const d = new Date(unix * 1000);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** A secret shown as text with a copy button; dots while balances are hidden. */

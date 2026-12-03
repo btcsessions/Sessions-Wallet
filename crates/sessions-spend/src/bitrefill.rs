@@ -468,12 +468,11 @@ pub const LIST_LIMIT: u64 = 20;
 
 type Properties = serde_json::Map<String, Value>;
 
-/// What `list-invoices` is asked for page `page` (from 1) of the paid
-/// orders, newest first. `takes` is what the tool says it accepts, when
-/// known: the page size is its own maximum, and nothing it doesn't name is
-/// sent. `None`: there is no such page to ask for (the tool can't page).
-pub fn list_arguments(takes: Option<&Properties>, page: u64) -> Option<(Value, u64)> {
-    let page = page.max(1);
+/// What `list-invoices` is asked: the paid orders, newest first, from the
+/// start or from where the last answer left off (`cursor`). `takes` is what
+/// the tool says it accepts, when known: the page size is its own maximum,
+/// and nothing it doesn't name is sent.
+pub fn list_arguments(takes: Option<&Properties>, cursor: Option<&str>) -> Value {
     let limit = takes
         .and_then(|t| t.get("limit"))
         .and_then(|l| l.get("maximum"))
@@ -485,20 +484,89 @@ pub fn list_arguments(takes: Option<&Properties>, page: u64) -> Option<(Value, u
     if has("limit") {
         args.insert("limit".into(), json!(limit));
     }
-    if has("include_orders") {
-        args.insert("include_orders".into(), json!(true));
+    if let Some(cursor) = cursor.filter(|c| !c.is_empty() && has("cursor")) {
+        args.insert("cursor".into(), json!(cursor));
     }
-    if page > 1 {
-        // Only a way of paging the tool itself names is used.
-        let takes = takes?;
-        if takes.contains_key("page") {
-            args.insert("page".into(), json!(page));
-        } else {
-            let skip = ["start", "offset", "skip"].into_iter().find(|k| takes.contains_key(*k))?;
-            args.insert(skip.into(), json!((page - 1) * limit));
+    Value::Object(args)
+}
+
+/// One past purchase, as the account's list shows it: what was bought and
+/// when, without the card itself (that takes asking for the invoice).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastOrder {
+    pub invoice_id: String,
+    /// The shop, or shops ("Amazon.ca Canada").
+    pub name: String,
+    /// What it was for ("50"), with its currency, when it was one card.
+    pub value: Option<String>,
+    pub currency: Option<String>,
+    /// Unix seconds.
+    pub at: u64,
+    /// How many cards the purchase held.
+    pub cards: usize,
+}
+
+/// A page of the account's past purchases.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PastOrders {
+    pub orders: Vec<PastOrder>,
+    /// Where the next (older) page starts, if there is one.
+    pub next: Option<String>,
+}
+
+/// The delivered, unrefunded purchases in a `list-invoices` answer.
+pub fn read_past_orders(value: &Value) -> PastOrders {
+    let v = unwrap(value);
+    let list = match v {
+        Value::Array(a) => Some(a),
+        Value::Object(o) => ["invoices", "data", "items", "results"].iter().find_map(|k| o.get(*k).and_then(Value::as_array)),
+        _ => None,
+    };
+    let mut out = PastOrders { next: pick(v, &["next.cursor", "next_cursor", "cursor"]), ..Default::default() };
+    for invoice in list.map(Vec::as_slice).unwrap_or_default() {
+        let Some(invoice_id) = pick(invoice, &["invoice_id", "id", "_id"]).filter(|id| invoice_id_ok(id)) else { continue };
+        let orders: Vec<&Value> = invoice
+            .get("orders")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().collect())
+            .unwrap_or_default();
+        let kept: Vec<&Value> = orders
+            .iter()
+            .copied()
+            .filter(|o| pick(o, &["status"]).is_none_or(|s| s == "delivered") && o.get("refunded").and_then(Value::as_bool) != Some(true))
+            .collect();
+        // Known to hold nothing to bring in (all refunded or undelivered).
+        if !orders.is_empty() && kept.is_empty() {
+            continue;
         }
+        let mut names: Vec<String> = Vec::new();
+        for o in &kept {
+            if let Some(n) = pick(o, &["product", "product_name", "name", "product.name", "product_id"]) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+        let one = (kept.len() == 1).then(|| kept[0]);
+        out.orders.push(PastOrder {
+            invoice_id,
+            name: if names.is_empty() { "Bitrefill order".into() } else { names.join(", ").chars().take(80).collect() },
+            value: one.and_then(|o| pick(o, &["value", "package_value"])),
+            currency: one.and_then(|o| pick(o, &["currency", "package_currency"])),
+            at: pick(invoice, &["all_orders_delivered_time", "payment_confirmed_time", "created_time", "created_at"])
+                .and_then(|t| unix_from_iso(&t))
+                .unwrap_or(0),
+            cards: kept.len().max(1),
+        });
     }
-    Some((Value::Object(args), limit))
+    out
+}
+
+/// An invoice id as Bitrefill writes them (a UUID): nothing else is sent
+/// back to it as one.
+pub fn invoice_id_ok(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// A card found in the account, with what Bitrefill says about it being
@@ -507,16 +575,6 @@ pub fn list_arguments(takes: Option<&Properties>, page: u64) -> Option<(Value, u
 pub struct Found {
     pub card: Card,
     pub archived: Option<bool>,
-}
-
-/// A `list-invoices` answer.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct InvoiceList {
-    /// How many invoices the answer held.
-    pub invoices: usize,
-    pub cards: Vec<Found>,
-    /// Invoices that came without their orders: each has to be asked for.
-    pub without_orders: Vec<String>,
 }
 
 fn archived_flag(order: &Value) -> Option<bool> {
@@ -543,36 +601,6 @@ fn collect_cards(invoice: &Value, id: &str, now: u64, cards: &mut Vec<Found>) {
             }
         }
     }
-}
-
-/// The cards in a `list-invoices` answer, whatever the list is called.
-pub fn read_invoices(value: &Value, now: u64) -> InvoiceList {
-    let v = unwrap(value);
-    let list = match v {
-        Value::Array(a) => Some(a),
-        Value::Object(o) => ["invoices", "data", "items", "results", "history"]
-            .iter()
-            .find_map(|k| o.get(*k).and_then(Value::as_array))
-            .or_else(|| {
-                o.values()
-                    .filter_map(Value::as_array)
-                    .find(|a| a.first().is_some_and(|f| f.get("orders").is_some() || f.get("invoice_status").is_some()))
-            }),
-        _ => None,
-    };
-    let mut out = InvoiceList::default();
-    for invoice in list.map(Vec::as_slice).unwrap_or_default() {
-        out.invoices += 1;
-        let id = pick(invoice, &["invoice_id", "id", "_id"]).unwrap_or_default();
-        if invoice.get("orders").and_then(Value::as_array).is_none() {
-            if !id.is_empty() && !out.without_orders.contains(&id) {
-                out.without_orders.push(id);
-            }
-            continue;
-        }
-        collect_cards(invoice, &id, now, &mut out.cards);
-    }
-    out
 }
 
 /// Bitrefill's own id for an order, which `update-order` wants: 24 hex
@@ -826,64 +854,70 @@ mod tests {
     }
 
     #[test]
-    fn an_accounts_past_orders_become_cards_once_each() {
+    fn an_invoices_orders_become_cards_once_each() {
         let order = |id: &str, status: &str, code: Option<&str>| {
             serde_json::json!({ "id": id, "status": status, "product_name": "Walmart Canada", "value": 25, "currency": "CAD",
                 "is_archived": id == "o3", "redemption_info": code.map(|c| serde_json::json!({ "code": c })) })
         };
-        let answer = serde_json::json!({ "invoices": [
-            { "id": "i1", "orders": [order("o1", "delivered", Some("AAA")), order("o2", "pending", Some("BBB"))] },
-            { "id": "i2", "orders": [order("o3", "delivered", Some("CCC")), order("o4", "delivered", None)] },
-            { "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] },
-        ]});
-        let list = read_invoices(&answer, 9);
-        let cards = &list.cards;
-        assert_eq!(list.invoices, 3);
+        let one = serde_json::json!({ "id": "i1", "orders": [
+            order("o1", "delivered", Some("AAA")), order("o2", "pending", Some("BBB")),
+            order("o3", "delivered", Some("CCC")), order("o4", "delivered", None), order("o1", "delivered", Some("AAA")),
+        ] });
+        let cards = read_invoice_cards(&one, 9);
         assert_eq!(cards.iter().map(|c| c.card.id.as_str()).collect::<Vec<_>>(), ["bf-o1", "bf-o3"]);
         assert_eq!(cards[0].card.value.as_deref(), Some("25"));
+        assert_eq!(cards[0].card.invoice_id.as_deref(), Some("i1"));
         assert_eq!(cards[0].card.added_at, 9);
         assert!(cards[1].card.archived);
         assert_eq!((cards[0].archived, cards[1].archived), (Some(false), Some(true)));
-        // A bare list, or one under a name we haven't seen.
-        let bare = serde_json::json!([{ "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] }]);
-        assert_eq!(read_invoices(&bare, 0).cards.len(), 1);
-        let other = serde_json::json!({ "total": 1, "things": [{ "id": "i1", "orders": [order("o1", "delivered", Some("AAA"))] }] });
-        assert_eq!(read_invoices(&other, 0).cards.len(), 1);
-        assert_eq!(read_invoices(&serde_json::json!({ "message": "none" }), 0), InvoiceList::default());
         // Bitrefill doesn't say whether it's archived: that's "unknown", not "no".
-        let silent = serde_json::json!([{ "id": "i1", "orders": [{ "id": "o9", "status": "delivered", "name": "Shop", "redemption_info": { "code": "Z" } }] }]);
-        assert_eq!(read_invoices(&silent, 0).cards[0].archived, None);
-        // Invoices that come without their orders are named, to be asked for one by one.
-        let thin = serde_json::json!({ "invoices": [{ "id": "i7", "status": "complete" }, { "id": "i8", "orders": [] }] });
-        let thin = read_invoices(&thin, 0);
-        assert_eq!((thin.invoices, thin.without_orders.clone(), thin.cards.len()), (2, vec!["i7".to_string()], 0));
-        // One invoice on its own.
-        let one = serde_json::json!({ "id": "i1", "orders": [order("o1", "delivered", Some("AAA")), order("o3", "delivered", Some("CCC"))] });
-        let one = read_invoice_cards(&one, 0);
-        assert_eq!(one.len(), 2);
-        assert_eq!(one[0].card.invoice_id.as_deref(), Some("i1"));
+        let silent = serde_json::json!({ "id": "i1", "orders": [{ "id": "o9", "status": "delivered", "name": "Shop", "redemption_info": { "code": "Z" } }] });
+        assert_eq!(read_invoice_cards(&silent, 0)[0].archived, None);
+        assert!(read_invoice_cards(&serde_json::json!({ "message": "none" }), 0).is_empty());
     }
 
     #[test]
-    fn the_import_asks_only_for_what_the_tool_takes() {
+    fn the_accounts_past_purchases_are_listed_as_bitrefill_sends_them() {
+        // The shape Bitrefill sent on 2026-12-03 (values made up).
+        let inv = |id: &str, orders: serde_json::Value| {
+            serde_json::json!({ "invoice_id": id, "invoice_status": "complete", "orders_delivery_status": "all_delivered",
+                "created_time": "2026-12-03T13:40:00.000Z", "all_orders_delivered_time": "2026-12-03T13:42:00.000Z", "orders": orders })
+        };
+        let o = |product: &str, value: &str, refunded: bool, status: &str| {
+            serde_json::json!({ "currency": "CAD", "product": product, "product_id": "amazon_ca", "refunded": refunded, "status": status, "value": value })
+        };
+        let answer = serde_json::json!({ "count": 4, "hint": "…", "invoices": [
+            inv("7c9e6679-7425-40de-944b-e07fc1f90ae7", serde_json::json!([o("Amazon.ca Canada", "50", false, "delivered")])),
+            inv("11111111-7425-40de-944b-e07fc1f90ae7", serde_json::json!([o("Sobeys Canada", "50", false, "delivered"), o("Esso", "20", false, "delivered"), o("Esso", "20", true, "delivered")])),
+            inv("22222222-7425-40de-944b-e07fc1f90ae7", serde_json::json!([o("Refunded Shop", "10", true, "delivered")])),
+            inv("bad id/../x", serde_json::json!([o("Shop", "10", false, "delivered")])),
+        ], "next": { "cursor": "abc123", "limit": 20 }, "page": { "newest": "x", "oldest": "y" } });
+        let past = read_past_orders(&answer);
+        assert_eq!(past.next.as_deref(), Some("abc123"));
+        assert_eq!(past.orders.len(), 2);
+        let first = &past.orders[0];
+        assert_eq!((first.name.as_str(), first.value.as_deref(), first.currency.as_deref(), first.cards), ("Amazon.ca Canada", Some("50"), Some("CAD"), 1));
+        assert_eq!(first.at, 1_796_305_320);
+        let second = &past.orders[1];
+        assert_eq!((second.name.as_str(), second.value.as_deref(), second.cards), ("Sobeys Canada, Esso", None, 2));
+        // The last page has no cursor; nonsense gives nothing.
+        assert_eq!(read_past_orders(&serde_json::json!({ "invoices": [] })), PastOrders::default());
+        assert_eq!(read_past_orders(&serde_json::json!("nope")), PastOrders::default());
+    }
+
+    #[test]
+    fn the_list_is_asked_only_for_what_the_tool_takes() {
         let props = |v: serde_json::Value| v.as_object().cloned().unwrap();
-        // Unknown tool: the limit Bitrefill enforced, and one page only.
-        let (args, limit) = list_arguments(None, 1).unwrap();
-        assert_eq!((args["limit"].as_u64(), args["include_orders"].as_bool(), limit), (Some(20), Some(true), 20));
-        assert!(list_arguments(None, 2).is_none());
-        // The tool's own maximum, and its own way of paging.
-        let paged = props(serde_json::json!({ "limit": { "maximum": 20 }, "page": {}, "include_orders": {} }));
-        let (args, _) = list_arguments(Some(&paged), 3).unwrap();
-        assert_eq!((args["limit"].as_u64(), args["page"].as_u64()), (Some(20), Some(3)));
-        let skipping = props(serde_json::json!({ "limit": { "maximum": 10 }, "start": {} }));
-        let (args, limit) = list_arguments(Some(&skipping), 3).unwrap();
-        assert_eq!((args["start"].as_u64(), limit), (Some(20), 10));
-        assert!(args.get("include_orders").is_none());
-        let fixed = props(serde_json::json!({ "limit": { "maximum": 500 } }));
-        assert_eq!(list_arguments(Some(&fixed), 1).unwrap().1, 50);
-        assert!(list_arguments(Some(&fixed), 2).is_none());
-        let dates = props(serde_json::json!({ "after": {}, "before": {} }));
-        assert_eq!(list_arguments(Some(&dates), 1).unwrap().0, serde_json::json!({}));
+        // Unknown tool: the limit Bitrefill enforced.
+        assert_eq!(list_arguments(None, None), serde_json::json!({ "limit": 20 }));
+        // As Bitrefill described it on 2026-12-03.
+        let real = props(serde_json::json!({ "after": {}, "before": {}, "cursor": {}, "limit": { "default": 10, "maximum": 20, "minimum": 1 }, "product": {} }));
+        assert_eq!(list_arguments(Some(&real), None), serde_json::json!({ "limit": 20 }));
+        assert_eq!(list_arguments(Some(&real), Some("abc")), serde_json::json!({ "limit": 20, "cursor": "abc" }));
+        let no_cursor = props(serde_json::json!({ "limit": { "maximum": 500 } }));
+        assert_eq!(list_arguments(Some(&no_cursor), Some("abc")), serde_json::json!({ "limit": 50 }));
+        let nothing = props(serde_json::json!({ "after": {} }));
+        assert_eq!(list_arguments(Some(&nothing), None), serde_json::json!({}));
     }
 
     #[test]
