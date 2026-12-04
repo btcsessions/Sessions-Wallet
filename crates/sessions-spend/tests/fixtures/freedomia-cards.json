@@ -6,7 +6,7 @@
       "cardHolder": "EXAMPLE HOLDER",
       "cardNumber": "**** **** **** 4417",
       "id": "cmexamplecard0000000000001",
-      "lnAddress": "satoshi@freedomia.io",
+      "lnAddress": "satoshi99",
       "status": "ACTIVE",
       "subscription": {
         "expiresAt": "2027-01-02T23:41:52.219Z",

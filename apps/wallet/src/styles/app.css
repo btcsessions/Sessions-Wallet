@@ -4732,3 +4732,260 @@ button {
   line-height: 1.4;
   color: var(--label-2);
 }
+
+/* --- Small tiles: a quiet picture in the corner --------------------------- */
+
+/* Behind the tile's words and buttons (the tile is its own stacking
+   context), clipped to its rounded corners, and never in the way of a tap. */
+.tile-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.tile:has(.tile-art) {
+  isolation: isolate;
+}
+
+/* Buttons over a picture are solid, so its lines don't run through them. */
+.tile:has(.tile-art) .round-action {
+  background: linear-gradient(var(--fill), var(--fill)), var(--card);
+}
+
+[data-skin="sessions"] .tile:has(.tile-art) .round-action {
+  background: var(--card);
+}
+
+/* A line of words that must leave the picture's corner alone. */
+.tile-foot.one-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* The kind of account, drawn large and faint. */
+.art-glyph {
+  position: absolute;
+  right: -24px;
+  bottom: -26px;
+  display: grid;
+  color: color-mix(in srgb, var(--tint, var(--label-2)) 20%, transparent);
+  transform: rotate(8deg);
+}
+
+.art-glyph svg {
+  stroke-width: 1;
+}
+
+/* A coin, for the price. */
+.art-coin {
+  position: absolute;
+  right: -30px;
+  bottom: -42px;
+  width: 112px;
+  height: 112px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  --ink: color-mix(in srgb, var(--accent-ink) 24%, transparent);
+  border: 1.5px solid var(--ink);
+  outline: 1px solid color-mix(in srgb, var(--accent-ink) 14%, transparent);
+  outline-offset: -10px;
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-title);
+  font-size: 64px;
+  line-height: 1;
+  transform: rotate(-12deg);
+}
+
+/* Fees: no rush, within an hour, next block. */
+.art-bars {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  height: 56px;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.art-bars i {
+  width: 13px;
+  border-radius: 3px;
+  background: var(--fill-strong);
+}
+
+.art-bars i.on {
+  background: var(--accent);
+}
+
+.tile-foot.art-beside {
+  max-width: calc(100% - 64px);
+}
+
+.tile-foot.art-beside.one-line {
+  max-width: 100%;
+}
+
+/* Contacts, before there are any: where they'll sit. */
+.contact-ghosts {
+  display: flex;
+  align-items: center;
+  margin-top: auto;
+}
+
+.contact-ghosts span {
+  width: 44px;
+  height: 44px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1.5px dashed var(--fill-strong);
+  background: var(--card);
+  margin-right: -10px;
+}
+
+.contact-ghosts .round-action {
+  width: 44px;
+  height: 44px;
+  position: relative;
+  background: var(--card);
+}
+
+/* Transfer: from and to. */
+.move-pair {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  color: var(--label-3);
+}
+
+.move-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--tint, var(--accent)) 16%, var(--card));
+  color: var(--tint, var(--accent));
+}
+
+/* Gift cards, fanned. */
+.art-fan i {
+  position: absolute;
+  right: -4px;
+  bottom: 20px;
+  width: 80px;
+  height: 50px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  transform: rotate(12deg);
+  opacity: 0.9;
+}
+
+.art-fan i:nth-child(2) {
+  right: -14px;
+  bottom: 4px;
+  transform: rotate(3deg);
+  box-shadow: 0 -3px 10px rgba(0, 0, 0, 0.25);
+}
+
+.art-fan i:nth-child(3) {
+  right: -26px;
+  bottom: -12px;
+  transform: rotate(-7deg);
+  box-shadow: 0 -3px 10px rgba(0, 0, 0, 0.25);
+  opacity: 1;
+}
+
+.art-fan.ghost i,
+.art-fan.outline i {
+  background: var(--card);
+  border: 1.5px solid var(--fill-strong);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.art-fan.ghost i {
+  border-style: dashed;
+}
+
+/* The front card wears a ribbon. */
+.art-fan.outline i.ribbon {
+  border-color: color-mix(in srgb, var(--electro-ink, var(--blue)) 55%, var(--fill-strong));
+  background:
+    linear-gradient(color-mix(in srgb, var(--electro-ink, var(--blue)) 45%, transparent) 0 0) 26px 0 / 1.5px 100% no-repeat,
+    linear-gradient(color-mix(in srgb, var(--electro-ink, var(--blue)) 45%, transparent) 0 0) 0 19px / 100% 1.5px no-repeat,
+    var(--card);
+}
+
+/* BTC Map: a radar seen from the corner. */
+.art-radar i {
+  position: absolute;
+  right: -30px;
+  bottom: -30px;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 1px solid var(--fill-strong);
+}
+
+.art-radar i:nth-child(2) {
+  right: -52px;
+  bottom: -52px;
+  width: 104px;
+  height: 104px;
+  opacity: 0.8;
+}
+
+.art-radar i:nth-child(3) {
+  right: -74px;
+  bottom: -74px;
+  width: 148px;
+  height: 148px;
+  opacity: 0.6;
+}
+
+.art-radar b {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green, #34c759);
+  opacity: 0.55;
+  transform-origin: 3.5px 3.5px;
+  transform: rotate(var(--a, 40deg)) translateX(calc(-1px * (22 + var(--d, 0.5) * 46)));
+}
+
+.art-radar b.near {
+  width: 9px;
+  height: 9px;
+  right: -4px;
+  bottom: -4px;
+  transform-origin: 4.5px 4.5px;
+  background: var(--accent);
+  opacity: 1;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* Freedomia: the cards, peeking in. */
+.art-cards.fr-stack {
+  position: absolute;
+  right: -50px;
+  bottom: -28px;
+  transform: scale(0.86);
+  transform-origin: bottom right;
+}
+
+/* On a dark tile the cards need an edge to stand out by. */
+.art-cards .fr-mini {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}

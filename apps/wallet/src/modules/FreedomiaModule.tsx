@@ -1,5 +1,6 @@
 import type { FreedomiaCard } from "../api/types";
 import { Icon } from "../components/Icon";
+import { TileArt } from "../components/TileArt";
 import { balanceText } from "../format";
 import { updatedLabel, usd, useFreedomia } from "../state/freedomia";
 import { useWallet } from "../state/store";
@@ -20,11 +21,10 @@ export function MiniCard({ card, n }: { card: FreedomiaCard; n: number }) {
 
 /** The Spend screen's tile: every card's balance added up, refresh, top up. */
 export function FreedomiaModule({ module }: ModuleProps) {
-  const { open, accounts } = useWallet();
-  const { view, busy, refresh } = useFreedomia();
+  const { open } = useWallet();
+  const { view, busy, refresh, topUp: pay } = useFreedomia();
   const small = module.size === "small";
   const cards = view?.cards ?? [];
-  const spending = accounts.find((a) => a.rail === "spark")?.id;
 
   const title = (
     <div className="tile-title btc-title fr-title">
@@ -60,7 +60,7 @@ export function FreedomiaModule({ module }: ModuleProps) {
   const sub = signedIn ? updatedLabel(view, busy) : "Signed out";
   // One card: straight to paying its address. More: pick the card first.
   const only = cards.length === 1 ? cards[0] : null;
-  const topUp = () => (only?.address ? open({ name: "pay", prefill: only.address, from: spending }) : open({ name: "freedomia" }));
+  const topUp = () => (only ? void pay(only.id) : open({ name: "freedomia" }));
   const actions = (
     <div className="tile-actions">
       {signedIn ? (
@@ -83,13 +83,23 @@ export function FreedomiaModule({ module }: ModuleProps) {
   if (small) {
     return (
       <>
+        <TileArt>
+          <span className="art-cards fr-stack">
+            {cards
+              .slice(0, 2)
+              .reverse()
+              .map((c) => (
+                <MiniCard key={c.id} card={c} n={cards.indexOf(c)} />
+              ))}
+          </span>
+        </TileArt>
         {title}
         <button className="fr-open" data-tile-open aria-label="Open your Freedomia cards" onClick={() => open({ name: "freedomia" })}>
           <span className={`big-stat fit ${signedIn ? "" : "fr-dim"}`} style={{ ["--len" as string]: total.length }}>
             {total}
           </span>
-          <span className="tile-foot" style={{ marginTop: 6 }} aria-live="polite">
-            {sub}
+          <span className="tile-foot one-line" style={{ marginTop: 6 }} aria-live="polite">
+            {signedIn && !busy && cards.length > 1 ? `${cards.length} cards · ${sub.replace(/^Updated /, "")}` : sub}
           </span>
         </button>
         {actions}

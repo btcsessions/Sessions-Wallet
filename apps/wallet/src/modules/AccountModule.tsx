@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
+import { TileArt } from "../components/TileArt";
 import { DeviceIcon, HardwareBadge } from "../hw/devices";
 import { useWallet } from "../state/store";
 import { accountColor, accountKind, amountParts, held } from "../format";
@@ -56,6 +57,13 @@ export function AccountModule({ module }: ModuleProps) {
   if (!account) {
     return (
       <>
+        {module.size === "small" && (
+          <TileArt tint={def.tint}>
+            <span className="art-glyph">
+              <Icon name={def.icon} size={112} stroke={1} />
+            </span>
+          </TileArt>
+        )}
         <div className="tile-title" style={{ ["--tint" as string]: def.tint }}>
           <Icon name={def.icon} size={16} />
           {def.name}
@@ -80,6 +88,17 @@ export function AccountModule({ module }: ModuleProps) {
   return (
     <>
       {multi && <span className="stack-edge" aria-hidden />}
+      {module.size === "small" && (
+        <TileArt tint={accountColor(account)}>
+          <span className="art-glyph">
+            {account.custody.type === "hardware" ? (
+              <DeviceIcon device={account.custody.device} size={116} />
+            ) : (
+              <Icon name={account.custody.type === "multisig" && groupAccounts.includes(account.id) ? "groupVault" : def.icon} size={112} stroke={1} />
+            )}
+          </span>
+        </TileArt>
+      )}
       <div className="tile-title" style={{ ["--tint" as string]: accountColor(account) }}>
         {account.custody.type === "hardware" ? (
           <DeviceIcon device={account.custody.device} size={17} />

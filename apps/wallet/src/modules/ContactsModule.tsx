@@ -35,9 +35,18 @@ export function ContactsModule({ module }: ModuleProps) {
           </button>
         </div>
       ) : (
-        <p className="tile-foot" style={{ marginTop: 0 }}>
-          Save Lightning addresses you pay often. Tap to add one.
-        </p>
+        <>
+          <p className="tile-foot" style={{ marginTop: 0 }}>
+            {module.size === "small" ? "People you pay often." : "Save Lightning addresses you pay often. Tap to add one."}
+          </p>
+          <div className="contact-ghosts">
+            <span aria-hidden />
+            <span aria-hidden />
+            <button className="round-action" aria-label="Add a contact" onClick={() => open({ name: "contacts", add: "" })}>
+              <Icon name="plus" size={18} stroke={2.2} />
+            </button>
+          </div>
+        </>
       )}
     </>
   );

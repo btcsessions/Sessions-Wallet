@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
 import { BtcMapModule } from "./modules/BtcMapModule";
+import { TileArt } from "./components/TileArt";
 import { FreedomiaModule } from "./modules/FreedomiaModule";
 import type { ModuleProps } from "./modules/catalog";
 import { buzz } from "./components/SuccessCheck";
@@ -140,13 +141,21 @@ function CardsModule({ module }: ModuleProps) {
   if (module.size === "small") {
     return (
       <>
+        {/* The newest three, fanned, each in its shop's colour. */}
+        <TileArt>
+          <span className={`art-fan ${active.length ? "" : "ghost"}`}>
+            {(active.length ? active.slice(0, 3) : [null, null, null]).map((c, i) => (
+              <i key={c?.id ?? i} style={c ? { background: cardColor(c.name) } : undefined} />
+            ))}
+          </span>
+        </TileArt>
         <div className="tile-title">
           <Icon name="card" size={16} />
           My cards
         </div>
-        <div className="big-stat">{active.length}</div>
-        <div className="tile-foot" style={{ marginTop: 0 }}>
-          {active.length === 1 ? "gift card" : "gift cards"}
+        <div className="big-stat">{active.length ? count : "No cards"}</div>
+        <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
+          {active[0]?.name ?? "Add one you have"}
         </div>
         <div className="tile-actions">
           <button className="round-action" data-tile-open aria-label="Open My cards" onClick={() => open({ name: "cards" })}>
@@ -190,12 +199,27 @@ function BitrefillModule({ module }: ModuleProps) {
   const signedIn = useSpend((s) => s.view?.signedIn);
   const small = module.size === "small";
   return (
+    <>
+      {small && (
+        <TileArt>
+          <span className="art-fan outline">
+            <i />
+            <i />
+            <i className="ribbon" />
+          </span>
+        </TileArt>
+      )}
     <div className={`gift-shop ${small ? "small" : ""}`}>
       <div className="tile-title">
         <Icon name="gift" size={16} />
         Bitrefill
       </div>
       <div className="big-stat">Gift cards</div>
+      {small && (
+        <div className="tile-foot" style={{ marginTop: 6 }}>
+          Buy with sats
+        </div>
+      )}
       {!small && (
         <div className="tile-foot" style={{ marginTop: 6 }}>
           {signedIn ? "Thousands of shops. Pay from Spending, get the card here." : "Sign in to shop. Pay from Spending, get the card here."}
@@ -205,6 +229,7 @@ function BitrefillModule({ module }: ModuleProps) {
         <Icon name="search" size={18} stroke={2.2} />
       </button>
     </div>
+    </>
   );
 }
 

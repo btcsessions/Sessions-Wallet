@@ -69,6 +69,8 @@ interface FreedomiaState {
   closed(reached: boolean): Promise<void>;
   /** Ask Freedomia for the cards and balances now. */
   refresh(opts?: { after?: "signin" }): Promise<void>;
+  /** Pay a card's Lightning address from Spending (the normal pay sheet). */
+  topUp(cardId: string): Promise<void>;
   signOut(): Promise<void>;
   /** The wallet locked: nothing stays in memory here. */
   clear(): void;
@@ -143,6 +145,22 @@ export const useFreedomia = create<FreedomiaState>((set, get) => ({
     } finally {
       set({ busy: false });
     }
+  },
+
+  async topUp(cardId) {
+    const wallet = useWallet.getState();
+    const find = () => get().view?.cards.find((c) => c.id === cardId);
+    let card = find();
+    // A card saved before its address was read (0.1.66): ask once, now.
+    if (card && !card.address && get().view?.signedIn) {
+      await get().refresh();
+      card = find();
+    }
+    if (!card?.address) {
+      wallet.notify("error", get().view?.signedIn ? "Freedomia didn't give this card a Lightning address." : "Sign in to Freedomia once so the wallet can read this card's Lightning address.");
+      return;
+    }
+    wallet.open({ name: "pay", prefill: card.address, from: wallet.accounts.find((a) => a.rail === "spark")?.id });
   },
 
   async signOut() {

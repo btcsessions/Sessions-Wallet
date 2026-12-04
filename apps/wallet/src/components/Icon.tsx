@@ -4,6 +4,7 @@ const paths: Record<string, string> = {
   up: "M7 17 17 7M8 7h9v9",
   down: "M17 7 7 17M16 17H7V8",
   swap: "M4 8h14l-4-4M20 16H6l4 4",
+  arrowRight: "M4 12h16M14 6l6 6-6 6",
   bolt: "M13 2 4 14h7l-1 8 9-12h-7l1-8Z",
   // A safe's combination dial: numbered ticks over the knob.
   vault: "M2.5 12a9.5 9.5 0 1 0 19 0 9.5 9.5 0 1 0-19 0M9 13.5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M5.40 12.00L3.60 12.00M6.28 8.70L4.73 7.80M8.70 6.28L7.80 4.73M12.00 5.40L12.00 3.60M15.30 6.28L16.20 4.73M17.72 8.70L19.27 7.80M18.60 12.00L20.40 12.00",

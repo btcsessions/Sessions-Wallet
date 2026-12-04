@@ -616,6 +616,7 @@ impl Rail for SparkAccount {
                 ))
             }
         };
+        check_lnurl_amount(amount_sat, pay_request.min_sendable, pay_request.max_sendable)?;
         let response = self
             .sdk
             .prepare_lnurl_pay(PrepareLnurlPayRequest {
@@ -826,6 +827,34 @@ impl Rail for SparkAccount {
     }
 }
 
+/// "12,500": sats the way the app writes them.
+fn grouped(n: Sats) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A Lightning address or LNURL says the least and the most it takes (in
+/// millisats). The SDK refuses an amount outside them, but without saying
+/// what they are; this says so first, in whole sats.
+fn check_lnurl_amount(amount: Sats, min_msat: u64, max_msat: u64) -> Result<()> {
+    let least = min_msat.div_ceil(1000);
+    let most = max_msat / 1000;
+    if amount < least {
+        return Err(Error::Invalid(format!("The least this address takes is {} sats", grouped(least))));
+    }
+    if most >= least && amount > most {
+        return Err(Error::Invalid(format!("The most this address takes at once is {} sats", grouped(most))));
+    }
+    Ok(())
+}
+
 impl SparkAccount {
     async fn prepare_lnurl(
         &self,
@@ -836,6 +865,7 @@ impl SparkAccount {
         balance: Sats,
     ) -> Result<SendQuote> {
         let amount = amount.ok_or(Error::AmountRequired)?;
+        check_lnurl_amount(amount, pay_request.min_sendable, pay_request.max_sendable)?;
         let response = self
             .sdk
             .prepare_lnurl_pay(PrepareLnurlPayRequest {
@@ -950,6 +980,24 @@ fn input_kind(i: &InputType) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_payees_limits_are_said_in_whole_sats() {
+        use super::{check_lnurl_amount, grouped};
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(12_345_678), "12,345,678");
+        // 5,000.5 sats at the least: 5,001 is the first whole amount that passes.
+        assert!(check_lnurl_amount(5_001, 5_000_500, 50_000_000).is_ok());
+        let low = check_lnurl_amount(5_000, 5_000_500, 50_000_000).unwrap_err().to_string();
+        assert!(low.contains("least") && low.contains("5,001 sats"), "{low}");
+        assert!(check_lnurl_amount(50_000, 5_000_500, 50_000_000).is_ok());
+        let high = check_lnurl_amount(50_001, 5_000_500, 50_000_000).unwrap_err().to_string();
+        assert!(high.contains("most") && high.contains("50,000 sats"), "{high}");
+        // A payee that states no sensible most (0, or under its least) is left to answer for itself.
+        assert!(check_lnurl_amount(1_000_000, 1_000, 0).is_ok());
+    }
+
     use super::*;
 
     const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";

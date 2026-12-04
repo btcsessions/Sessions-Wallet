@@ -27,6 +27,10 @@ pub const SITE: &str = "https://www.freedomia.io";
 pub const SIGN_IN_PATH: &str = "/signin";
 /// Where Freedomia's page goes once signed in.
 pub const DASHBOARD_PATH: &str = "/dashboard";
+/// A card's Lightning address is its name at this host. The card list gives
+/// the name alone (nine characters on a real card, 2026-12-03), and
+/// Freedomia's own pages show it as `name@freedomia.io`.
+pub const ADDRESS_HOST: &str = "freedomia.io";
 /// The most cards read from one account.
 pub const MAX_CARDS: usize = 8;
 
@@ -163,7 +167,11 @@ pub fn read_cards(answer: &Value) -> Result<Vec<Card>> {
         let digits: String = text(item, "cardNumber").unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
         let last4 = (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_string());
         let alias = text(item, "alias").map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect::<String>());
-        let address = text(item, "lnAddress").map(|a| a.to_ascii_lowercase()).filter(|a| address_ok(a));
+        let address = text(item, "lnAddress")
+            .map(|a| a.to_ascii_lowercase())
+            // The name alone: complete it. A whole address is taken as it is.
+            .map(|a| if a.contains('@') { a } else { format!("{a}@{ADDRESS_HOST}") })
+            .filter(|a| address_ok(a));
         let active = text(item, "status").map(|s| s.eq_ignore_ascii_case("active")).unwrap_or(true);
         cards.push(Card { id, last4, alias, address, active, balance: None });
         if cards.len() == MAX_CARDS {
@@ -313,8 +321,11 @@ mod tests {
         assert_eq!(cards[0].id, "cmexamplecard0000000000001");
         assert_eq!(cards[0].last4.as_deref(), Some("4417"));
         assert_eq!(cards[0].alias, None);
-        assert_eq!(cards[0].address.as_deref(), Some("satoshi@freedomia.io"));
+        // The list gives the name alone; the address is the name at freedomia.io.
+        assert_eq!(cards[0].address.as_deref(), Some("satoshi99@freedomia.io"));
         assert!(cards[0].active);
+        // A whole address is taken as it is (lower case).
+        assert_eq!(cards[1].address.as_deref(), Some("travel@freedomia.io"));
         assert_eq!(cards[1].alias.as_deref(), Some("Travel"));
         assert!(!cards[1].active);
         // The holder's name and the rest of the number go nowhere.
@@ -338,8 +349,10 @@ mod tests {
         // An id that could change the address asked for is dropped.
         assert!(read_cards(&serde_json::json!({ "cards": [{ "id": "a&b=c" }] })).is_err());
         // An address that isn't one is dropped, the card kept.
-        let c = read_cards(&serde_json::json!({ "cards": [{ "id": "a1", "lnAddress": "javascript:alert(1)" }] })).unwrap();
-        assert_eq!(c[0].address, None);
+        for odd in ["javascript:alert(1)", "two words", "a/b", "name@", "@freedomia.io", "x@y@z.io"] {
+            let c = read_cards(&serde_json::json!({ "cards": [{ "id": "a1", "lnAddress": odd }] })).unwrap();
+            assert_eq!(c[0].address, None, "{odd}");
+        }
 
         assert_eq!(read_balance(&serde_json::json!({ "available_credit": 364.367706 })).unwrap(), 364.367706);
         assert_eq!(read_balance(&serde_json::json!({ "available_credit": "32.58" })).unwrap(), 32.58);
@@ -373,7 +386,7 @@ mod tests {
     #[test]
     fn outlines_show_shapes_and_no_values() {
         let shape = outline(&serde_json::from_str(CARDS).unwrap());
-        assert!(shape.contains("cards: [2 of {") && shape.contains("lnAddress: text(20)"), "{shape}");
+        assert!(shape.contains("cards: [2 of {") && shape.contains("lnAddress: text(9)"), "{shape}");
         assert!(!shape.contains("satoshi") && !shape.contains("4417"), "{shape}");
     }
 

@@ -89,15 +89,14 @@ function BigCard({ card, n, on, onPick }: { card: FreedomiaCard; n: number; on: 
 
 /** The cards: swipe between them, refresh, top up, copy an address. */
 function Cards() {
-  const { open, accounts, notify } = useWallet();
-  const { view, busy, refresh, signIn, openSite, showing } = useFreedomia();
+  const { notify } = useWallet();
+  const { view, busy, refresh, signIn, openSite, showing, topUp } = useFreedomia();
   const [at, setAt] = useState(0);
   const [working, run] = useBusy();
   const track = useRef<HTMLDivElement>(null);
   const cards = view?.cards ?? [];
   const card = cards[Math.min(at, cards.length - 1)];
   const signedIn = !!view?.signedIn;
-  const spending = accounts.find((a) => a.rail === "spark")?.id;
   if (!card) return null;
 
   const pick = (i: number) => {
@@ -174,7 +173,7 @@ function Cards() {
         </p>
       )}
 
-      <button className="btn primary block" disabled={!card.address} onClick={() => card.address && open({ name: "pay", prefill: card.address, from: spending })}>
+      <button className="btn primary block" disabled={working || busy || (!card.address && !signedIn)} onClick={() => run(() => topUp(card.id))}>
         <Icon name="bolt" size={18} />
         Top up
       </button>

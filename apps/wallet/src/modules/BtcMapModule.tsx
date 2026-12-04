@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Icon } from "../components/Icon";
+import { TileArt } from "../components/TileArt";
 import { Radar } from "../components/Radar";
 import { KIND_ICON, distanceLabel, radiusLabel, reachOf, useBtcMap } from "../state/btcmap";
 import { useWallet } from "../state/store";
@@ -28,8 +29,22 @@ export function BtcMapModule({ module }: ModuleProps) {
   if (!where) {
     return (
       <div className={`btc-tile ${small ? "small" : ""}`}>
+        {small && (
+          <TileArt>
+            <span className="art-radar">
+              <i />
+              <i />
+              <i />
+            </span>
+          </TileArt>
+        )}
         {title}
         <div className="big-stat">Spend nearby</div>
+        {small && (
+          <div className="tile-foot" style={{ marginTop: 6 }}>
+            Places that take bitcoin
+          </div>
+        )}
         {!small && (
           <div className="tile-foot" style={{ marginTop: 6 }}>
             Places that take bitcoin
@@ -54,10 +69,21 @@ export function BtcMapModule({ module }: ModuleProps) {
   if (small) {
     return (
       <>
+        <TileArt>
+          <span className="art-radar">
+            <i />
+            <i />
+            <i />
+            {/* The nearest few, nearer the corner the nearer they are. */}
+            {places.slice(0, 4).map((p, n) => (
+              <b key={p.id} className={n === 0 ? "near" : ""} style={{ ["--d" as string]: Math.min(1, p.distanceM / Math.max(1, reachOf(radius, places))), ["--a" as string]: `${20 + ((n * 47) % 60)}deg` }} />
+            ))}
+          </span>
+        </TileArt>
         {title}
         <div className="big-stat">{headline}</div>
-        <div className="tile-foot" style={{ marginTop: 0 }}>
-          {where.kind === "city" ? where.name : radius === null ? "near you" : `within ${radiusLabel(radius)}`}
+        <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
+          {nearest ? `${distanceLabel(nearest.distanceM)} · ${nearest.name}` : where.kind === "city" ? where.name : radius === null ? "near you" : `within ${radiusLabel(radius)}`}
         </div>
         <div className="tile-actions">
           <button className="round-action" data-tile-open aria-label="Open BTC Map" onClick={() => open({ name: "btcmap" })}>

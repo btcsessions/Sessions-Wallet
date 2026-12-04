@@ -529,7 +529,7 @@ mod tests {
         assert!(!out.signed_in);
         assert_eq!(out.total, None);
         assert_eq!(out.cards.len(), 2);
-        assert_eq!(out.cards[0].address.as_deref(), Some("satoshi@freedomia.io"));
+        assert_eq!(out.cards[0].address.as_deref(), Some("satoshi99@freedomia.io"));
         assert!(out.cards.iter().all(|c| c.balance.is_none()));
         // The cookie that ran out isn't tried again.
         let before = asked.lock().unwrap().len();
