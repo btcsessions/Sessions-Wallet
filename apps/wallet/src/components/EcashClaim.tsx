@@ -3,19 +3,12 @@ import { api } from "../api";
 import { errorText, formatSats } from "../format";
 import { useWallet } from "../state/store";
 
-/**
- * Ecash account: collect a payment the mint has but this device lost track
- * of (made on another device, or before a reinstall), by its quote ID.
- */
-export function EcashClaim({ account }: { account: string }) {
+/** Find ecash received on a linked device (or before a reinstall). One request to the mint, on a tap. */
+export function useEcashCheck(account: string) {
   const notify = useWallet((s) => s.notify);
-  const [open, setOpen] = useState(false);
-  const [id, setId] = useState("");
-  const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-
-  /** Find ecash received on a linked device (or before a reinstall). */
   const check = async () => {
+    if (checking) return;
     setChecking(true);
     try {
       const sats = await (await api()).checkEcashMint(account);
@@ -27,22 +20,25 @@ export function EcashClaim({ account }: { account: string }) {
       setChecking(false);
     }
   };
-  const checkButton = (
-    <p style={{ textAlign: "center", margin: "4px 0 6px" }}>
-      <button className="text-button subtle" disabled={checking} onClick={() => void check()}>
-        {checking ? "Checking the mint…" : "Missing ecash? Check the mint"}
-      </button>
-    </p>
-  );
+  return { checking, check };
+}
+
+/**
+ * Ecash options: collect a payment the mint has but this device lost track
+ * of (made on another device, or before a reinstall), by its quote ID.
+ */
+export function EcashQuoteForm({ account, onDone }: { account: string; onDone: () => void }) {
+  const notify = useWallet((s) => s.notify);
+  const [id, setId] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const claim = async () => {
     setBusy(true);
     try {
       const sats = await (await api()).claimEcashQuote(account, id.trim());
       notify("ok", `Collected ${formatSats(sats)} sats`);
-      setId("");
-      setOpen(false);
       void useWallet.getState().refresh();
+      onDone();
     } catch (e) {
       notify("error", errorText(e));
     } finally {
@@ -50,21 +46,8 @@ export function EcashClaim({ account }: { account: string }) {
     }
   };
 
-  if (!open) {
-    return (
-      <>
-        {checkButton}
-        <p style={{ textAlign: "center", margin: "0 0 10px" }}>
-          <button className="text-button subtle" onClick={() => setOpen(true)}>
-            Collect a payment by quote ID
-          </button>
-        </p>
-      </>
-    );
-  }
   return (
     <>
-      <p className="group-label">Collect a payment</p>
       <div className="group">
         <label className="cell">
           <span className="visually-hidden">Quote ID</span>
@@ -83,7 +66,7 @@ export function EcashClaim({ account }: { account: string }) {
       <p className="group-note" style={{ marginTop: -8 }}>
         For a payment the mint received but this device never collected. It must have been made with this wallet's recovery phrase.
       </p>
-      <button className="btn primary block" disabled={busy || !id.trim()} onClick={() => void claim()} style={{ marginBottom: 10 }}>
+      <button className="btn primary block" disabled={busy || !id.trim()} onClick={() => void claim()}>
         {busy ? "Collecting…" : "Collect"}
       </button>
     </>

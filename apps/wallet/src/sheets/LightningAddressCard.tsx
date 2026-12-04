@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { LightningAddress } from "../api/types";
+import { Icon } from "../components/Icon";
 import { CopyButton, useBusy } from "../components/ui";
 import { errorText } from "../format";
 import { useWallet } from "../state/store";
@@ -103,5 +104,43 @@ export function LightningAddressCard({ account, onChange }: { account: string; o
         {busy ? "Claiming…" : "Claim Lightning address"}
       </button>
     </>
+  );
+}
+
+/** Account screen: the address on one line with a copy button, or the way to claim one. */
+export function LightningAddressRow({ address, onClaim }: { address: LightningAddress | null | undefined; onClaim: () => void }) {
+  const notify = useWallet((s) => s.notify);
+  if (address === undefined) return <div className="acct-row" aria-busy="true" />;
+  if (!address) {
+    return (
+      <button className="acct-row" onClick={onClaim}>
+        <span className="option-icon tone-accent" aria-hidden>
+          <Icon name="bolt" size={16} />
+        </span>
+        <span className="acct-row-text">Get a Lightning address</span>
+        <span className="option-chevron" aria-hidden>
+          <Icon name="chevron" size={16} />
+        </span>
+      </button>
+    );
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(address.address);
+      notify("ok", "Copied");
+    } catch {
+      notify("error", "Couldn't copy. Select the text instead.");
+    }
+  };
+  return (
+    <div className="acct-row" title="Anyone can pay this, any time, even when your phone is off.">
+      <span className="option-icon tone-accent" aria-hidden>
+        <Icon name="bolt" size={16} />
+      </span>
+      <span className="acct-row-text mono">{address.address}</span>
+      <button className="icon-button" aria-label="Copy your Lightning address" onClick={() => void copy()}>
+        <Icon name="copy" size={19} />
+      </button>
+    </div>
   );
 }

@@ -29,8 +29,8 @@ export function homeCard(accounts: AccountInfo[], layout: { modules: { id: strin
   return null;
 }
 
-/** Show or hide an account's card on this device's home screen (the account itself stays). */
-export function HomeToggle({ account: a, block = false }: { account: AccountInfo; block?: boolean }) {
+/** Whether an account's card is on this device's home screen, and a way to flip it (the account itself stays). */
+export function useHomeCard(a: AccountInfo): { shown: boolean; toggle: () => Promise<void> } | null {
   const { accounts, layout, addModule, removeModule, notify } = useWallet();
   const card = homeCard(accounts, layout, a);
   const id = moduleFor(a) ?? (a.rail === "spark" ? "spending" : null);
@@ -44,9 +44,16 @@ export function HomeToggle({ account: a, block = false }: { account: AccountInfo
       notify("ok", `${a.name} is on your home screen`);
     }
   };
+  return { shown: !!card, toggle };
+}
+
+/** Settings › Accounts: a small Hide / Show button per account. */
+export function HomeToggle({ account }: { account: AccountInfo }) {
+  const home = useHomeCard(account);
+  if (!home) return null;
   return (
-    <button className={block ? "btn block" : "btn small"} style={block ? { marginBottom: 12 } : undefined} onClick={() => void toggle()}>
-      {card ? (block ? "Hide from home screen" : "Hide") : "Show on home"}
+    <button className="btn small" onClick={() => void home.toggle()}>
+      {home.shown ? "Hide" : "Show on home"}
     </button>
   );
 }

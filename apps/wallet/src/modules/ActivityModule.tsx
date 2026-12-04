@@ -4,13 +4,24 @@ import { balanceText, METHOD_LABEL, relativeTime, signed } from "../format";
 import type { Payment } from "../api/types";
 import type { ModuleProps } from "./catalog";
 
-export function ActivityRow({ p, back }: { p: Payment; back?: string }) {
+/** `plain`: on an account's own screen, where the account and how it was paid go without saying. */
+export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: string; plain?: boolean }) {
   const accounts = useWallet((s) => s.accounts);
   const open = useWallet((s) => s.open);
   const account = accounts.find((a) => a.id === p.account);
   const title =
     p.description ||
-    (p.direction === "incoming" ? `Received via ${METHOD_LABEL[p.method]}` : p.direction === "internal" ? "Transferred between accounts" : `Sent via ${METHOD_LABEL[p.method]}`);
+    (plain
+      ? p.direction === "incoming"
+        ? "Received"
+        : p.direction === "internal"
+          ? "Transferred"
+          : "Sent"
+      : p.direction === "incoming"
+        ? `Received via ${METHOD_LABEL[p.method]}`
+        : p.direction === "internal"
+          ? "Transferred between accounts"
+          : `Sent via ${METHOD_LABEL[p.method]}`);
   return (
     <li>
       <button className="row row-button" onClick={() => open({ name: "tx", id: p.id, back })}>
@@ -21,7 +32,7 @@ export function ActivityRow({ p, back }: { p: Payment; back?: string }) {
         <div className="row-title">{title}</div>
         <div className="row-sub">
           {relativeTime(p.timestamp)}
-          {account && `, ${account.name}`}
+          {!plain && account && `, ${account.name}`}
           {p.status === "pending" && <span className="pending-chip">Pending</span>}
           {p.status === "failed" && <span className="pending-chip" style={{ color: "var(--red)" }}>Failed</span>}
         </div>

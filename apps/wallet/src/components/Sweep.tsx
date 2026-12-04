@@ -6,11 +6,10 @@ import type { SweepRule } from "../state/synced";
 import { activeAccounts } from "../modules/AccountModule";
 import { AccountPicker } from "./Dropdown";
 import { Icon } from "./Icon";
+import { OptionSwitch } from "./Options";
 
 /** Sweeps smaller than this lose too much to the on-chain fee to be worth offering. */
 export const MIN_SWEEP_SAT = 50_000;
-
-const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
 /** Where excess can go: your on-chain accounts (cold storage first). */
 export function sweepTargets(accounts: AccountInfo[]): AccountInfo[] {
@@ -50,8 +49,8 @@ function SatsField({ label, value, onChange }: { label: string; value: number; o
   );
 }
 
-/** Spending account sheet: set up auto-sweep. */
-export function SweepSetting({ account }: { account: AccountInfo }) {
+/** Spending options: auto-sweep, with its settings showing only while it's on. */
+export function SweepOption({ account }: { account: AccountInfo }) {
   const { accounts, layout, synced, setSynced } = useWallet();
   const targets = sweepTargets(activeAccounts(accounts, layout));
   const saved = synced.sweep.find((r) => r.from === account.id);
@@ -72,43 +71,35 @@ export function SweepSetting({ account }: { account: AccountInfo }) {
     setSynced("sweep", [...synced.sweep.filter((r) => r.from !== account.id), clean]);
   };
 
-  if (!targets.length) {
-    return (
-      <>
-        <p className="group-label">Auto-sweep to cold storage</p>
-        <p className="group-note" style={{ marginTop: 0 }}>
-          Add a hardware wallet (or another on-chain account) and you can have Spending offer to move anything over a limit there.
-        </p>
-      </>
-    );
-  }
-
+  const none = !targets.length;
+  const on = rule.enabled && !none;
   return (
-    <>
-      <p className="group-label">Auto-sweep to cold storage</p>
-      <div className="group">
-        <label className="cell">
-          <span className="grow">Offer to sweep the excess</span>
-          <input type="checkbox" role="switch" checked={rule.enabled} onChange={(e) => save({ ...rule, enabled: e.target.checked })} style={SWITCH} />
-        </label>
-        {rule.enabled && (
-          <>
+    <OptionSwitch
+      icon="vault"
+      tone="accent"
+      label="Auto-sweep"
+      sub={none ? "Add a hardware wallet or on-chain account first" : "Move the excess to cold storage"}
+      checked={on}
+      disabled={none}
+      onChange={(enabled) => save({ ...rule, enabled })}
+    >
+      {on && (
+        <>
+          <div className="group option-nested">
             <AccountPicker label="Sweep to" accounts={targets} value={rule.to} onChange={(to) => save({ ...rule, to })} />
-            <SatsField label="When Spending is over" value={rule.thresholdSat} onChange={(thresholdSat) => save({ ...rule, thresholdSat })} />
-            <SatsField label="Keep in Spending" value={rule.keepSat} onChange={(keepSat) => save({ ...rule, keepSat })} />
-          </>
-        )}
-      </div>
-      {error ? (
-        <p className="field-error">{error}</p>
-      ) : (
-        <p className="group-note">
-          {rule.enabled
-            ? `Once Spending holds more than ${formatSats(rule.thresholdSat)} sats, you'll be offered a one-tap move of everything above ${formatSats(rule.keepSat)} sats. It's an on-chain payment, so a network fee applies.`
-            : "Keep Spending topped up for everyday payments and move the rest to cold storage."}
-        </p>
+            <SatsField label="When over" value={rule.thresholdSat} onChange={(thresholdSat) => save({ ...rule, thresholdSat })} />
+            <SatsField label="Keep" value={rule.keepSat} onChange={(keepSat) => save({ ...rule, keepSat })} />
+          </div>
+          {error ? (
+            <p className="field-error option-note">{error}</p>
+          ) : (
+            <p className="option-note">
+              Once Spending holds more than {formatSats(rule.thresholdSat)} sats, you'll be offered a one-tap move of everything above {formatSats(rule.keepSat)} sats. It's an on-chain payment, so a network fee applies.
+            </p>
+          )}
+        </>
       )}
-    </>
+    </OptionSwitch>
   );
 }
 

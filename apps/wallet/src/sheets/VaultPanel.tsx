@@ -16,7 +16,7 @@ const FORMATS: { id: VaultExportFormat; label: string; apps: string }[] = [
   { id: "specter", label: "Specter JSON", apps: "Specter Desktop" },
 ];
 
-function useVault(account: string) {
+export function useVault(account: string) {
   const [details, setDetails] = useState<VaultDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = () =>
@@ -253,14 +253,9 @@ export function VaultRegister({ account }: { account: string }) {
   );
 }
 
-/** Account sheet: the vault's keys (with labels), proposals waiting for signatures, export. */
-export function VaultPanel({ account }: { account: string }) {
-  const { details, error, reload } = useVault(account);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [label, setLabel] = useState("");
+/** Vault screen: payments saved and waiting for more signatures. Nothing shows when there are none. */
+export function VaultProposals({ account }: { account: string }) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [verify, setVerify] = useState<string | null>(null);
-  const notify = useWallet((s) => s.notify);
   const open = useWallet((s) => s.open);
 
   useEffect(() => {
@@ -270,8 +265,37 @@ export function VaultPanel({ account }: { account: string }) {
       .catch(() => {});
   }, [account]);
 
+  return (
+    <>
+      {proposals.map((p) => (
+        <button key={p.id} className="acct-alert acct-alert-line tappable" onClick={() => open({ name: "proposal", id: p.id })}>
+          <span className="option-icon tone-solid" aria-hidden>
+            <Icon name="edit" size={18} />
+          </span>
+          <span className="option-main">
+            <span className="option-label">Needs signatures</span>
+            <span className="option-sub num">
+              {formatSats(p.amountSat)} sats{p.to ? ` to ${p.to.length > 24 ? `${p.to.slice(0, 12)}…${p.to.slice(-6)}` : p.to}` : ""}
+            </span>
+          </span>
+          <Icon name="chevron" size={16} />
+        </button>
+      ))}
+    </>
+  );
+}
+
+/** Vault options: how many keys it takes, the keys (with labels), and the way to export. */
+export function VaultKeys({ account }: { account: string }) {
+  const { details, error, reload } = useVault(account);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [label, setLabel] = useState("");
+  const [verify, setVerify] = useState<string | null>(null);
+  const notify = useWallet((s) => s.notify);
+  const open = useWallet((s) => s.open);
+
   if (error) return <p className="field-error">{error}</p>;
-  if (!details) return null;
+  if (!details) return <p className="empty">Loading…</p>;
 
   const saveLabel = async (xpub: string) => {
     try {
@@ -304,25 +328,15 @@ export function VaultPanel({ account }: { account: string }) {
 
   return (
     <>
-      {proposals.length > 0 && (
-        <>
-          <p className="group-label">Waiting for signatures</p>
-          <div className="group">
-            {proposals.map((p) => (
-              <button key={p.id} className="cell" onClick={() => open({ name: "proposal", id: p.id })}>
-                <span className="grow">
-                  {formatSats(p.amountSat)} sats{p.to ? ` to ${p.to.length > 24 ? `${p.to.slice(0, 12)}…${p.to.slice(-6)}` : p.to}` : ""}
-                  <span className="key-meta">Saved {new Date(p.updatedAt * 1000).toLocaleDateString()}</span>
-                </span>
-                <Icon name="chevron" size={16} />
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-
-      <p className="group-label">
-        Keys · {details.threshold} of {details.total} to spend
+      <div className="quorum" role="img" aria-label={`Any ${details.threshold} of the ${details.total} keys sign a payment`}>
+        {details.keys.map((k, i) => (
+          <span key={k.fingerprint} className={i < details.threshold ? "on" : ""}>
+            <Icon name="key" size={22} />
+          </span>
+        ))}
+      </div>
+      <p className="quorum-title">
+        {details.threshold} of {details.total} to spend
       </p>
       <div className="group">
         {details.keys.map((k) => {
@@ -367,8 +381,8 @@ export function VaultPanel({ account }: { account: string }) {
         })}
       </div>
       <p className="group-note">{details.script}. Tap the eye to check a vault address on that device.</p>
-      <button className="btn block" style={{ marginBottom: 22 }} onClick={() => open({ name: "vault-export", account })}>
-        <Icon name="up" size={16} /> Export vault (file or QR)
+      <button className="btn block" onClick={() => open({ name: "vault-export", account })}>
+        <Icon name="export" size={16} /> Export vault
       </button>
     </>
   );

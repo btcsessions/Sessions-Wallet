@@ -5002,3 +5002,478 @@ button {
   text-align: left;
   cursor: pointer;
 }
+
+/* ───────── Account screen: balance, actions, activity; the rest in options ───────── */
+
+.acct-pill-row {
+  display: flex;
+  justify-content: center;
+  margin: 2px 0 4px;
+}
+
+.acct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 0 14px 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+button.acct-pill {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.acct-pill-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.acct-pill .soft {
+  display: inline-grid;
+  color: var(--label-2);
+  font-weight: 600;
+}
+
+.acct-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acct-pill.offline {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.acct-balance {
+  padding: 14px 0 4px;
+}
+
+.acct-balance .big-stat {
+  white-space: nowrap;
+  font-size: clamp(26px, min(11vw, calc(110vw / var(--len, 9))), 46px);
+}
+
+[data-skin="sessions"] .acct-balance .big-stat {
+  font-size: clamp(34px, min(17vw, calc(150vw / var(--len, 9))), 68px);
+  line-height: 0.9;
+}
+
+.acct-balance .balance-unit {
+  font-size: 18px;
+}
+
+.acct-balance .balance-sub {
+  margin-top: 8px;
+}
+
+.three-actions.acct-actions {
+  height: auto;
+  margin: 18px 0 12px;
+  gap: 8px;
+}
+
+.acct-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 6px 0 12px;
+  margin: 0 0 12px;
+  border-radius: var(--r-control);
+  background: var(--fill);
+  color: var(--label);
+  text-align: left;
+}
+
+.acct-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.acct-row-text.mono {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.acct-row .icon-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.acct-row .option-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.acct-row > .option-chevron {
+  margin-right: 8px;
+}
+
+/* One line for something that needs attention; it only shows while it does. */
+.acct-alert {
+  display: block;
+  width: 100%;
+  margin: 0 0 12px;
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent);
+  color: var(--label);
+  font-size: 14px;
+  text-align: left;
+}
+
+.acct-alert.quiet {
+  background: var(--fill);
+  box-shadow: none;
+}
+
+.acct-alert-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 4px 0 12px;
+}
+
+.acct-alert-line > svg:first-child {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.acct-alert-line strong,
+.acct-alert-line .grow {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.acct-alert-line small {
+  display: block;
+  font-weight: 400;
+}
+
+.acct-alert-line .icon-button {
+  flex: none;
+  width: 40px;
+  height: 44px;
+  color: var(--label-2);
+}
+
+.acct-alert.quiet .acct-alert-line {
+  padding-right: 12px;
+}
+
+.acct-alert-more {
+  padding: 0 12px 10px;
+  line-height: 1.4;
+  color: var(--label-2);
+}
+
+.acct-alert-more small {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.acct-alert-more .text-button {
+  display: block;
+  padding: 8px 0 2px;
+}
+
+button.acct-alert.tappable {
+  display: flex;
+  min-height: 60px;
+  padding: 8px 12px;
+  gap: 12px;
+  cursor: pointer;
+}
+
+button.acct-alert.tappable > svg:last-child {
+  flex: none;
+  color: var(--accent-ink);
+}
+
+.group-label.acct-activity-label {
+  margin-top: 20px;
+}
+
+/* ───────── Options panel ───────── */
+
+.options-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: 60;
+  animation: fade 0.2s ease;
+}
+
+.options-panel.sheet {
+  z-index: 61;
+  max-height: min(86dvh, calc(100dvh - var(--safe-top) - 72px));
+  border-top: 1px solid var(--separator);
+}
+
+@media (min-width: 720px) {
+  .options-panel.sheet {
+    width: min(460px, calc(100vw - 48px));
+    max-height: min(680px, calc(100dvh - 96px));
+    border: 1px solid var(--separator);
+  }
+}
+
+.options-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 0 6px 0 20px;
+}
+
+.options-header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.options-header .icon-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.options-header .icon-button:first-child {
+  margin-left: -14px;
+}
+
+.options-header .options-close {
+  color: var(--label-2);
+}
+
+.options-body {
+  overflow-y: auto;
+  padding: 0 var(--gutter) calc(var(--safe-bottom) + 24px);
+  -webkit-overflow-scrolling: touch;
+}
+
+.option-group {
+  margin: 0 0 14px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+.option-group > * + * {
+  border-top: 1px solid var(--separator);
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px 14px 8px 12px;
+  color: var(--label);
+  text-align: left;
+  cursor: pointer;
+}
+
+.option-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.option-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--fill);
+  color: var(--label);
+}
+
+.option-icon.tone-accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+
+.option-icon.tone-electro {
+  background: color-mix(in srgb, var(--blue) 16%, transparent);
+  color: var(--blue);
+}
+
+.option-icon.tone-violet {
+  background: rgba(139, 92, 246, 0.16);
+  color: #6d3fd6;
+}
+
+:root[data-mode="dark"] .option-icon.tone-violet {
+  color: #b38cff;
+}
+
+.option-icon.tone-danger {
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+  color: var(--red);
+}
+
+.option-icon.tone-solid {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.option-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.option-label {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.option-sub {
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.option-row.danger .option-label {
+  color: var(--red);
+}
+
+.option-value {
+  display: inline-grid;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--label-2);
+}
+
+.option-chevron {
+  flex: none;
+  display: grid;
+  color: var(--label-3);
+}
+
+.toggle {
+  flex: none;
+  position: relative;
+  width: 46px;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--fill-strong);
+  transition: background 0.2s ease;
+}
+
+.toggle span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+
+.toggle.on {
+  background: var(--accent);
+}
+
+.toggle.on span {
+  transform: translateX(18px);
+  background: var(--on-accent);
+}
+
+.options-panel .group.option-nested {
+  margin: 0 12px 10px;
+  background: var(--card);
+}
+
+.option-note {
+  margin: 0 4px 14px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--label-2);
+}
+
+.option-block > .option-note {
+  margin: 0 14px 12px;
+}
+
+.option-note.field-error {
+  color: var(--red);
+}
+
+/* A vault's keys: filled ones are how many it takes to spend. */
+.quorum {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin: 8px 0 14px;
+}
+
+.quorum span {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--label-3);
+  box-shadow: inset 0 0 0 2px var(--label-3);
+}
+
+.quorum span.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.quorum-title {
+  margin: 0 0 18px;
+  text-align: center;
+  font-family: var(--font-title);
+  font-size: 30px;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .toggle span {
+    transition: none;
+  }
+}

@@ -1,6 +1,11 @@
 // A small set of SF Symbols–style line icons, drawn on a 24px grid.
 
 const paths: Record<string, string> = {
+  // Two sliders: an account's options.
+  sliders: "M4 7h9M19 7h1M4 17h1M11 17h9M13.4 7a2.6 2.6 0 1 0 5.2 0 2.6 2.6 0 1 0-5.2 0M5.4 17a2.6 2.6 0 1 0 5.2 0 2.6 2.6 0 1 0-5.2 0",
+  home: "M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1v-8Z",
+  hash: "M5 9h14M5 15h14M10 4 8 20M16 4l-2 16",
+  export: "M12 15V4m-4 4 4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5",
   up: "M7 17 17 7M8 7h9v9",
   down: "M17 7 7 17M16 17H7V8",
   swap: "M4 8h14l-4-4M20 16H6l4 4",
