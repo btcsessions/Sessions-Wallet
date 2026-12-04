@@ -33,11 +33,13 @@ export type SheetName =
   | { name: "vault-export"; account: string }
   | { name: "proposal"; id: string }
   // Spend: the Bitrefill shop (optionally straight to one product), and saved cards.
-  | { name: "bitrefill"; product?: string }
+  | { name: "bitrefill"; product?: string; category?: string }
   | { name: "cards" }
   | { name: "bitrefill-orders" }
   | { name: "card"; id: string }
-  | { name: "card-edit"; id?: string };
+  | { name: "card-edit"; id?: string }
+  | { name: "btcmap" }
+  | { name: "btcmap-place"; id: number };
 
 interface Toast {
   kind: "ok" | "error";

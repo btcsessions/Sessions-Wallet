@@ -3,6 +3,7 @@ mod backup;
 mod backup_check;
 mod biometric;
 mod bitbox;
+mod btcmap;
 mod commands;
 mod config;
 mod jade;
@@ -181,6 +182,12 @@ pub fn run() {
             spend::card_read_barcode,
             spend::card_open_link,
             spend::spend_diagnostics,
+            btcmap::btcmap_status,
+            btcmap::btcmap_sync,
+            btcmap::btcmap_near,
+            btcmap::btcmap_place,
+            btcmap::btcmap_open,
+            btcmap::btcmap_forget,
             commands::status,
             commands::private_open,
             commands::private_close,

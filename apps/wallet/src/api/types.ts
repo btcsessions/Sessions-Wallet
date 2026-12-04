@@ -958,3 +958,62 @@ export interface OrderCheck {
   cards: GiftCard[];
   progress: "waiting" | "paid" | "delivered" | "onHold" | "failed";
 }
+
+// BTC Map: places that take bitcoin (Spend screen).
+
+export type BtcKind = "food" | "groceries" | "shops" | "services" | "atm" | "stay";
+
+export interface BtcMapStatus {
+  /** How many places are saved on this device (0: not downloaded yet). */
+  places: number;
+  /** When the list was last brought up to date (Unix seconds). */
+  syncedAt: number;
+}
+
+/** A place with how far it is, and in which direction, from the point asked about. */
+export interface BtcPlace {
+  id: number;
+  name: string;
+  icon: string;
+  kind: BtcKind;
+  lat: number;
+  lon: number;
+  distanceM: number;
+  /** Degrees clockwise from north. */
+  bearing: number;
+  /** The day someone last confirmed it takes bitcoin (`2025-12-04`). */
+  verified: string | null;
+  /** Confirmed within the last year. */
+  fresh: boolean;
+}
+
+export interface BtcNearby {
+  /** How many of the kind asked for are within the distance. */
+  total: number;
+  /** How many of every kind are within the distance. */
+  kinds: Partial<Record<BtcKind, number>>;
+  /** The closest ones, closest first. */
+  places: BtcPlace[];
+}
+
+export interface BtcPlaceDetails {
+  id: number;
+  name: string;
+  icon: string;
+  kind: BtcKind;
+  lat: number;
+  lon: number;
+  address: string | null;
+  /** Opening hours as OpenStreetMap writes them. */
+  hours: string | null;
+  phone: string | null;
+  website: string | null;
+  description: string | null;
+  verified: string | null;
+  fresh: boolean;
+  /** The place needs its own app to pay. */
+  needsApp: string | null;
+  lightning: boolean;
+  onchain: boolean;
+  contactless: boolean;
+}

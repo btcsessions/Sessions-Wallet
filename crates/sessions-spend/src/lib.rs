@@ -4,6 +4,8 @@
 //! * [`mcp`] is the transport: one tool call per HTTPS request.
 //! * [`oauth`] is "Sign in with Bitrefill" (authorisation code with PKCE).
 //! * [`bitrefill`] turns the server's answers into products, orders and cards.
+//! * [`btcmap`] is BTC Map: the list of places that take bitcoin, kept and
+//!   searched on the device.
 //! * [`cards`] is the saved cards: sealed one by one, so they can sit on disk
 //!   and travel in the wallet backup without being readable there.
 //!
@@ -13,6 +15,7 @@
 
 pub mod barcode;
 pub mod bitrefill;
+pub mod btcmap;
 pub mod cards;
 pub mod mcp;
 pub mod oauth;

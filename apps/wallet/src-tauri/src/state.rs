@@ -158,6 +158,8 @@ pub struct AppState {
     pub nwc_saver: std::sync::OnceLock<Arc<dyn sessions_nwc::ConnectionStore>>,
     /// The Spend screen: Bitrefill sign-in and requests (see `spend`).
     pub spend: crate::spend::Spend,
+    /// BTC Map on the Spend screen: the list of places and requests (see `btcmap`).
+    pub btcmap: crate::btcmap::BtcMap,
 }
 
 impl AppState {
@@ -187,6 +189,7 @@ impl AppState {
             screen_locked: std::sync::atomic::AtomicBool::new(false),
             nwc_saver: std::sync::OnceLock::new(),
             spend: Default::default(),
+            btcmap: Default::default(),
         }
     }
 

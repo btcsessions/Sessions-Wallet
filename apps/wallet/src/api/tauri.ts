@@ -255,4 +255,10 @@ export const tauriApi: WalletApi = {
   cardOpenLink: (id, detail) => invoke("card_open_link", { id, detail: detail ?? null }),
   spendDiagnostics: () => invoke("spend_diagnostics"),
   onSpendSignedIn: (cb) => listen<{ ok: boolean; error: string | null }>("spend://signed-in", (e) => cb(e.payload)),
+  btcmapStatus: () => invoke("btcmap_status"),
+  btcmapSync: (force) => invoke("btcmap_sync", { force }),
+  btcmapNear: (q) => invoke("btcmap_near", { lat: q.lat, lon: q.lon, radiusKm: q.radiusKm, kind: q.kind, limit: q.limit ?? null }),
+  btcmapPlace: (id) => invoke("btcmap_place", { id }),
+  btcmapOpen: (id, what) => invoke("btcmap_open", { id, what }),
+  btcmapForget: () => invoke("btcmap_forget"),
 };

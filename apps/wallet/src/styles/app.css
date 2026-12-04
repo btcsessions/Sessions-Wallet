@@ -3724,3 +3724,522 @@ button {
   font-size: 13px;
   color: var(--label-2);
 }
+
+/* ───────── BTC Map (Spend) ───────── */
+
+/* Places as dots on rings around you: no map behind it. */
+.radar {
+  --radar-bg: color-mix(in srgb, var(--label) 6%, var(--card));
+  position: relative;
+  flex: none;
+  border-radius: 50%;
+  background: var(--radar-bg);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  overflow: hidden;
+}
+
+.radar-line {
+  position: absolute;
+  background: var(--separator);
+  opacity: 0.45;
+}
+
+.radar-ring {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid var(--separator);
+}
+
+.radar-label {
+  position: absolute;
+  padding: 0 4px;
+  background: var(--radar-bg);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--label-2);
+}
+
+.radar-hit {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -18px 0 0 -18px;
+}
+
+.radar-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.radar-dot.nearest {
+  width: 13px;
+  height: 13px;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.radar-you {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  background: #7ed3f2;
+  border: 3px solid var(--card);
+  box-shadow: 0 0 0 7px rgba(126, 211, 242, 0.2);
+}
+
+/* A kind of place: its icon in a soft round of its own colour. */
+.btc-kind {
+  --k: var(--label-2);
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--k) 18%, transparent);
+  color: var(--k);
+}
+
+.btc-kind.food {
+  --k: #f7931a;
+}
+.btc-kind.groceries {
+  --k: #3ecf8e;
+}
+.btc-kind.shops {
+  --k: #6fb7ff;
+}
+.btc-kind.services {
+  --k: #b38cff;
+}
+.btc-kind.atm {
+  --k: #e0b23c;
+}
+.btc-kind.stay {
+  --k: #4fc3d9;
+}
+.btc-kind.more {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* The tile. */
+.btc-title {
+  justify-content: space-between;
+}
+
+.btc-title .grow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btc-tile {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding-right: 52px;
+}
+
+.btc-tile.small {
+  padding-right: 0;
+}
+
+.btc-tile.small .gift-go {
+  top: auto;
+  bottom: 16px;
+  left: 16px;
+  right: auto;
+  margin-top: 0;
+}
+
+.btc-tile-body {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  text-align: left;
+}
+
+.btc-tile-words {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.btc-tile-words .tile-foot {
+  margin-top: 6px;
+}
+
+.btc-tile-kinds {
+  display: flex;
+  margin-top: 12px;
+}
+
+.btc-tile-kinds .btc-kind {
+  width: 36px;
+  height: 36px;
+  background: color-mix(in srgb, var(--k) 18%, var(--card));
+  box-shadow: 0 0 0 3px var(--card);
+}
+
+.btc-tile-kinds .btc-kind + .btc-kind {
+  margin-left: -6px;
+}
+
+/* First open. */
+.btc-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 4px;
+}
+
+.btc-setup h2 {
+  margin: 22px 0 0;
+  font-size: 26px;
+  line-height: 1.1;
+  text-align: center;
+}
+
+[data-skin="sessions"] .btc-setup h2 {
+  font-family: var(--font-number);
+  font-weight: 400;
+  font-size: 42px;
+  line-height: 0.95;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+.btc-points {
+  align-self: stretch;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 22px 0 20px;
+}
+
+.btc-points > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px;
+  border-radius: var(--r-tile);
+  background: var(--fill);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.btc-points > div:nth-child(1) svg {
+  color: var(--green);
+}
+.btc-points > div:nth-child(2) svg {
+  color: #4fc3d9;
+}
+.btc-points > div:nth-child(3) svg {
+  color: var(--accent);
+}
+
+.btc-setup-actions {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.btc-setup .notice {
+  align-self: stretch;
+}
+
+/* Near you. */
+.chip-count {
+  margin-left: 6px;
+  font-weight: 600;
+  opacity: 0.6;
+}
+
+.btc-radar-panel {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  margin-bottom: 10px;
+  border-radius: var(--r-tile);
+  background: var(--fill);
+}
+
+.btc-where,
+.btc-again {
+  position: absolute;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-ink, var(--accent));
+}
+
+.btc-where {
+  left: 4px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btc-again {
+  right: 4px;
+}
+
+.btc-list {
+  margin-top: 12px;
+}
+
+.btc-list .row {
+  width: 100%;
+  text-align: left;
+}
+
+.btc-list .btc-kind {
+  width: 38px;
+  height: 38px;
+}
+
+.btc-fresh {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #e0b23c;
+}
+
+.btc-fresh.yes {
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.btc-distance {
+  flex: none;
+  min-width: 56px;
+  text-align: right;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.btc-legend {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.btc-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btc-none {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 18px 16px;
+  border-radius: var(--r-tile);
+  border: 1px dashed var(--separator);
+  text-align: center;
+}
+
+.btc-none strong {
+  font-size: 17px;
+}
+
+[data-skin="sessions"] .btc-none strong {
+  font-family: var(--font-number);
+  font-weight: 400;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+.btc-none span {
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.btc-fallback .group-label {
+  margin-top: 20px;
+}
+
+.btc-fallback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.btc-fallback-head > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btc-gifts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.btc-gifts button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 14px;
+  border-radius: var(--r-tile);
+  background: var(--fill);
+  text-align: left;
+}
+
+.btc-gift-swatch {
+  flex: none;
+  width: 22px;
+  height: 15px;
+  border-radius: 3px;
+}
+
+.btc-gift-name {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One place: a card in its kind's colour, like a gift card. */
+.btc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  min-height: 150px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: var(--shop, #4a4f63);
+  color: #fff;
+  overflow: hidden;
+}
+
+.btc-card-mark {
+  position: absolute;
+  right: -22px;
+  top: -34px;
+  color: rgba(255, 255, 255, 0.13);
+}
+
+.btc-checked {
+  position: relative;
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  background: rgba(13, 16, 28, 0.55);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.btc-checked svg {
+  color: #ffc46b;
+}
+
+.btc-checked.yes svg {
+  color: #6fe0a8;
+}
+
+.btc-card-foot {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.btc-card-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.btc-card-name strong {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.btc-card-distance {
+  flex: none;
+  font-family: var(--font-number);
+  font-size: 36px;
+  line-height: 0.9;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.btc-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.btc-actions .btn {
+  min-height: 56px;
+}
+
+.btc-quick {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.btc-quick button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.btc-quick button:disabled {
+  opacity: 0.35;
+}
+
+.btc-quick .btc-kind {
+  width: 52px;
+  height: 52px;
+}

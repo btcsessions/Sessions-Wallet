@@ -3,6 +3,7 @@ import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordi
 import { useEffect } from "react";
 import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
+import { BtcMapModule } from "./modules/BtcMapModule";
 import type { ModuleProps } from "./modules/catalog";
 import { buzz } from "./components/SuccessCheck";
 import type { GiftCard, SpendOrder } from "./api/types";
@@ -206,7 +207,7 @@ function BitrefillModule({ module }: ModuleProps) {
   );
 }
 
-const COMPONENTS: Record<string, TileDef["component"]> = { cards: CardsModule, bitrefill: BitrefillModule };
+const COMPONENTS: Record<string, TileDef["component"]> = { cards: CardsModule, bitrefill: BitrefillModule, btcmap: BtcMapModule };
 
 function tileDef(id: string): TileDef | undefined {
   const m = SPEND_MODULES.find((x) => x.id === id);
@@ -274,7 +275,7 @@ export function Spend() {
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
-          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill or My cards back.
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill, My cards or BTC Map back.
         </p>
       )}
     </main>

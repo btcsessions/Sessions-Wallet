@@ -59,6 +59,10 @@ import type {
   NwcConnection,
   NwcNew,
   SpendView,
+  BtcKind,
+  BtcMapStatus,
+  BtcNearby,
+  BtcPlaceDetails,
   SpendOrder,
   GiftSearch,
   GiftSearchQuery,
@@ -439,6 +443,19 @@ export interface WalletApi {
   spendDiagnostics(): Promise<string>;
   /** `spend://signed-in`: the browser came back (computers). Returns an unsubscribe. */
   onSpendSignedIn(cb: (r: { ok: boolean; error: string | null }) => void): Promise<() => void>;
+
+  // BTC Map: places that take bitcoin. The list lives on the device.
+  btcmapStatus(): Promise<BtcMapStatus>;
+  /** Bring the list up to date if it's due (once a day); `force` asks now (at most every ten minutes). */
+  btcmapSync(force: boolean): Promise<BtcMapStatus>;
+  /** The places around a point, from the list on the device: nothing is sent anywhere. */
+  btcmapNear(q: { lat: number; lon: number; radiusKm: number | null; kind: BtcKind | null; limit?: number }): Promise<BtcNearby>;
+  /** One place's details, from BTC Map (it sees which place, not where the user is). */
+  btcmapPlace(id: number): Promise<BtcPlaceDetails>;
+  /** Open a place's directions, website, phone number, payment app or BTC Map page outside the wallet. */
+  btcmapOpen(id: number, what: "directions" | "website" | "call" | "app" | "page"): Promise<void>;
+  /** Remove the list from this device. */
+  btcmapForget(): Promise<BtcMapStatus>;
 }
 
 declare const __APP_BUILD__: boolean;

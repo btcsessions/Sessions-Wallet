@@ -37,6 +37,8 @@ import { useWallet } from "./state/store";
 import { useSpend } from "./state/spend";
 import { Spend, SpendTabs } from "./Spend";
 import { BitrefillSheet } from "./sheets/BitrefillSheet";
+import { BtcMapSheet, BtcPlaceSheet } from "./sheets/BtcMapSheet";
+import { useBtcMap } from "./state/btcmap";
 import { CardEditSheet, CardSheet, CardsSheet, PastOrdersSheet } from "./sheets/CardsSheet";
 
 function ActiveSheet() {
@@ -89,7 +91,7 @@ function ActiveSheet() {
     case "ecash-token":
       return <EcashTokenSheet account={sheet.account} />;
     case "bitrefill":
-      return <BitrefillSheet key={sheet.product ?? "shop"} product={sheet.product} />;
+      return <BitrefillSheet key={sheet.product ?? sheet.category ?? "shop"} product={sheet.product} category={sheet.category} />;
     case "cards":
       return <CardsSheet />;
     case "bitrefill-orders":
@@ -98,6 +100,10 @@ function ActiveSheet() {
       return <CardSheet key={sheet.id} id={sheet.id} />;
     case "card-edit":
       return <CardEditSheet key={sheet.id ?? "new"} id={sheet.id} />;
+    case "btcmap":
+      return <BtcMapSheet />;
+    case "btcmap-place":
+      return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
   }
 }
 
@@ -173,6 +179,7 @@ export function App() {
   useEffect(() => {
     if (status !== "unlocked") {
       useSpend.getState().clear();
+      useBtcMap.getState().clear();
       return;
     }
     if (spendOn) void useSpend.getState().refresh().catch(() => {});

@@ -5,6 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
+import type { BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -354,6 +355,34 @@ let mockDevices: import("./types").LinkedDevice[] = [{ id: "me", name: "Android 
 
 // --- Spend (pretend shop, pretend cards) -------------------------------------
 const spendListeners = new Set<(r: { ok: boolean; error: string | null }) => void>();
+// BTC Map, pretend: a handful of made-up places around downtown Calgary.
+let btcmapSynced = 0;
+const BTC_PLACES: { id: number; name: string; icon: string; kind: BtcKind; lat: number; lon: number; verified: string | null }[] = [
+  { id: 1, name: "Brew Lane Coffee", icon: "local_cafe", kind: "food", lat: 51.0469, lon: -114.0688, verified: "2026-11-12" },
+  { id: 2, name: "Night Market Tacos", icon: "restaurant", kind: "food", lat: 51.0431, lon: -114.0792, verified: "2026-10-02" },
+  { id: 3, name: "Corner Barber", icon: "content_cut", kind: "services", lat: 51.0372, lon: -114.0629, verified: "2026-07-01" },
+  { id: 4, name: "Harbour Hardware", icon: "hardware", kind: "shops", lat: 51.0551, lon: -114.0851, verified: "2024-03-19" },
+  { id: 5, name: "Riverside Bitcoin ATM", icon: "local_atm", kind: "atm", lat: 51.0452, lon: -114.0468, verified: "2026-11-01" },
+  { id: 6, name: "Sunday Makers Market", icon: "storefront", kind: "shops", lat: 51.0331, lon: -114.0905, verified: "2026-11-27" },
+  { id: 7, name: "Foothills Bitcoin ATM", icon: "local_atm", kind: "atm", lat: 51.0808, lon: -114.1302, verified: null },
+  { id: 8, name: "Bow Valley Guesthouse", icon: "hotel", kind: "stay", lat: 51.1784, lon: -115.5708, verified: "2026-05-20" },
+];
+
+function btcNear(lat: number, lon: number): BtcPlace[] {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  return BTC_PLACES.map((p) => {
+    const dp = rad(p.lat - lat);
+    const dl = rad(p.lon - lon);
+    const a = Math.sin(dp / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(p.lat)) * Math.sin(dl / 2) ** 2;
+    const distanceM = Math.round(2 * 6_371_008.8 * Math.asin(Math.min(1, Math.sqrt(a))));
+    const y = Math.sin(dl) * Math.cos(rad(p.lat));
+    const x = Math.cos(rad(lat)) * Math.sin(rad(p.lat)) - Math.sin(rad(lat)) * Math.cos(rad(p.lat)) * Math.cos(dl);
+    const bearing = Math.round(((Math.atan2(y, x) * 180) / Math.PI + 360) % 360) % 360;
+    const fresh = !!p.verified && Date.now() - Date.parse(p.verified) < 365 * 86_400_000;
+    return { ...p, distanceM, bearing, fresh };
+  }).sort((a, b) => a.distanceM - b.distanceM);
+}
+
 let spendSignedIn = false;
 let spendOrders: SpendOrder[] = [];
 const spendChecks = new Map<string, number>();
@@ -1652,5 +1681,47 @@ export const mockApi: WalletApi = {
   async onSpendSignedIn(cb) {
     spendListeners.add(cb);
     return () => spendListeners.delete(cb);
+  },
+  async btcmapStatus(): Promise<BtcMapStatus> {
+    return { places: btcmapSynced ? BTC_PLACES.length : 0, syncedAt: btcmapSynced };
+  },
+  async btcmapSync() {
+    if (!btcmapSynced) await sleep(900);
+    btcmapSynced = btcmapSynced || now();
+    return { places: BTC_PLACES.length, syncedAt: btcmapSynced };
+  },
+  async btcmapNear(q) {
+    if (!btcmapSynced) return { total: 0, kinds: {}, places: [] };
+    const within = btcNear(q.lat, q.lon).filter((p) => q.radiusKm === null || p.distanceM <= q.radiusKm * 1000);
+    const kinds: Partial<Record<BtcKind, number>> = {};
+    for (const p of within) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1;
+    const wanted = within.filter((p) => !q.kind || p.kind === q.kind);
+    return { total: wanted.length, kinds, places: wanted.slice(0, q.limit ?? 60) };
+  },
+  async btcmapPlace(id): Promise<BtcPlaceDetails> {
+    await sleep(350);
+    const p = BTC_PLACES.find((x) => x.id === id);
+    if (!p) throw "BTC Map no longer lists this place";
+    const fresh = !!p.verified && Date.now() - Date.parse(p.verified) < 365 * 86_400_000;
+    return {
+      ...p,
+      fresh,
+      address: id === 7 ? null : "214 Brew Lane, Calgary",
+      hours: id === 7 ? null : "Mo-Sa 07:00-18:00",
+      phone: id % 2 ? "+1 403 555 0142" : null,
+      website: id % 3 ? "https://example.com" : null,
+      description: null,
+      needsApp: null,
+      lightning: p.kind !== "atm",
+      onchain: id % 2 === 0,
+      contactless: id === 1,
+    };
+  },
+  async btcmapOpen() {
+    await sleep(100);
+  },
+  async btcmapForget() {
+    btcmapSynced = 0;
+    return { places: 0, syncedAt: 0 };
   },
 };

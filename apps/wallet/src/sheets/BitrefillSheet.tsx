@@ -50,11 +50,11 @@ function SignIn() {
   );
 }
 
-function Shop({ onPick }: { onPick: (p: GiftProduct) => void }) {
+function Shop({ onPick, startIn }: { onPick: (p: GiftProduct) => void; startIn?: string }) {
   const { country, setCountry } = useSpend();
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<string | null>(null);
+  const [category, setCategory] = useState<string | null>(startIn ?? null);
   const [result, setResult] = useState<GiftSearch | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -353,7 +353,7 @@ function Product({ id, name }: { id: string; name?: string }) {
   );
 }
 
-export function BitrefillSheet({ product }: { product?: string }) {
+export function BitrefillSheet({ product, category }: { product?: string; category?: string }) {
   const signedIn = useSpend((s) => s.view?.signedIn ?? false);
   const loaded = useSpend((s) => s.view !== null);
   const [picked, setPicked] = useState<{ id: string; name?: string } | null>(product ? { id: product } : null);
@@ -382,7 +382,7 @@ export function BitrefillSheet({ product }: { product?: string }) {
       ) : picked ? (
         <Product key={picked.id} id={picked.id} name={picked.name} />
       ) : (
-        <Shop onPick={(p) => setPicked({ id: p.id, name: p.name })} />
+        <Shop onPick={(p) => setPicked({ id: p.id, name: p.name })} startIn={category} />
       )}
     </Sheet>
   );
