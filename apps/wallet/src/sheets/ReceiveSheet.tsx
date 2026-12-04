@@ -11,6 +11,7 @@ import { useWallet } from "../state/store";
 import { Icon } from "../components/Icon";
 import { activeAccounts } from "../modules/AccountModule";
 import { MintPicker, SpeedSwitch, usePrivateHub, type Speed } from "../components/PrivateLightning";
+import { usePrivateOffered } from "../state/ecash";
 
 /**
  * Methods to offer for an account, best first. Spark addresses only work
@@ -80,7 +81,8 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
   // Private (Advanced): the payer pays the ecash mint; the sats move on to this account.
   const [speed, setSpeed] = useState<Speed>("fast");
   const hub = usePrivateHub();
-  const canPrivate = advanced && method === "bolt11" && !!account && account.rail !== "ecash";
+  const privateOffered = usePrivateOffered();
+  const canPrivate = advanced && privateOffered && method === "bolt11" && !!account && account.rail !== "ecash";
   const isPrivate = canPrivate && speed === "private";
   const hubId = isPrivate ? hub?.id : undefined;
   const amountStep = !ready && (NEEDS_AMOUNT.includes(method) || swap);

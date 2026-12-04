@@ -409,6 +409,12 @@ function shopItem(id: string) {
   return p;
 }
 
+/** As `config::ecash_in_use`: is this ecash account switched on? */
+function mockEcashInUse(id: string): boolean {
+  const p = (mockPrefs as { privacy?: { ecashOff?: boolean; pausedMints?: string[] } }).privacy;
+  return !p?.ecashOff && !(p?.pausedMints ?? []).includes(id);
+}
+
 export const mockApi: WalletApi = {
   isMock: true,
   async status() {
@@ -566,7 +572,7 @@ export const mockApi: WalletApi = {
   },
 
   async accounts() {
-    return structuredClone(accounts);
+    return structuredClone(accounts.filter((a) => a.rail !== "ecash" || mockEcashInUse(a.id)));
   },
   async privateOpen(pin) {
     await sleep(500);
@@ -1027,6 +1033,17 @@ export const mockApi: WalletApi = {
     await sleep(500);
     mockLnAddress = { address: `${username.toLowerCase()}@breez.tips`, username: username.toLowerCase(), lnurl: "lnurl1dp68gurn8ghj7ctsdyhxgetkd9h8vmmfvdjjuer9wchxvef0wejk" };
     return mockLnAddress;
+  },
+  async ecashMints() {
+    return accounts
+      .filter((a) => a.rail === "ecash")
+      .map((a) => ({
+        id: a.id,
+        name: a.name,
+        mintUrl: a.custody.type === "mint" ? a.custody.url : "",
+        active: mockEcashInUse(a.id),
+        balanceSat: a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut,
+      }));
   },
   async ecashContact() {
     const down = typeof location !== "undefined" && /[?&]mintdown=1/.test(location.search);

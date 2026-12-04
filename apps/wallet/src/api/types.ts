@@ -257,6 +257,17 @@ export interface MintContact {
   error: string | null;
 }
 
+/** One ecash account, for Settings → Ecash (switched-off ones included). */
+export interface EcashMint {
+  id: string;
+  name: string;
+  mintUrl: string;
+  /** In the wallet and talking to its mint; false while ecash is off or this mint is paused. */
+  active: boolean;
+  /** What it holds, as this device last knew. */
+  balanceSat: number;
+}
+
 export interface SpendingHealth {
   /** Unix seconds of the last sync. */
   lastSyncedAt: number | null;

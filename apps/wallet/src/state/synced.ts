@@ -54,8 +54,13 @@ export interface Synced {
   checkins: CheckinPrefs;
   /** Per hardware account: unix seconds a receive address was last confirmed on the device itself. */
   verified: Record<string, number>;
-  /** Private Lightning: the ecash account payments hop through. */
-  privacy: { hub: string | null };
+  /**
+   * Ecash and private Lightning. `hub`: the ecash account private payments
+   * hop through. `ecashOff`: ecash is switched off on every linked device.
+   * `pausedMints`: ecash accounts (ids) switched off one at a time. The
+   * native side reads the last two (`config::ecash_in_use`).
+   */
+  privacy: { hub: string | null; ecashOff?: boolean; pausedMints?: string[] };
 }
 
 export const SYNCED_DEFAULTS: Synced = {

@@ -3,6 +3,7 @@ import { Sheet } from "../components/ui";
 import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
 import { useSpend } from "../state/spend";
+import { useEcashOff } from "../state/ecash";
 import { ModeSwitch } from "../components/ModeSwitch";
 
 const PRIVATE_MODULES = new Set(["balance", "pay-receive", "activity", "hardware", "watch", "move", "price", "fees"]);
@@ -15,6 +16,7 @@ export function GallerySheet() {
   const inPrivate = useWallet((s) => s.privateOpen);
   const spendOn = useSpend((s) => s.enabled);
   const setSpendOn = useSpend((s) => s.setEnabled);
+  const ecashOff = useEcashOff();
 
   return (
     <Sheet title="Add a module">
@@ -48,7 +50,7 @@ export function GallerySheet() {
         </section>
       )}
       {SECTIONS.map((section) => {
-        const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced));
+        const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced) && !(d.type === "ecash" && ecashOff));
         if (!items.length) return null;
         return (
           <section className="gallery-section" key={section.id}>

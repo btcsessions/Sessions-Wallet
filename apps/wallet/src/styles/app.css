@@ -4989,3 +4989,16 @@ button {
 .art-cards .fr-mini {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
+
+/* Settings → Ecash: a mint's name and status open its account. */
+.mint-open {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

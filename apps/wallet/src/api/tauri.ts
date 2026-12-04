@@ -116,6 +116,7 @@ export const tauriApi: WalletApi = {
   claimEcashQuote: (account, quoteId) => invoke("claim_ecash_quote", { account, quoteId }),
   checkEcashMint: (account) => invoke("check_ecash_mint", { account }),
   ecashContact: () => invoke("ecash_contact"),
+  ecashMints: () => invoke("ecash_mints"),
   prepareSpendingRecovery: (account, address, feeRateSatVb) => invoke("prepare_spending_recovery", { account, address, feeRateSatVb }),
   recoverSpending: (account) => invoke("recover_spending", { account }),
   listUtxos: (account) => invoke("list_utxos", { account }),

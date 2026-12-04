@@ -2,6 +2,7 @@ import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, us
 import { ChainWarning } from "./components/NodeConnection";
 import { SpendingWarning } from "./components/SpendingHealth";
 import { EcashWarning } from "./components/EcashContact";
+import { useHiddenModule } from "./state/ecash";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
@@ -119,6 +120,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   const { layout, editing, setEditing, reorder, open, sync, syncing, isMock, unavailable, accounts, notify } = useWallet();
   const hideBalances = useWallet((s) => s.hideBalances);
   const inPrivate = useWallet((s) => s.privateOpen);
+  const hiddenModule = useHiddenModule();
   const leavePrivate = useWallet((s) => s.leavePrivate);
   // Private accounts left in the background go back out of sight.
   useEffect(() => {
@@ -184,7 +186,9 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   }, [loading]);
 
   if (!layout) return null;
+  // Every card, hidden ones included: reordering must not drop them.
   const ids = layout.modules.map((m) => m.id);
+  const shown = inPrivate ? layout.modules : layout.modules.filter((m) => !hiddenModule(m.id));
 
   const onDragEnd = (e: DragEndEvent) => {
     if (!e.over || e.active.id === e.over.id) return;
@@ -286,9 +290,9 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
       {!editing && !inPrivate && <CheckinReminder />}
 
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => navigator.vibrate?.(8)} onDragEnd={onDragEnd}>
-        <SortableContext items={ids} strategy={rectSortingStrategy}>
+        <SortableContext items={shown.map((m) => m.id)} strategy={rectSortingStrategy}>
           <div className="grid">
-            {layout.modules.map((m) => (
+            {shown.map((m) => (
               <Tile key={m.id} module={m} editing={editing} />
             ))}
             {editing && (
@@ -301,7 +305,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
         </SortableContext>
       </DndContext>
 
-      {!editing && !inPrivate && layout.modules.length <= 3 && (
+      {!editing && !inPrivate && shown.length <= 3 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
           Want more? {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add savings, a vault, hardware wallets, ecash and more.
         </p>

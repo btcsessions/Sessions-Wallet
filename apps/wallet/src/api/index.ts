@@ -30,6 +30,7 @@ import type {
   Deposit,
   SpendingHealth,
   MintContact,
+  EcashMint,
   RecoveryQuote,
   ClaimResult,
   Method,
@@ -278,6 +279,8 @@ export interface WalletApi {
   checkEcashMint(account: string): Promise<number>;
   /** Ecash accounts and whether their mint answered lately (no requests made). */
   ecashContact(): Promise<Record<string, MintContact>>;
+  /** Every ecash account, switched-off ones included. Reads this device only. */
+  ecashMints(): Promise<EcashMint[]>;
   /** Price recovering Spending's recoverable funds to an on-chain address. */
   prepareSpendingRecovery(account: string, address: string, feeRateSatVb: number): Promise<RecoveryQuote>;
   /** Recover what was priced; returns the txids. */

@@ -181,6 +181,22 @@ impl AccountSpec {
     }
 }
 
+/// Is this ecash account in use? Ecash can be switched off as a whole
+/// (`prefs.privacy.ecashOff`) or one mint paused (`prefs.privacy.pausedMints`,
+/// account ids). Both travel between linked devices with the other
+/// preferences. They sit under `privacy` because versions before 0.1.68 keep
+/// that object whole when they save their own settings, where a new
+/// top-level key would be dropped.
+pub fn ecash_in_use(prefs: &serde_json::Value, id: &AccountId) -> bool {
+    let p = prefs.get("privacy");
+    if p.and_then(|p| p.get("ecashOff")).and_then(|v| v.as_bool()) == Some(true) {
+        return false;
+    }
+    !p.and_then(|p| p.get("pausedMints"))
+        .and_then(|v| v.as_array())
+        .is_some_and(|l| l.iter().any(|v| v.as_str() == Some(id.0.as_str())))
+}
+
 /// Trimmed account name, 1 to 32 characters.
 pub fn check_name(name: &str) -> Result<String> {
     let name = name.trim();

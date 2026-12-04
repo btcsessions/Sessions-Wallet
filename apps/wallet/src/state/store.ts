@@ -98,6 +98,8 @@ interface State {
   spendingHealth: import("../api/types").SpendingHealth | null;
   /** Ecash accounts whose mint this device can reach, or not (checked with `chain`). */
   ecashContact: Record<string, import("../api/types").MintContact>;
+  /** Every ecash account, switched-off ones included (Settings → Ecash, and what to hide). */
+  ecashMints: import("../api/types").EcashMint[];
   /** Alerts, contacts, auto-sweep, check-ins: saved in the wallet (and its backup). */
   synced: Synced;
   setSynced<K extends SyncedKey>(key: K, value: Synced[K]): void;
@@ -168,6 +170,21 @@ export function pushPrefs() {
       .then((a) => a.savePrefs(prefs))
       .catch(() => {});
   }, 1500);
+}
+
+/**
+ * Save the synced preferences now, without the usual wait: for a setting the
+ * wallet itself acts on (ecash on or off), so the screen can show the result.
+ */
+export async function flushPrefs(): Promise<void> {
+  if (!prefsReady) return;
+  clearTimeout(prefsTimer);
+  const prefs: Record<string, unknown> = {};
+  for (const k of SYNCED_PREFS) {
+    const v = readPref(k);
+    if (v !== undefined) prefs[k] = v;
+  }
+  await (await api()).savePrefs(prefs);
 }
 
 function savePref(key: string, v: unknown) {
@@ -252,6 +269,7 @@ export const useWallet = create<State>((set, get) => {
     chain: null,
     spendingHealth: null,
     ecashContact: {},
+    ecashMints: [],
     synced: Object.fromEntries(SYNCED_KEYS.map((k) => [k, normalize(k, loadPref(k, undefined))])) as unknown as Synced,
     setSynced(key, value) {
       // With private accounts on screen nothing is saved: a setting could
@@ -359,13 +377,14 @@ export const useWallet = create<State>((set, get) => {
         const view = get().privateOpen ? await a.privateView() : null;
         if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, editing: false });
         const inPrivate = !!view?.open;
-        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts] = await Promise.all([
+        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts, ecashMints] = await Promise.all([
           inPrivate ? Promise.resolve(view!.accounts) : a.accounts(),
           inPrivate ? a.privateActivity(50) : a.activity(50),
           a.layout(),
           Promise.all(fiats.map((c) => a.btcPrice(c).catch(() => null))),
           a.unavailableAccounts().catch(() => []),
           a.groupAccounts().catch(() => [] as string[]),
+          a.ecashMints().catch(() => []),
         ]);
         const prices = Object.fromEntries(fiats.map((c, i) => [c, priceList[i]]));
         // Closed or opened while this was loading: the next refresh shows it.
@@ -373,7 +392,7 @@ export const useWallet = create<State>((set, get) => {
         // The private screen has modules of its own; everything else about
         // the layout (Advanced mode…) is the wallet's.
         const layout = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
-        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts });
+        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints });
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).
         if (layout && !inPrivate) {

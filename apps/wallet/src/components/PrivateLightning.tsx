@@ -119,8 +119,8 @@ export function MintPicker({
       </div>
       <p className="group-note">
         Private payments pass through a Cashu mint, which holds the sats for a
-        moment. You only choose once; change it any time by adding another ecash
-        account.
+        moment. You only choose once; change it any time in Settings, under
+        Ecash.
       </p>
     </>
   );

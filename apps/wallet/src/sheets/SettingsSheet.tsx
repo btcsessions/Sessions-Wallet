@@ -14,10 +14,12 @@ import { useSpend } from "../state/spend";
 import { NodeConnection } from "../components/NodeConnection";
 import { AutoLockSetting } from "../components/AutoLockSetting";
 import { SpendSetting } from "../components/SpendSetting";
+import { EcashSetting } from "../components/EcashSetting";
+import { useEcashOff } from "../state/ecash";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -26,6 +28,7 @@ const TITLES: Record<Page, string> = {
   security: "Security",
   backup: "Backup & devices",
   spend: "Spend",
+  ecash: "Ecash",
   advanced: "Advanced",
 };
 
@@ -49,6 +52,9 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const { currencies, setCurrencies, layout, setStatus, close, setSpendStyle, open, accounts, theme } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
   const spendOn = useSpend((s) => s.enabled);
+  const ecashOff = useEcashOff();
+  const mints = useWallet((s) => s.ecashMints);
+  const privateOpen = useWallet((s) => s.privateOpen);
   const [page, setPage] = useState<Page>(first && first in TITLES ? (first as Page) : "menu");
   const [phrase, setPhrase] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
@@ -107,6 +113,16 @@ export function SettingsSheet({ page: first }: { page?: string }) {
             <MenuRow icon="shield" tint="#2f9e6b" title="Security" sub="Unlocking, and your recovery phrase" onClick={() => go("security")} />
             <MenuRow icon="stack" tint="#1c8fc7" title="Backup & devices" sub="Wallet backup, check-ins and linked devices" onClick={() => go("backup")} />
             <MenuRow icon="bag" tint="#c2477f" title="Spend" sub={spendOn ? "Gift cards and your Bitrefill sign-in" : "The Spend tab is off"} onClick={() => go("spend")} />
+            {/* Ecash is an Advanced feature; the row stays for anyone who has a mint. */}
+            {!privateOpen && (advanced || mints.length > 0 || ecashOff) && (
+              <MenuRow
+                icon="coins"
+                tint="#34C759"
+                title="Ecash"
+                sub={ecashOff ? "Ecash is off" : mints.length ? `${mints.length === 1 ? "1 mint" : `${mints.length} mints`}${mints.some((m) => !m.active) ? ` · ${mints.filter((m) => !m.active).length} paused` : ""} · private Lightning` : "Mints and private Lightning"}
+                onClick={() => go("ecash")}
+              />
+            )}
             {advanced && <MenuRow icon="server" tint="#5b6478" title="Advanced" sub="On-chain sends, your node, connected apps" onClick={() => go("advanced")} />}
           </div>
           <button
@@ -238,6 +254,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
       )}
 
       {page === "spend" && <SpendSetting />}
+      {page === "ecash" && <EcashSetting />}
 
       {page === "advanced" && (
         <>

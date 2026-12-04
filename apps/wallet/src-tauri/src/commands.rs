@@ -1011,6 +1011,61 @@ pub async fn ecash_contact(
         .collect())
 }
 
+/// One ecash account, for Settings → Ecash: switched-off ones included.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EcashMint {
+    pub id: AccountId,
+    pub name: String,
+    pub mint_url: String,
+    /// In the wallet and talking to its mint. False while ecash is off or
+    /// this mint is paused.
+    pub active: bool,
+    /// What it holds, as this device last knew.
+    pub balance_sat: u64,
+}
+
+/// Every ecash account in the wallet, in the order they were added. Reads
+/// this device only: no request to any mint.
+#[tauri::command]
+pub async fn ecash_mints(state: State<'_, AppState>) -> Result<Vec<EcashMint>> {
+    let rows: Vec<(EcashMint, Option<Arc<rail_ecash::EcashAccount>>)> = {
+        let guard = state.inner.lock().await;
+        let u = guard.as_ref().ok_or(Error::Locked)?;
+        u.config
+            .accounts
+            .iter()
+            .filter_map(|s| match s {
+                AccountSpec::Ecash { id, name, mint_url } => {
+                    let active = u.ecash.get(id);
+                    Some((
+                        EcashMint {
+                            id: id.clone(),
+                            name: name.clone(),
+                            mint_url: mint_url.clone(),
+                            active: active.is_some(),
+                            balance_sat: 0,
+                        },
+                        active.or(u.ecash_off.get(id)).cloned(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (mut row, account) in rows {
+        if let Some(a) = &account {
+            row.balance_sat = sessions_core::Rail::info(a.as_ref())
+                .await
+                .map(|i| i.balance.confirmed + i.balance.pending_in + i.balance.pending_out)
+                .unwrap_or(0);
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
 /// Ecash: look for ecash this phrase owns that this device doesn't show
 /// (received on a linked device, or before a reinstall). Returns sats found.
 #[tauri::command]
@@ -1127,17 +1182,30 @@ pub async fn remove_account(state: State<'_, AppState>, id: AccountId) -> Result
         return state.private_remove(&id).await.map(|_| ());
     }
     let w = wallet(&state).await?;
-    let info = w.account(&id).await?.info().await?;
+    // A switched-off ecash account isn't in the wallet; its balance is read
+    // from what this device last knew (no request to the mint).
+    let off = {
+        let guard = state.inner.lock().await;
+        guard.as_ref().ok_or(Error::Locked)?.ecash_off.get(&id).cloned()
+    };
+    let info = match &off {
+        Some(a) => sessions_core::Rail::info(a.as_ref()).await?,
+        None => w.account(&id).await?.info().await?,
+    };
     let b = info.balance;
     if b.confirmed + b.pending_in + b.pending_out > 0 {
-        return Err(Error::Invalid(
-            "Move the funds out first. Only empty accounts can be removed".into(),
-        ));
+        return Err(Error::Invalid(if off.is_some() {
+            "It still holds sats. Switch it back on and move them out first: only empty accounts can be removed".into()
+        } else {
+            "Move the funds out first. Only empty accounts can be removed".into()
+        }));
     }
+    drop(off);
     w.remove_account(&id).await;
     let mut guard = state.inner.lock().await;
     let u = guard.as_mut().ok_or(Error::Locked)?;
     u.config.accounts.retain(|a| a.id() != &id);
+    u.ecash_off.remove(&id);
     if u.onchain.remove(&id).is_some() {
         u.refresh_monitor();
     }
@@ -1591,6 +1659,7 @@ pub async fn save_prefs(state: State<'_, AppState>, prefs: serde_json::Value) ->
     state
         .alerts
         .apply(crate::alerts::Settings::from_prefs(&u.config.prefs), true);
+    state.apply_ecash_prefs(u).await;
     state.save_config(&u.config)
 }
 

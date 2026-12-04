@@ -9,6 +9,7 @@ import { Dropdown, accountOptions } from "../components/Dropdown";
 import { CoinList } from "../components/Coins";
 import { METHOD_LABEL, errorText, formatFiat, formatSats, held } from "../format";
 import { useWallet } from "../state/store";
+import { usePrivateOffered } from "../state/ecash";
 import { RoutePreview } from "./RoutePreview";
 import { activeAccounts } from "../modules/AccountModule";
 import { SignStep } from "./SignStep";
@@ -97,7 +98,8 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
   const [speed, setSpeed] = useState<Speed>("fast");
   const hub = usePrivateHub();
   const privatePayer = from ? accounts.find((a) => a.id === from && a.rail === "spark") : payers.find((a) => a.rail === "spark");
-  const canPrivate = advanced && !all && privateCapable(request) && !!privatePayer;
+  const privateOffered = usePrivateOffered();
+  const canPrivate = advanced && privateOffered && !all && privateCapable(request) && !!privatePayer;
   const isPrivate = canPrivate && speed === "private";
   const [privateQuote, setPrivateQuote] = useState<PrivateQuote | null>(null);
   const [privateRound, setPrivateRound] = useState(0);
