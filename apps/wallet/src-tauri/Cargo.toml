@@ -48,6 +48,8 @@ tauri-plugin-alerts = { path = "plugins/tauri-plugin-alerts" }
 # Save or share wallet export files.
 tauri-plugin-files = { path = "plugins/tauri-plugin-files" }
 tauri-plugin-marmot = { path = "plugins/tauri-plugin-marmot" }
+# Freedomia's sign-in page in a view of its own on Android (a plain WebView).
+tauri-plugin-siteview = { path = "plugins/tauri-plugin-siteview" }
 rand = "0.8"
 # Private accounts (see src/hidden.rs).
 argon2 = "0.5"

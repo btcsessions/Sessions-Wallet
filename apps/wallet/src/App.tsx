@@ -39,6 +39,8 @@ import { Spend, SpendTabs } from "./Spend";
 import { BitrefillSheet } from "./sheets/BitrefillSheet";
 import { BtcMapSheet, BtcPlaceSheet } from "./sheets/BtcMapSheet";
 import { useBtcMap } from "./state/btcmap";
+import { FreedomiaSheet } from "./sheets/FreedomiaSheet";
+import { useFreedomia } from "./state/freedomia";
 import { CardEditSheet, CardSheet, CardsSheet, PastOrdersSheet } from "./sheets/CardsSheet";
 
 function ActiveSheet() {
@@ -102,6 +104,8 @@ function ActiveSheet() {
       return <CardEditSheet key={sheet.id ?? "new"} id={sheet.id} />;
     case "btcmap":
       return <BtcMapSheet />;
+    case "freedomia":
+      return <FreedomiaSheet />;
     case "btcmap-place":
       return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
   }
@@ -180,10 +184,21 @@ export function App() {
     if (status !== "unlocked") {
       useSpend.getState().clear();
       useBtcMap.getState().clear();
+      useFreedomia.getState().clear();
       return;
     }
     if (spendOn) void useSpend.getState().refresh().catch(() => {});
+    // What's kept on this device; nothing is asked of Freedomia here.
+    if (spendOn) void useFreedomia.getState().load().catch(() => {});
   }, [status, spendOn]);
+  // The Freedomia window closed (computers).
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    void api()
+      .then((a) => a.onFreedomiaClosed((r) => void useFreedomia.getState().closed(r.reached)))
+      .then((off) => (stop = off));
+    return () => stop?.();
+  }, []);
   useEffect(() => {
     let stop: (() => void) | undefined;
     void api()

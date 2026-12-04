@@ -1,0 +1,34 @@
+{
+  "count": 2,
+  "cards": [
+    {
+      "alias": null,
+      "cardHolder": "EXAMPLE HOLDER",
+      "cardNumber": "**** **** **** 4417",
+      "id": "cmexamplecard0000000000001",
+      "lnAddress": "satoshi@freedomia.io",
+      "status": "ACTIVE",
+      "subscription": {
+        "expiresAt": "2027-01-02T23:41:52.219Z",
+        "id": "cmexamplesub00000000000001",
+        "planType": {
+          "dailyLimitUsd": 1000,
+          "id": "founder",
+          "monthlyLimitUsd": 5000,
+          "name": "Founder Plan",
+          "weeklyLimitUsd": 2500
+        },
+        "status": "ACTIVE"
+      }
+    },
+    {
+      "alias": "Travel",
+      "cardHolder": "EXAMPLE HOLDER",
+      "cardNumber": "4111 **** **** 9032",
+      "id": "cmexamplecard0000000000002",
+      "lnAddress": "Travel@Freedomia.io",
+      "status": "PAUSED",
+      "subscription": null
+    }
+  ]
+}

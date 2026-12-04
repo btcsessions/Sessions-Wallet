@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { api } from "../api";
 import { useBtcMap } from "../state/btcmap";
+import { useFreedomia } from "../state/freedomia";
 import { useSpend } from "../state/spend";
 import { useWallet } from "../state/store";
 import { confirmDialog } from "./Confirm";
@@ -16,6 +17,7 @@ export function SpendSetting() {
   const open = useWallet((s) => s.open);
   const [busy, run] = useBusy();
   const map = useBtcMap();
+  const freedomia = useFreedomia();
 
   useEffect(() => {
     if (enabled) void refresh().catch(() => {});
@@ -39,6 +41,12 @@ export function SpendSetting() {
       if (!(await confirmDialog("Turn BTC Map off on this device? Its list of places is removed. You can set it up again from the Spend tab.", { ok: "Turn off" }))) return;
       await map.forget();
       notify("ok", "BTC Map turned off");
+    });
+  const leaveFreedomia = () =>
+    run(async () => {
+      if (!(await confirmDialog("Sign out of Freedomia on this device? Its cards and balances are removed from the wallet. Your Freedomia account and the money on your cards aren't touched.", { ok: "Sign out" }))) return;
+      await freedomia.signOut();
+      notify("ok", "Signed out of Freedomia");
     });
   const leave = () =>
     run(async () => {
@@ -88,6 +96,25 @@ export function SpendSetting() {
           </div>
           <p className="group-note">
             The list of places is saved on this device and searched here, so where you are is never sent anywhere. BTC Map sees a download of the list, and which place you open.
+          </p>
+        </>
+      )}
+      {enabled && (freedomia.view?.signedIn || (freedomia.view?.cards.length ?? 0) > 0) && (
+        <>
+          <p className="group-label">Freedomia</p>
+          <div className="group">
+            <button className="cell" onClick={() => open({ name: "freedomia" })}>
+              <span className="grow">Cards</span>
+              <span className="value">{freedomia.view?.signedIn ? "Signed in" : "Signed out"}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+            <button className="cell" disabled={busy} onClick={leaveFreedomia}>
+              <span className="grow">Sign out of Freedomia</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+          <p className="group-note">
+            You sign in on Freedomia's own page; the wallet never sees your password. It keeps the sign-in, your cards' last four digits and their Lightning addresses on this device only, and asks Freedomia for balances only when you tap refresh.
           </p>
         </>
       )}

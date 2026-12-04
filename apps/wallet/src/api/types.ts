@@ -959,6 +959,31 @@ export interface OrderCheck {
   progress: "waiting" | "paid" | "delivered" | "onHold" | "failed";
 }
 
+// Freedomia: a reloadable Visa card topped up with bitcoin (Spend screen).
+
+/** One card, as kept on this device. Never more of its number than the last four digits. */
+export interface FreedomiaCard {
+  id: string;
+  last4?: string | null;
+  /** The name it was given on Freedomia, if any. */
+  alias?: string | null;
+  /** Its Lightning address: paying it tops the card up. */
+  address?: string | null;
+  active: boolean;
+  /** US dollars, as of the last refresh. */
+  balance?: number | null;
+}
+
+export interface FreedomiaView {
+  /** Freedomia accepted the sign-in the last time it was asked. */
+  signedIn: boolean;
+  cards: FreedomiaCard[];
+  /** Every card's balance added up, in US dollars. */
+  total: number | null;
+  /** When the balances were last read (Unix seconds; 0: never). */
+  updatedAt: number;
+}
+
 // BTC Map: places that take bitcoin (Spend screen).
 
 export type BtcKind = "food" | "groceries" | "shops" | "services" | "atm" | "stay";

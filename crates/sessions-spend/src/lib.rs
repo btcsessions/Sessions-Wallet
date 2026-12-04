@@ -6,6 +6,8 @@
 //! * [`bitrefill`] turns the server's answers into products, orders and cards.
 //! * [`btcmap`] is BTC Map: the list of places that take bitcoin, kept and
 //!   searched on the device.
+//! * [`freedomia`] reads a Freedomia account's cards and balances, the way
+//!   its own dashboard does, once the user has signed in on Freedomia's page.
 //! * [`cards`] is the saved cards: sealed one by one, so they can sit on disk
 //!   and travel in the wallet backup without being readable there.
 //!
@@ -17,6 +19,7 @@ pub mod barcode;
 pub mod bitrefill;
 pub mod btcmap;
 pub mod cards;
+pub mod freedomia;
 pub mod mcp;
 pub mod oauth;
 pub mod toon;

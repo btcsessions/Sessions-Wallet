@@ -261,4 +261,9 @@ export const tauriApi: WalletApi = {
   btcmapPlace: (id) => invoke("btcmap_place", { id }),
   btcmapOpen: (id, what) => invoke("btcmap_open", { id, what }),
   btcmapForget: () => invoke("btcmap_forget"),
+  freedomiaState: () => invoke("freedomia_state"),
+  freedomiaOpen: (page) => invoke("freedomia_open", { page }),
+  freedomiaRefresh: () => invoke("freedomia_refresh"),
+  freedomiaSignOut: () => invoke("freedomia_sign_out"),
+  onFreedomiaClosed: (cb) => listen<{ reached: boolean }>("freedomia://closed", (e) => cb(e.payload)),
 };

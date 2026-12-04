@@ -18,6 +18,7 @@ members = [
     "apps/wallet/src-tauri/plugins/tauri-plugin-alerts",
     "apps/wallet/src-tauri/plugins/tauri-plugin-files",
     "apps/wallet/src-tauri/plugins/tauri-plugin-marmot",
+    "apps/wallet/src-tauri/plugins/tauri-plugin-siteview",
 ]
 default-members = [
     "crates/sessions-core",

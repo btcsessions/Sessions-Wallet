@@ -5,7 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
-import type { BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails } from "./types";
+import type { BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -384,6 +384,9 @@ function btcNear(lat: number, lon: number): BtcPlace[] {
 }
 
 let spendSignedIn = false;
+// Freedomia, pretend: two made-up cards once "signed in".
+let freedomia: FreedomiaView = { signedIn: false, cards: [], total: null, updatedAt: 0 };
+const freedomiaListeners = new Set<(r: { reached: boolean }) => void>();
 let spendOrders: SpendOrder[] = [];
 const spendChecks = new Map<string, number>();
 const SHOP: (GiftProduct & { min: number; max: number; packages: number[]; note: string })[] = [
@@ -1719,6 +1722,33 @@ export const mockApi: WalletApi = {
   },
   async btcmapOpen() {
     await sleep(100);
+  },
+  async freedomiaState() {
+    return freedomia;
+  },
+  async freedomiaOpen(page) {
+    // The preview has no outside page: pretend the sign-in went through.
+    await sleep(700);
+    if (page === "signin") freedomia = { ...freedomia, signedIn: true };
+    return { closed: true, reached: page === "signin" };
+  },
+  async freedomiaRefresh() {
+    await sleep(900);
+    if (!freedomia.signedIn) return freedomia;
+    const cards = [
+      { id: "preview-1", last4: "4417", alias: null, address: "satoshi@freedomia.io", active: true, balance: 182.4 },
+      { id: "preview-2", last4: "9032", alias: null, address: "travel@freedomia.io", active: true, balance: 45 },
+    ];
+    freedomia = { signedIn: true, cards, total: 227.4, updatedAt: now() };
+    return freedomia;
+  },
+  async freedomiaSignOut() {
+    freedomia = { signedIn: false, cards: [], total: null, updatedAt: 0 };
+    return freedomia;
+  },
+  async onFreedomiaClosed(cb) {
+    freedomiaListeners.add(cb);
+    return () => freedomiaListeners.delete(cb);
   },
   async btcmapForget() {
     btcmapSynced = 0;

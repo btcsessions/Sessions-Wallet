@@ -51,12 +51,20 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
-        WindowEvent::Focused(on) => tauri_plugin_alerts::desktop::set_focused(*on),
-        WindowEvent::CloseRequested { api, .. } if tauri_plugin_alerts::desktop::watching() => {
+        WindowEvent::Focused(on) if window.label() == "main" => tauri_plugin_alerts::desktop::set_focused(*on),
+        // Only the wallet's own window: the Freedomia window just closes.
+        WindowEvent::CloseRequested { api, .. } if window.label() == "main" && tauri_plugin_alerts::desktop::watching() => {
             // Keep watching for payments: hide instead of quitting.
             api.prevent_close();
             let _ = window.hide();
             tauri_plugin_alerts::desktop::set_focused(false);
+        }
+        // The wallet's window is gone: the Freedomia window goes with it,
+        // so the app doesn't linger behind a page of someone else's.
+        WindowEvent::Destroyed if window.label() == "main" => {
+            if let Some(w) = window.app_handle().get_webview_window("freedomia") {
+                let _ = w.destroy();
+            }
         }
         _ => {}
     }

@@ -160,6 +160,8 @@ pub struct AppState {
     pub spend: crate::spend::Spend,
     /// BTC Map on the Spend screen: the list of places and requests (see `btcmap`).
     pub btcmap: crate::btcmap::BtcMap,
+    /// Freedomia on the Spend screen: cards, balances and requests (see `freedomia`).
+    pub freedomia: crate::freedomia::Freedomia,
 }
 
 impl AppState {
@@ -190,6 +192,7 @@ impl AppState {
             nwc_saver: std::sync::OnceLock::new(),
             spend: Default::default(),
             btcmap: Default::default(),
+            freedomia: Default::default(),
         }
     }
 

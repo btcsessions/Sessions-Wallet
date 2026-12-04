@@ -39,6 +39,7 @@ export type SheetName =
   | { name: "card"; id: string }
   | { name: "card-edit"; id?: string }
   | { name: "btcmap" }
+  | { name: "freedomia" }
   | { name: "btcmap-place"; id: number };
 
 interface Toast {

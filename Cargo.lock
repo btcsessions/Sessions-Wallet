@@ -6739,6 +6739,7 @@ dependencies = [
  "tauri-plugin-marmot",
  "tauri-plugin-opener",
  "tauri-plugin-passkey",
+ "tauri-plugin-siteview",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.28.0",
@@ -7519,6 +7520,16 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "zeroize",
+]
+
+[[package]]
+name = "tauri-plugin-siteview"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

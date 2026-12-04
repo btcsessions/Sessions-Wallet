@@ -18,6 +18,7 @@ mod monitor;
 mod multisig_hw;
 #[cfg(desktop)]
 mod desktop;
+mod freedomia;
 mod group;
 mod group_join;
 mod hidden;
@@ -54,6 +55,8 @@ pub fn run() {
         // Save or share wallet export files.
         .plugin(tauri_plugin_files::init())
         .plugin(tauri_plugin_marmot::init())
+        // Freedomia's own sign-in page in a view of its own (Android).
+        .plugin(tauri_plugin_siteview::init())
         // The QR scanner uses the camera from inside the webview.
         .on_permission_request(|_, kind| match kind {
             tauri::webview::PermissionKind::Camera => tauri::webview::PermissionResponse::Allow,
@@ -188,6 +191,10 @@ pub fn run() {
             btcmap::btcmap_place,
             btcmap::btcmap_open,
             btcmap::btcmap_forget,
+            freedomia::freedomia_state,
+            freedomia::freedomia_open,
+            freedomia::freedomia_refresh,
+            freedomia::freedomia_sign_out,
             commands::status,
             commands::private_open,
             commands::private_close,

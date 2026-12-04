@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- One outside site (Freedomia) in a view of its own. Not exported:
+             only the wallet can start it. It is a plain WebView with no
+             bridge to the wallet. -->
+        <activity
+            android:name="io.btcsessions.siteview.SiteViewActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+    </application>
+</manifest>

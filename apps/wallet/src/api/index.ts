@@ -61,6 +61,7 @@ import type {
   SpendView,
   BtcKind,
   BtcMapStatus,
+  FreedomiaView,
   BtcNearby,
   BtcPlaceDetails,
   SpendOrder,
@@ -456,6 +457,18 @@ export interface WalletApi {
   btcmapOpen(id: number, what: "directions" | "website" | "call" | "app" | "page"): Promise<void>;
   /** Remove the list from this device. */
   btcmapForget(): Promise<BtcMapStatus>;
+
+  // Freedomia: a Visa card topped up with bitcoin. Signed in on Freedomia's own page.
+  /** The cards and balances kept on this device. Asks nothing of Freedomia. */
+  freedomiaState(): Promise<FreedomiaView>;
+  /** Open Freedomia's own page in its view. Phones answer when it closes; computers at once (then `onFreedomiaClosed`). */
+  freedomiaOpen(page: "signin" | "dashboard"): Promise<{ closed: boolean; reached: boolean }>;
+  /** Ask Freedomia for the cards and each balance now. */
+  freedomiaRefresh(): Promise<FreedomiaView>;
+  /** Forget Freedomia on this device. */
+  freedomiaSignOut(): Promise<FreedomiaView>;
+  /** `freedomia://closed`: the Freedomia window closed (computers). Returns an unsubscribe. */
+  onFreedomiaClosed(cb: (r: { reached: boolean }) => void): Promise<() => void>;
 }
 
 declare const __APP_BUILD__: boolean;

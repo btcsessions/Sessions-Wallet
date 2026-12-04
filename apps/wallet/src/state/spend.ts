@@ -33,6 +33,7 @@ export const SPEND_MODULES: { id: string; name: string; blurb: string; sizes: In
   { id: "cards", name: "My cards", blurb: "Your saved gift cards.", sizes: ["large", "small"] },
   { id: "bitrefill", name: "Bitrefill", blurb: "Buy gift cards with bitcoin.", sizes: ["medium", "small"] },
   { id: "btcmap", name: "BTC Map", blurb: "Places near you that take bitcoin.", sizes: ["medium", "small"] },
+  { id: "freedomia", name: "Freedomia", blurb: "A Visa card you top up with bitcoin.", sizes: ["medium", "small"] },
 ];
 
 /** This device's Spend layout: what was saved, minus anything unknown. A

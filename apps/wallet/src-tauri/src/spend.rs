@@ -97,6 +97,12 @@ async fn keys(state: &AppState) -> Result<Keys> {
     })
 }
 
+/// The key that seals what stays on this device (`spend.bin`, and
+/// Freedomia's `freedomia.bin` under its own label).
+pub(crate) async fn local_key(state: &AppState) -> Result<CardKey> {
+    Ok(keys(state).await?.local)
+}
+
 /// An order that's been asked for and isn't a card yet.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -906,12 +912,30 @@ pub async fn spend_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
             }
         }
     }
-    let notes = state.spend.notes.lock().unwrap_or_else(|e| e.into_inner());
-    if notes.is_empty() {
-        out.push_str("No requests yet this session.\n");
+    {
+        let notes = state.spend.notes.lock().unwrap_or_else(|e| e.into_inner());
+        if notes.is_empty() {
+            out.push_str("No requests yet this session.\n");
+        }
+        for line in notes.iter() {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
-    for line in notes.iter() {
-        out.push_str(line);
+    // Freedomia: signed in or not, how many cards, and the last answers in
+    // outline (names and kinds of things; no balances, addresses or cookies).
+    if let Ok(f) = crate::freedomia::view(&state).await {
+        out.push_str(&format!(
+            "Freedomia: {}, {} cards, {} with a Lightning address, balances {}\n",
+            if f.signed_in { "signed in" } else { "signed out" },
+            f.cards.len(),
+            f.cards.iter().filter(|c| c.address.is_some()).count(),
+            if f.updated_at > 0 { "read" } else { "not read" },
+        ));
+    }
+    for line in state.freedomia.notes() {
+        out.push_str("Freedomia ");
+        out.push_str(&line);
         out.push('\n');
     }
     Ok(out)

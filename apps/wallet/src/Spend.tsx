@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
 import { BtcMapModule } from "./modules/BtcMapModule";
+import { FreedomiaModule } from "./modules/FreedomiaModule";
 import type { ModuleProps } from "./modules/catalog";
 import { buzz } from "./components/SuccessCheck";
 import type { GiftCard, SpendOrder } from "./api/types";
@@ -207,7 +208,7 @@ function BitrefillModule({ module }: ModuleProps) {
   );
 }
 
-const COMPONENTS: Record<string, TileDef["component"]> = { cards: CardsModule, bitrefill: BitrefillModule, btcmap: BtcMapModule };
+const COMPONENTS: Record<string, TileDef["component"]> = { cards: CardsModule, bitrefill: BitrefillModule, btcmap: BtcMapModule, freedomia: FreedomiaModule };
 
 function tileDef(id: string): TileDef | undefined {
   const m = SPEND_MODULES.find((x) => x.id === id);
@@ -275,7 +276,7 @@ export function Spend() {
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
-          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill, My cards or BTC Map back.
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill, My cards, BTC Map or Freedomia back.
         </p>
       )}
     </main>
