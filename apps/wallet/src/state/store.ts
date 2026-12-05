@@ -40,6 +40,8 @@ export type SheetName =
   | { name: "card-edit"; id?: string }
   | { name: "btcmap" }
   | { name: "freedomia" }
+  /** Bitcoin Well: the e-Transfer details for buying, or the set-up form. */
+  | { name: "bitcoinwell"; page?: "buy" | "setup" }
   | { name: "btcmap-place"; id: number };
 
 interface Toast {
@@ -87,7 +89,7 @@ interface State {
   /** Desktop window: a sidebar and pages instead of a phone screen. */
   desktop: boolean;
   /** Desktop: what the main area shows. */
-  page: { kind: "home" } | { kind: "account"; id: string } | { kind: "spend" };
+  page: { kind: "home" } | { kind: "account"; id: string } | { kind: "spend" } | { kind: "trade" };
   toast: Toast | null;
   syncing: boolean;
   isMock: boolean;

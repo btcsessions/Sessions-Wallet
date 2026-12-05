@@ -63,6 +63,8 @@ import type {
   BtcKind,
   BtcMapStatus,
   FreedomiaView,
+  BitcoinWellView,
+  BitcoinWellEdit,
   BtcNearby,
   BtcPlaceDetails,
   SpendOrder,
@@ -472,6 +474,18 @@ export interface WalletApi {
   freedomiaSignOut(): Promise<FreedomiaView>;
   /** `freedomia://closed`: the Freedomia window closed (computers). Returns an unsubscribe. */
   onFreedomiaClosed(cb: (r: { reached: boolean }) => void): Promise<() => void>;
+
+  // Bitcoin Well (Buy/Sell screen). Nothing here asks anything of Bitcoin Well.
+  /** The welltag and e-Transfer details kept on this device. */
+  bitcoinwellState(): Promise<BitcoinWellView>;
+  /** Keep what the form holds, in place of what was here. */
+  bitcoinwellSave(edit: BitcoinWellEdit): Promise<BitcoinWellView>;
+  /** Forget Bitcoin Well on this device. */
+  bitcoinwellForget(): Promise<BitcoinWellView>;
+  /** Open the saved bank link in the browser (or the bank's app). */
+  bitcoinwellOpenBank(): Promise<void>;
+  /** Open Bitcoin Well's own site in the browser, to copy the details from. */
+  bitcoinwellOpenSite(): Promise<void>;
 }
 
 declare const __APP_BUILD__: boolean;

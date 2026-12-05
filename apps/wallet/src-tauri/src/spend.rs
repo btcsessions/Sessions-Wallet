@@ -938,6 +938,15 @@ pub async fn spend_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
         out.push_str(&line);
         out.push('\n');
     }
+    // Bitcoin Well: what has been filled in, never what it says.
+    if let Ok(w) = crate::bitcoinwell::view(&state).await {
+        let filled = [&w.send_to, &w.question, &w.answer, &w.message].iter().filter(|x| x.is_some()).count();
+        out.push_str(&format!(
+            "Bitcoin Well: {}, e-Transfer details {filled} of 4, bank link {}\n",
+            if w.set_up { "welltag saved" } else { "not set up" },
+            if w.bank_link.is_some() { "yes" } else { "no" },
+        ));
+    }
     Ok(out)
 }
 

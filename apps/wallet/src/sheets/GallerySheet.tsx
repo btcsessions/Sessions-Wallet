@@ -3,6 +3,7 @@ import { Sheet } from "../components/ui";
 import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
 import { useSpend } from "../state/spend";
+import { useTrade } from "../state/trade";
 import { useEcashOff } from "../state/ecash";
 import { ModeSwitch } from "../components/ModeSwitch";
 
@@ -16,6 +17,8 @@ export function GallerySheet() {
   const inPrivate = useWallet((s) => s.privateOpen);
   const spendOn = useSpend((s) => s.enabled);
   const setSpendOn = useSpend((s) => s.setEnabled);
+  const tradeOn = useTrade((s) => s.enabled);
+  const setTradeOn = useTrade((s) => s.setEnabled);
   const ecashOff = useEcashOff();
 
   return (
@@ -41,6 +44,29 @@ export function GallerySheet() {
                 onClick={() => {
                   setSpendOn(true);
                   notify("ok", "Added the Spend tab");
+                }}
+              >
+                Add
+              </button>
+            )}
+          </div>
+          <div className="gallery-item">
+            <span className="gallery-icon" style={{ background: "#0f9d8a" }}>
+              <Icon name="swap" size={24} />
+            </span>
+            <div>
+              <h4>Buy/Sell</h4>
+              <p>Buy bitcoin from your bank and sell it back, with Bitcoin Well.</p>
+            </div>
+            {tradeOn ? (
+              <span className="added">Added</span>
+            ) : (
+              <button
+                className="btn small primary"
+                aria-label="Add the Buy/Sell tab"
+                onClick={() => {
+                  setTradeOn(true);
+                  notify("ok", "Added the Buy/Sell tab");
                 }}
               >
                 Add

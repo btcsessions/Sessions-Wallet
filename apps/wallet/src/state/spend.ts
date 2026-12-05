@@ -98,13 +98,16 @@ function firstTime(url: string): boolean {
   return true;
 }
 
+/** The phone's tabs. */
+export type Tab = "wallet" | "spend" | "trade";
+
 interface SpendState {
   /** The Spend tab is switched on (Settings). */
   enabled: boolean;
   setEnabled(v: boolean): void;
-  /** Phones: which tab is showing. */
-  tab: "wallet" | "spend";
-  setTab(t: "wallet" | "spend"): void;
+  /** Phones: which tab is showing ("trade" is the Buy/Sell screen, see `state/trade.ts`). */
+  tab: Tab;
+  setTab(t: Tab): void;
   /** The modules on this device's Spend screen, in order. */
   layout: InstalledModule[];
   addModule(id: string): void;
@@ -144,7 +147,7 @@ export const useSpend = create<SpendState>((set, get) => ({
   enabled: load("spendTab", true),
   setEnabled(enabled) {
     save("spendTab", enabled);
-    set({ enabled, tab: enabled ? get().tab : "wallet" });
+    set({ enabled, tab: !enabled && get().tab === "spend" ? "wallet" : get().tab });
     if (!enabled && useWallet.getState().page.kind === "spend") useWallet.getState().showPage({ kind: "home" });
   },
   tab: "wallet",

@@ -5,7 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
-import type { BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
+import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -387,6 +387,9 @@ let spendSignedIn = false;
 // Freedomia, pretend: two made-up cards once "signed in".
 let freedomia: FreedomiaView = { signedIn: false, cards: [], total: null, updatedAt: 0 };
 const freedomiaListeners = new Set<(r: { reached: boolean }) => void>();
+// Bitcoin Well, pretend: whatever the form saved, checked roughly the way the app checks it.
+const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, sendTo: null, question: null, answer: null, message: null, bankLink: null };
+let bitcoinwell: BitcoinWellView = NO_WELL;
 let spendOrders: SpendOrder[] = [];
 const spendChecks = new Map<string, number>();
 const SHOP: (GiftProduct & { min: number; max: number; packages: number[]; note: string })[] = [
@@ -1766,6 +1769,37 @@ export const mockApi: WalletApi = {
   async onFreedomiaClosed(cb) {
     freedomiaListeners.add(cb);
     return () => freedomiaListeners.delete(cb);
+  },
+  async bitcoinwellState() {
+    return bitcoinwell;
+  },
+  async bitcoinwellSave(edit) {
+    await sleep(200);
+    const typed = edit.welltag.trim().replace(/^lightning:/i, "");
+    const [name, host] = typed.split("@");
+    if (host !== undefined && host.toLowerCase() !== "sell.btcw.app") throw new Error("That isn't a Bitcoin Well sell address. It ends in @sell.btcw.app");
+    if (!name) throw new Error("Enter your welltag: the name before @sell.btcw.app in your Bitcoin Well sell address");
+    if (!/^[a-z0-9._-]{1,64}$/i.test(name)) throw new Error("A welltag is letters, numbers, dots, dashes and underscores, with no spaces");
+    const line = (v: string) => v.trim() || null;
+    const sendTo = line(edit.sendTo);
+    if (sendTo && !/^[^@\s]+@[^@\s]+\.[^@\s.]+$/.test(sendTo)) throw new Error('"Send to" is an email address, like the one on Bitcoin Well\'s buy page');
+    let bankLink = line(edit.bankLink);
+    if (bankLink && !bankLink.includes("://")) bankLink = `https://${bankLink}`;
+    if (bankLink && !/^https:\/\/[^\s/@]+\.[^\s@]+$/.test(bankLink)) throw new Error("The bank link must start with https://");
+    const welltag = name.toLowerCase();
+    bitcoinwell = { setUp: true, welltag, sellAddress: `${welltag}@sell.btcw.app`, sendTo, question: line(edit.question), answer: line(edit.answer), message: line(edit.message), bankLink };
+    return bitcoinwell;
+  },
+  async bitcoinwellForget() {
+    bitcoinwell = NO_WELL;
+    return bitcoinwell;
+  },
+  async bitcoinwellOpenSite() {
+    window.open("https://bitcoinwell.com", "_blank", "noopener");
+  },
+  async bitcoinwellOpenBank() {
+    if (!bitcoinwell.bankLink) throw new Error("Add your bank's sign-in page first");
+    window.open(bitcoinwell.bankLink, "_blank", "noopener");
   },
   async btcmapForget() {
     btcmapSynced = 0;

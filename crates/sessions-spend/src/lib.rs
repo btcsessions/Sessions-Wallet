@@ -8,6 +8,8 @@
 //!   searched on the device.
 //! * [`freedomia`] reads a Freedomia account's cards and balances, the way
 //!   its own dashboard does, once the user has signed in on Freedomia's page.
+//! * [`bitcoinwell`] checks what the user types in from their Bitcoin Well
+//!   account (the Buy/Sell screen). It asks nothing of Bitcoin Well.
 //! * [`cards`] is the saved cards: sealed one by one, so they can sit on disk
 //!   and travel in the wallet backup without being readable there.
 //!
@@ -16,6 +18,7 @@
 //! what a purchase returns is read tolerantly and noted in [`bitrefill`].
 
 pub mod barcode;
+pub mod bitcoinwell;
 pub mod bitrefill;
 pub mod btcmap;
 pub mod cards;

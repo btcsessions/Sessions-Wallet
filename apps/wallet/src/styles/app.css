@@ -5477,3 +5477,255 @@ button.acct-alert.tappable > svg:last-child {
     transition: none;
   }
 }
+
+/* ───────── Buy/Sell: the Bitcoin Well tile and its sheets ───────── */
+
+.bw-title {
+  --tint: var(--electro-ink, var(--blue));
+}
+
+.bw-tag {
+  font-family: var(--font-mono);
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Large: Buy and Sell as two cards side by side. Like Freedomia's cards,
+   they keep their own colours in every theme. */
+.bw-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+}
+
+.bw-card {
+  position: relative;
+  overflow: hidden;
+  min-height: 124px;
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  color: #fff;
+  background: #1b2238;
+  box-shadow: inset 0 0 0 1px #343c58;
+  transition: transform 0.12s ease;
+}
+
+.bw-card.sell {
+  background: #231d3a;
+  box-shadow: inset 0 0 0 1px #3a3160;
+}
+
+.app:not(.editing) .bw-card:active {
+  transform: scale(0.97);
+}
+
+.bw-word {
+  position: relative;
+  font-family: var(--font-number);
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+[data-skin="sessions"] .bw-word {
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 0.9;
+  letter-spacing: 0.01em;
+}
+
+.bw-sub {
+  position: relative;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #b8bdcc;
+}
+
+.bw-go {
+  position: relative;
+  margin-top: auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1.5px #8a90a3;
+  color: #fff;
+}
+
+.bw-go.primary {
+  background: #f7931a;
+  box-shadow: none;
+  color: #0d101c;
+}
+
+/* A banknote peeking into the Buy card. */
+.bw-note {
+  position: absolute;
+  right: -18px;
+  bottom: -6px;
+  width: 96px;
+  height: 56px;
+  border-radius: 6px;
+  background: #14302a;
+  box-shadow: inset 0 0 0 1px #2a5c4c;
+  transform: rotate(-7deg);
+  display: grid;
+  place-items: center;
+}
+
+.bw-note i {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #2a5c4c;
+}
+
+.bw-note i:first-child {
+  left: 7px;
+  top: 7px;
+}
+
+.bw-note i:nth-child(2) {
+  right: 7px;
+  bottom: 7px;
+}
+
+.bw-note b {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #3d8a70;
+  display: grid;
+  place-items: center;
+  font-family: var(--font);
+  font-size: 17px;
+  font-weight: 800;
+  color: #5fd39a;
+}
+
+/* A Lightning coin peeking into the Sell card. */
+.bw-coin {
+  position: absolute;
+  right: -10px;
+  bottom: -12px;
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  background: #2a1e0c;
+  box-shadow:
+    inset 0 0 0 2px #f7931a,
+    inset 0 0 0 6px #2a1e0c,
+    inset 0 0 0 7px rgba(247, 147, 26, 0.35);
+  display: grid;
+  place-items: center;
+  color: #f7931a;
+}
+
+.bw-coin svg,
+.fr-point.bw-filled svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Small: Buy is the lit button, like Send. */
+.tile .tile-actions .round-action.bw-buy.bw-buy {
+  background: var(--accent);
+  box-shadow: none;
+  color: var(--on-accent);
+}
+
+/* Buy: copy, send, arrive. */
+.bw-steps {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 22px;
+}
+
+.bw-steps > li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--label-2);
+}
+
+.bw-steps > li + li::before {
+  content: "";
+  position: absolute;
+  top: 25px;
+  left: calc(-50% + 24px);
+  right: calc(50% + 34px);
+  border-top: 2px dashed var(--separator);
+}
+
+.bw-row {
+  min-height: 58px;
+  gap: 8px;
+}
+
+.bw-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bw-row-value {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bw-row-value.num {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.bw-arrives {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--label);
+}
+
+.bw-arrives i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.bw-lede {
+  margin: 8px 0 12px;
+}
+
+.bw-site {
+  margin-bottom: 20px;
+}
+
+.bw-remove {
+  margin-top: 18px;
+  color: var(--red);
+}
+
+/* The bank behind the small tile sits clear of its second button. */
+.art-glyph.bw-glyph {
+  right: -36px;
+  bottom: -36px;
+}

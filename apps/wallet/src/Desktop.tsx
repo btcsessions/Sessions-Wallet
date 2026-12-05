@@ -9,6 +9,8 @@ import { AccountSheet } from "./sheets/AccountSheet";
 import { useWallet } from "./state/store";
 import { useSpend } from "./state/spend";
 import { Spend } from "./Spend";
+import { Trade } from "./Trade";
+import { useTrade } from "./state/trade";
 
 /** Window width from which the wallet uses the desktop layout. */
 export const DESKTOP_MIN_WIDTH = 900;
@@ -63,6 +65,7 @@ function NavItem({ active, onClick, children, label }: { active: boolean; onClic
 function Sidebar() {
   const { accounts, page, showPage, open, unit, price, currency, syncing, layout } = useWallet();
   const spendOn = useSpend((s) => s.enabled);
+  const tradeOn = useTrade((s) => s.enabled);
   const total = accounts.reduce((s, a) => s + held(a), 0);
   // Only what's on the home screen (and the page open now); the rest is in Settings › All accounts.
   const shown = accounts.filter((a) => homeCard(accounts, layout, a) || (page.kind === "account" && page.id === a.id));
@@ -87,6 +90,12 @@ function Sidebar() {
         <NavItem active={page.kind === "spend"} onClick={() => showPage({ kind: "spend" })}>
           <Icon name="bag" size={18} />
           <span className="grow">Spend</span>
+        </NavItem>
+      )}
+      {tradeOn && (
+        <NavItem active={page.kind === "trade"} onClick={() => showPage({ kind: "trade" })}>
+          <Icon name="swap" size={18} />
+          <span className="grow">Buy/Sell</span>
         </NavItem>
       )}
 
@@ -171,6 +180,8 @@ export function DesktopShell() {
           </InlineSheet.Provider>
         ) : page.kind === "spend" ? (
           <Spend />
+        ) : page.kind === "trade" ? (
+          <Trade />
         ) : (
           <Home title="Overview" />
         )}

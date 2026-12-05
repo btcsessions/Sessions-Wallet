@@ -12,6 +12,7 @@ import type { GiftCard, SpendOrder } from "./api/types";
 import { relativeTime } from "./format";
 import { SPEND_MODULES, cardColor, cardValue, useSpend } from "./state/spend";
 import { useWallet } from "./state/store";
+import { useTrade } from "./state/trade";
 
 /** One saved card as a coloured strip (the list and the Spend screen's stack). */
 export function CardStrip({ card, detail, onOpen }: { card: GiftCard; detail?: string; onOpen: () => void }) {
@@ -311,7 +312,9 @@ export function Spend() {
 /** Phones: the sections, side by side at the bottom. Wallet always; the
  * others can be removed in edit mode and added back from "Add a module". */
 export function SpendTabs() {
-  const { tab, setTab, setEnabled } = useSpend();
+  const { tab, setTab, setEnabled, enabled: spendOn } = useSpend();
+  const tradeOn = useTrade((s) => s.enabled);
+  const setTradeOn = useTrade((s) => s.setEnabled);
   const editing = useWallet((s) => s.editing);
   const notify = useWallet((s) => s.notify);
   return (
@@ -322,24 +325,46 @@ export function SpendTabs() {
           Wallet
         </button>
       </div>
-      <div className="tab-slot">
-        <button className={`btn ${tab === "spend" ? "primary" : ""}`} aria-current={tab === "spend" ? "page" : undefined} onClick={() => setTab("spend")}>
-          <Icon name="bag" size={22} />
-          Spend
-        </button>
-        {editing && (
-          <button
-            className="tile-badge remove"
-            aria-label="Remove the Spend tab"
-            onClick={() => {
-              setEnabled(false);
-              notify("ok", "Spend tab removed. Add it back from Edit, then Add a module.");
-            }}
-          >
-            <Icon name="minus" size={14} stroke={3} />
+      {spendOn && (
+        <div className="tab-slot">
+          <button className={`btn ${tab === "spend" ? "primary" : ""}`} aria-current={tab === "spend" ? "page" : undefined} onClick={() => setTab("spend")}>
+            <Icon name="bag" size={22} />
+            Spend
           </button>
-        )}
-      </div>
+          {editing && (
+            <button
+              className="tile-badge remove"
+              aria-label="Remove the Spend tab"
+              onClick={() => {
+                setEnabled(false);
+                notify("ok", "Spend tab removed. Add it back from Edit, then Add a module.");
+              }}
+            >
+              <Icon name="minus" size={14} stroke={3} />
+            </button>
+          )}
+        </div>
+      )}
+      {tradeOn && (
+        <div className="tab-slot">
+          <button className={`btn ${tab === "trade" ? "primary" : ""}`} aria-current={tab === "trade" ? "page" : undefined} onClick={() => setTab("trade")}>
+            <Icon name="swap" size={22} />
+            Buy/Sell
+          </button>
+          {editing && (
+            <button
+              className="tile-badge remove"
+              aria-label="Remove the Buy/Sell tab"
+              onClick={() => {
+                setTradeOn(false);
+                notify("ok", "Buy/Sell tab removed. Add it back from Edit, then Add a module.");
+              }}
+            >
+              <Icon name="minus" size={14} stroke={3} />
+            </button>
+          )}
+        </div>
+      )}
     </nav>
   );
 }

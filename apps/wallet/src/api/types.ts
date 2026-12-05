@@ -995,6 +995,34 @@ export interface FreedomiaView {
   updatedAt: number;
 }
 
+// Bitcoin Well: buying and selling by Interac e-Transfer (Buy/Sell screen).
+
+/** What's kept on this device, copied by the user from their Bitcoin Well account. */
+export interface BitcoinWellView {
+  /** A welltag has been saved. */
+  setUp: boolean;
+  welltag: string;
+  /** The Lightning address that sells whatever is paid to it. */
+  sellAddress: string | null;
+  /** The e-Transfer recipient for buying. */
+  sendTo: string | null;
+  question: string | null;
+  answer: string | null;
+  message: string | null;
+  /** The user's bank's sign-in page. */
+  bankLink: string | null;
+}
+
+/** The set-up form, as typed. */
+export interface BitcoinWellEdit {
+  welltag: string;
+  sendTo: string;
+  question: string;
+  answer: string;
+  message: string;
+  bankLink: string;
+}
+
 // BTC Map: places that take bitcoin (Spend screen).
 
 export type BtcKind = "food" | "groceries" | "shops" | "services" | "atm" | "stay";

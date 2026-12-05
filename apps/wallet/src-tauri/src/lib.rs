@@ -3,6 +3,7 @@ mod backup;
 mod backup_check;
 mod biometric;
 mod bitbox;
+mod bitcoinwell;
 mod btcmap;
 mod commands;
 mod config;
@@ -195,6 +196,11 @@ pub fn run() {
             freedomia::freedomia_open,
             freedomia::freedomia_refresh,
             freedomia::freedomia_sign_out,
+            bitcoinwell::bitcoinwell_state,
+            bitcoinwell::bitcoinwell_save,
+            bitcoinwell::bitcoinwell_forget,
+            bitcoinwell::bitcoinwell_open_bank,
+            bitcoinwell::bitcoinwell_open_site,
             commands::status,
             commands::private_open,
             commands::private_close,

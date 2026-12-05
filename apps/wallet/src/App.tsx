@@ -42,6 +42,9 @@ import { useBtcMap } from "./state/btcmap";
 import { FreedomiaSheet } from "./sheets/FreedomiaSheet";
 import { useFreedomia } from "./state/freedomia";
 import { CardEditSheet, CardSheet, CardsSheet, PastOrdersSheet } from "./sheets/CardsSheet";
+import { Trade } from "./Trade";
+import { useTrade } from "./state/trade";
+import { BitcoinWellSheet } from "./sheets/BitcoinWellSheet";
 
 function ActiveSheet() {
   const sheet = useWallet((s) => s.sheet);
@@ -108,6 +111,8 @@ function ActiveSheet() {
       return <FreedomiaSheet />;
     case "btcmap-place":
       return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
+    case "bitcoinwell":
+      return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} />;
   }
 }
 
@@ -143,8 +148,9 @@ export function App() {
   const hideBalances = useWallet((s) => s.hideBalances);
   const spendOn = useSpend((s) => s.enabled);
   const spendTab = useSpend((s) => s.tab);
-  // Phones: the Wallet and Spend tabs. Never with private accounts on screen.
-  const tabs = spendOn && !desktop && !privateOpen;
+  const tradeOn = useTrade((s) => s.enabled);
+  // Phones: the Wallet, Spend and Buy/Sell tabs. Never with private accounts on screen.
+  const tabs = (spendOn || tradeOn) && !desktop && !privateOpen;
   useDesktopLayout();
 
   // Locking closes the private accounts (the wallet drops them too).
@@ -191,6 +197,14 @@ export function App() {
     // What's kept on this device; nothing is asked of Freedomia here.
     if (spendOn) void useFreedomia.getState().load().catch(() => {});
   }, [status, spendOn]);
+  // Buy/Sell: read what's kept here once the wallet is open, forget it when it locks.
+  useEffect(() => {
+    if (status !== "unlocked") {
+      useTrade.getState().clear();
+      return;
+    }
+    if (tradeOn) void useTrade.getState().load().catch(() => {});
+  }, [status, tradeOn]);
   // The Freedomia window closed (computers).
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -257,7 +271,7 @@ export function App() {
             <DesktopShell />
           ) : tabs ? (
             <div className="with-tabs">
-              {spendTab === "spend" ? <Spend /> : <Home />}
+              {spendTab === "spend" && spendOn ? <Spend /> : spendTab === "trade" && tradeOn ? <Trade /> : <Home />}
               <SpendTabs />
             </div>
           ) : (

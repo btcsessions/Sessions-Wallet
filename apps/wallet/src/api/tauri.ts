@@ -267,4 +267,9 @@ export const tauriApi: WalletApi = {
   freedomiaRefresh: () => invoke("freedomia_refresh"),
   freedomiaSignOut: () => invoke("freedomia_sign_out"),
   onFreedomiaClosed: (cb) => listen<{ reached: boolean }>("freedomia://closed", (e) => cb(e.payload)),
+  bitcoinwellState: () => invoke("bitcoinwell_state"),
+  bitcoinwellSave: (edit) => invoke("bitcoinwell_save", { edit }),
+  bitcoinwellForget: () => invoke("bitcoinwell_forget"),
+  bitcoinwellOpenBank: () => invoke("bitcoinwell_open_bank"),
+  bitcoinwellOpenSite: () => invoke("bitcoinwell_open_site"),
 };

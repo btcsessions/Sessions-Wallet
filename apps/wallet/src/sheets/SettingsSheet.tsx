@@ -14,12 +14,14 @@ import { useSpend } from "../state/spend";
 import { NodeConnection } from "../components/NodeConnection";
 import { AutoLockSetting } from "../components/AutoLockSetting";
 import { SpendSetting } from "../components/SpendSetting";
+import { TradeSetting } from "../components/TradeSetting";
+import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "trade" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -28,6 +30,7 @@ const TITLES: Record<Page, string> = {
   security: "Security",
   backup: "Backup & devices",
   spend: "Spend",
+  trade: "Buy/Sell",
   ecash: "Ecash",
   advanced: "Advanced",
 };
@@ -52,6 +55,8 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const { currencies, setCurrencies, layout, setStatus, close, setSpendStyle, open, accounts, theme } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
   const spendOn = useSpend((s) => s.enabled);
+  const tradeOn = useTrade((s) => s.enabled);
+  const wellSetUp = useTrade((s) => !!s.well?.setUp);
   const ecashOff = useEcashOff();
   const mints = useWallet((s) => s.ecashMints);
   const privateOpen = useWallet((s) => s.privateOpen);
@@ -113,6 +118,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
             <MenuRow icon="shield" tint="#2f9e6b" title="Security" sub="Unlocking, and your recovery phrase" onClick={() => go("security")} />
             <MenuRow icon="stack" tint="#1c8fc7" title="Backup & devices" sub="Wallet backup, check-ins and linked devices" onClick={() => go("backup")} />
             <MenuRow icon="bag" tint="#c2477f" title="Spend" sub={spendOn ? "Gift cards and your Bitrefill sign-in" : "The Spend tab is off"} onClick={() => go("spend")} />
+            <MenuRow icon="swap" tint="#0f9d8a" title="Buy/Sell" sub={!tradeOn ? "The Buy/Sell tab is off" : wellSetUp ? "Bitcoin Well: your welltag and e-Transfer details" : "Buy and sell with Bitcoin Well"} onClick={() => go("trade")} />
             {/* Ecash is an Advanced feature; the row stays for anyone who has a mint. */}
             {!privateOpen && (advanced || mints.length > 0 || ecashOff) && (
               <MenuRow
@@ -254,6 +260,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
       )}
 
       {page === "spend" && <SpendSetting />}
+      {page === "trade" && <TradeSetting />}
       {page === "ecash" && <EcashSetting />}
 
       {page === "advanced" && (
