@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api";
 import type { BitcoinWellEdit, BitcoinWellView, HodlView, InstalledModule } from "../api/types";
-import { useSpend } from "./spend";
+import { useSpend, type ScreenModule } from "./spend";
 import { useWallet } from "./store";
 
 /**
@@ -37,9 +37,9 @@ function save(key: string, v: unknown) {
 }
 
 /** The Buy/Sell screen's modules, and the sizes each comes in (first is the default). */
-export const TRADE_MODULES: { id: string; name: string; blurb: string; sizes: InstalledModule["size"][] }[] = [
-  { id: "bitcoinwell", name: "Bitcoin Well", blurb: "Buy and sell by Interac e-Transfer (Canada).", sizes: ["medium", "small"] },
-  { id: "hodlhodl", name: "Hodl Hodl", blurb: "Buy from another person, with the coins held in escrow.", sizes: ["medium", "small"] },
+export const TRADE_MODULES: ScreenModule[] = [
+  { id: "bitcoinwell", name: "Bitcoin Well", blurb: "Buy and sell by Interac e-Transfer (Canada).", icon: "bank", tint: "#30B0C7", sizes: ["medium", "small"] },
+  { id: "hodlhodl", name: "Hodl Hodl", blurb: "Buy from another person, with the coins held in escrow.", icon: "people", tint: "#FF9500", sizes: ["medium", "small"] },
 ];
 
 /** This device's Buy/Sell layout: what was saved, minus anything unknown. A

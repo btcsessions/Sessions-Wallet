@@ -59,7 +59,7 @@ function ActiveSheet() {
     case "move":
       return <MoveSheet key={`m-${sheet.from}-${sheet.to}-${sheet.amount}`} from={sheet.from} to={sheet.to} amount={sheet.amount} />;
     case "gallery":
-      return <GallerySheet />;
+      return <GallerySheet key={sheet.screen ?? "home"} screen={sheet.screen} />;
     case "add-account":
       return sheet.kind === "hardware" ? <AddHardwareSheet /> : sheet.kind === "multisig" ? <VaultSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
     case "vault":

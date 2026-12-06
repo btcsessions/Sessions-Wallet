@@ -17,7 +17,7 @@ function tileDef(id: string): TileDef | undefined {
 /** The Buy/Sell screen: ways between dollars and bitcoin, as tiles like the home screen's. */
 export function Trade() {
   const { open, editing, setEditing } = useWallet();
-  const { layout, addModule, removeModule, resizeModule, reorder } = useTrade();
+  const { layout, removeModule, resizeModule, reorder } = useTrade();
   const sheetOpen = useWallet((s) => s.sheet !== null);
   // The same drag rules as the home screen.
   const sensors = useSensors(
@@ -27,7 +27,6 @@ export function Trade() {
   );
 
   const ids = layout.map((m) => m.id);
-  const missing = TRADE_MODULES.filter((m) => !ids.includes(m.id));
   const onDragEnd = (e: DragEndEvent) => {
     if (!e.over || e.active.id === e.over.id) return;
     reorder(arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
@@ -36,9 +35,15 @@ export function Trade() {
   return (
     <main className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
       <div className="topbar">
-        <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
-          <Icon name="gear" size={22} stroke={1.8} />
-        </button>
+        {editing ? (
+          <button className="icon-button filled" aria-label="Add a module" onClick={() => open({ name: "gallery", screen: "trade" })}>
+            <Icon name="plus" size={18} stroke={2.5} />
+          </button>
+        ) : (
+          <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
+            <Icon name="gear" size={22} stroke={1.8} />
+          </button>
+        )}
         <div className="topbar-actions">
           <button className={`text-button ${editing ? "strong" : ""}`} onClick={() => setEditing(!editing)}>
             {editing ? "Done" : "Edit"}
@@ -53,19 +58,18 @@ export function Trade() {
             {layout.map((m) => (
               <Tile key={m.id} module={m} editing={editing} def={tileDef(m.id)} onRemove={removeModule} onResize={(id) => resizeModule(id)} />
             ))}
-            {editing &&
-              missing.map((m) => (
-                <button key={m.id} className="add-tile" onClick={() => addModule(m.id)}>
-                  <Icon name="plus" size={22} />
-                  Add {m.name}
-                </button>
-              ))}
+            {editing && (
+              <button className="add-tile" onClick={() => open({ name: "gallery", screen: "trade" })}>
+                <Icon name="plus" size={22} />
+                Add a module
+              </button>
+            )}
           </div>
         </SortableContext>
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
-          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add a module back.
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add a module.
         </p>
       )}
     </main>

@@ -13,7 +13,7 @@ export type SheetName =
   | { name: "pay"; prefill?: string; from?: string }
   | { name: "receive"; account?: string }
   | { name: "move"; from?: string; to?: string; amount?: number }
-  | { name: "gallery" }
+  | { name: "gallery"; screen?: "spend" | "trade" }
   | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" }
   | { name: "account"; id: string }
   | { name: "settings"; page?: string }

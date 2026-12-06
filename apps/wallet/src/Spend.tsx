@@ -244,7 +244,7 @@ function tileDef(id: string): TileDef | undefined {
 /** The Spend screen: ways to spend bitcoin, as tiles like the home screen's. */
 export function Spend() {
   const { open, notify, editing, setEditing } = useWallet();
-  const { view, refresh, layout, addModule, removeModule, resizeModule, reorder } = useSpend();
+  const { view, refresh, layout, removeModule, resizeModule, reorder } = useSpend();
   const sheetOpen = useWallet((s) => s.sheet !== null);
   useOrderWatch();
   // The same drag rules as the home screen.
@@ -262,7 +262,6 @@ export function Spend() {
   }, [refresh, notify]);
 
   const ids = layout.map((m) => m.id);
-  const missing = SPEND_MODULES.filter((m) => !ids.includes(m.id));
   const onDragEnd = (e: DragEndEvent) => {
     if (!e.over || e.active.id === e.over.id) return;
     reorder(arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
@@ -271,9 +270,15 @@ export function Spend() {
   return (
     <main className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
       <div className="topbar">
-        <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
-          <Icon name="gear" size={22} stroke={1.8} />
-        </button>
+        {editing ? (
+          <button className="icon-button filled" aria-label="Add a module" onClick={() => open({ name: "gallery", screen: "spend" })}>
+            <Icon name="plus" size={18} stroke={2.5} />
+          </button>
+        ) : (
+          <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
+            <Icon name="gear" size={22} stroke={1.8} />
+          </button>
+        )}
         <div className="topbar-actions">
           <button className={`text-button ${editing ? "strong" : ""}`} onClick={() => setEditing(!editing)}>
             {editing ? "Done" : "Edit"}
@@ -290,19 +295,18 @@ export function Spend() {
             {layout.map((m) => (
               <Tile key={m.id} module={m} editing={editing} def={tileDef(m.id)} onRemove={removeModule} onResize={(id) => resizeModule(id)} />
             ))}
-            {editing &&
-              missing.map((m) => (
-                <button key={m.id} className="add-tile" onClick={() => addModule(m.id)}>
-                  <Icon name="plus" size={22} />
-                  Add {m.name}
-                </button>
-              ))}
+            {editing && (
+              <button className="add-tile" onClick={() => open({ name: "gallery", screen: "spend" })}>
+                <Icon name="plus" size={22} />
+                Add a module
+              </button>
+            )}
           </div>
         </SortableContext>
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
-          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitrefill, My cards, BTC Map or Freedomia back.
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add a module.
         </p>
       )}
     </main>

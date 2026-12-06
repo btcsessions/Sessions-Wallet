@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "../api";
 import type { GiftCard, InstalledModule, SpendOrder, SpendView } from "../api/types";
+import type { IconName } from "../components/Icon";
 import { errorText } from "../format";
 import { useWallet } from "./store";
 
@@ -29,11 +30,21 @@ function save(key: string, v: unknown) {
 }
 
 /** The Spend screen's modules, and the sizes each comes in (first is the default). */
-export const SPEND_MODULES: { id: string; name: string; blurb: string; sizes: InstalledModule["size"][] }[] = [
-  { id: "cards", name: "My cards", blurb: "Your saved gift cards.", sizes: ["large", "small"] },
-  { id: "bitrefill", name: "Bitrefill", blurb: "Buy gift cards with bitcoin.", sizes: ["medium", "small"] },
-  { id: "btcmap", name: "BTC Map", blurb: "Places near you that take bitcoin.", sizes: ["medium", "small"] },
-  { id: "freedomia", name: "Freedomia", blurb: "A Visa card you top up with bitcoin.", sizes: ["medium", "small"] },
+export interface ScreenModule {
+  id: string;
+  name: string;
+  blurb: string;
+  /** How it looks in "Add a module". */
+  icon: IconName;
+  tint: string;
+  sizes: InstalledModule["size"][];
+}
+
+export const SPEND_MODULES: ScreenModule[] = [
+  { id: "cards", name: "My cards", blurb: "Your saved gift cards.", icon: "card", tint: "#AF52DE", sizes: ["large", "small"] },
+  { id: "bitrefill", name: "Bitrefill", blurb: "Buy gift cards with bitcoin.", icon: "gift", tint: "#FF2D55", sizes: ["medium", "small"] },
+  { id: "btcmap", name: "BTC Map", blurb: "Places near you that take bitcoin.", icon: "pin", tint: "#34C759", sizes: ["medium", "small"] },
+  { id: "freedomia", name: "Freedomia", blurb: "A Visa card you top up with bitcoin.", icon: "card", tint: "#5856D6", sizes: ["medium", "small"] },
 ];
 
 /** This device's Spend layout: what was saved, minus anything unknown. A

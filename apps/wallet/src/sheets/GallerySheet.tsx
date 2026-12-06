@@ -2,15 +2,62 @@ import { Icon } from "../components/Icon";
 import { Sheet } from "../components/ui";
 import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
-import { useSpend } from "../state/spend";
-import { useTrade } from "../state/trade";
+import { SPEND_MODULES, useSpend, type ScreenModule } from "../state/spend";
+import { TRADE_MODULES, useTrade } from "../state/trade";
 import { useEcashOff } from "../state/ecash";
 import { ModeSwitch } from "../components/ModeSwitch";
 
 const PRIVATE_MODULES = new Set(["balance", "pay-receive", "activity", "hardware", "watch", "move", "price", "fees"]);
 
-export function GallerySheet() {
+/** What a tab's own "Add a module" lists. */
+const SCREENS = {
+  spend: { title: "Spend", lede: "Ways to spend your bitcoin.", modules: SPEND_MODULES },
+  trade: { title: "Buy & Sell", lede: "Ways between dollars and bitcoin.", modules: TRADE_MODULES },
+};
+
+/** One tab's modules: the same rows as the wallet's, added to that tab. */
+function ScreenModules({ title, lede, modules, has, add }: { title: string; lede: string; modules: ScreenModule[]; has: (id: string) => boolean; add: (id: string) => void }) {
+  const notify = useWallet((s) => s.notify);
+  return (
+    <section className="gallery-section">
+      <h3>{title}</h3>
+      <p className="lede">{lede}</p>
+      {modules.map((m) => (
+        <div className="gallery-item" key={m.id}>
+          <span className="gallery-icon" style={{ background: m.tint }}>
+            <Icon name={m.icon} size={24} />
+          </span>
+          <div>
+            <h4>{m.name}</h4>
+            <p>{m.blurb}</p>
+          </div>
+          {has(m.id) ? (
+            <span className="added">Added</span>
+          ) : (
+            <button
+              className="btn small primary"
+              aria-label={`Add ${m.name}`}
+              onClick={() => {
+                add(m.id);
+                notify("ok", `Added ${m.name}`);
+              }}
+            >
+              Add
+            </button>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** "Add a module": the wallet's modules, or one tab's when opened from that tab. */
+export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
   const { layout, addModule, open, notify } = useWallet();
+  const spendLayout = useSpend((s) => s.layout);
+  const addSpend = useSpend((s) => s.addModule);
+  const tradeLayout = useTrade((s) => s.layout);
+  const addTrade = useTrade((s) => s.addModule);
   const installed = new Set(layout?.modules.map((m) => moduleType(m.id)));
   const advanced = layout?.advanced ?? false;
   // Private accounts are hardware and watch-only: only what works with them.
@@ -23,6 +70,8 @@ export function GallerySheet() {
 
   return (
     <Sheet title="Add a module">
+      {screen === "spend" && <ScreenModules {...SCREENS.spend} has={(id) => spendLayout.some((m) => m.id === id)} add={addSpend} />}
+      {screen === "trade" && <ScreenModules {...SCREENS.trade} has={(id) => tradeLayout.some((m) => m.id === id)} add={addTrade} />}
       {!inPrivate && (
         <section className="gallery-section">
           <h3>Tabs</h3>
@@ -75,7 +124,7 @@ export function GallerySheet() {
           </div>
         </section>
       )}
-      {SECTIONS.map((section) => {
+      {!screen && SECTIONS.map((section) => {
         const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced) && !(d.type === "ecash" && ecashOff));
         if (!items.length) return null;
         return (
@@ -119,7 +168,7 @@ export function GallerySheet() {
         );
       })}
 
-      {!inPrivate && (
+      {!inPrivate && !screen && (
         <>
           <p className="group-label">More modules in Advanced mode</p>
           <ModeSwitch compact />
