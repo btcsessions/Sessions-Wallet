@@ -1,7 +1,5 @@
-import { api } from "../api";
-import type { EcashMint } from "../api/types";
 import { formatSats } from "../format";
-import { setEcash, useEcashOff } from "../state/ecash";
+import { mintLabel, openMints, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
 import { confirmDialog } from "./Confirm";
 import { Icon } from "./Icon";
@@ -9,48 +7,27 @@ import { SelectRow, useBusy } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
-function hostOf(url: string): string {
-  return url.replace(/^\w+:\/\//, "").replace(/\/.*$/, "");
-}
-
-/** Settings → Ecash: the switch, your mints, and which one private payments use. */
+/** Settings → Ecash: the switch, your ecash wallets, and which one private payments use. Each wallet's mints are on its own Mints screen. */
 export function EcashSetting() {
   const off = useEcashOff();
-  const mints = useWallet((s) => s.ecashMints);
+  const wallets = useEcashWallets();
   const contact = useWallet((s) => s.ecashContact);
   const privacy = useWallet((s) => s.synced.privacy);
-  const { open, notify, refresh } = useWallet();
+  const { open, notify } = useWallet();
   const [busy, run] = useBusy();
-  const paused = privacy.pausedMints ?? [];
-  const held = mints.reduce((s, m) => s + m.balanceSat, 0);
-  const active = mints.filter((m) => m.active);
-  const hub = active.find((m) => m.id === privacy.hub) ?? active[0];
+  const held = wallets.reduce((s, w) => s + w.balanceSat, 0);
+  const mintCount = wallets.reduce((n, w) => n + w.mints.length, 0);
+  const active = wallets.filter((w) => w.active);
+  const hub = active.find((w) => w.id === privacy.hub) ?? active[0];
 
   const toggleAll = (on: boolean) =>
     run(async () => {
       if (!on) {
-        const kept = held > 0 ? ` Your ${formatSats(held)} sats stay at ${mints.filter((m) => m.balanceSat > 0).length > 1 ? "your mints" : "the mint"} and are back when you turn it on.` : "";
+        const kept = held > 0 ? ` Your ${formatSats(held)} sats stay at ${mintCount > 1 ? "your mints" : "the mint"} and are back when you turn it on.` : "";
         if (!(await confirmDialog(`Turn ecash off on all your devices? Ecash accounts and the Private option for Lightning go out of sight, and the wallet stops contacting your mints.${kept}`, { ok: "Turn off" }))) return;
       }
       await setEcash({ ecashOff: !on });
       notify("ok", on ? "Ecash is on" : "Ecash is off");
-    });
-
-  const toggleMint = (m: EcashMint, on: boolean) =>
-    run(async () => {
-      const next = on ? paused.filter((id) => id !== m.id) : [...paused.filter((id) => id !== m.id), m.id];
-      // Ids of mints that are gone don't linger.
-      await setEcash({ pausedMints: next.filter((id) => mints.some((x) => x.id === id)) });
-      notify("ok", on ? `${m.name} is back on` : `${m.name} is paused. The wallet won't contact it until you switch it on.`);
-    });
-
-  const remove = (m: EcashMint) =>
-    run(async () => {
-      if (!(await confirmDialog(`Remove ${m.name}? It's empty. You can add this mint again any time.`, { ok: "Remove", danger: true }))) return;
-      await (await api()).removeAccount(m.id);
-      if (paused.includes(m.id)) await setEcash({ pausedMints: paused.filter((id) => id !== m.id) });
-      else await refresh();
-      notify("ok", `Removed ${m.name}`);
     });
 
   return (
@@ -74,55 +51,45 @@ export function EcashSetting() {
 
       {!off && (
         <>
-          <p className="group-label">Mints</p>
+          <p className="group-label">{wallets.length > 1 ? "Ecash wallets" : "Ecash wallet"}</p>
           <div className="group">
-            {mints.map((m) => {
-              const down = m.active && !!contact[m.id]?.error;
-              const line = (
-                <span className="grow gift-lines">
-                  <span className="row-title">{m.name}</span>
-                  <span className="row-sub">
-                    <span style={down ? { color: "var(--red)" } : undefined}>{!m.active ? "Paused" : down ? "Can't be reached from here" : hostOf(m.mintUrl)}</span>
-                    {m.balanceSat > 0 || m.active ? ` · ${formatSats(m.balanceSat)} sats` : ""}
-                  </span>
-                </span>
-              );
+            {wallets.map((w) => {
+              const paused = w.mints.filter((m) => !m.active).length;
+              const down = w.mints.some((m) => m.active && contact[m.id]?.error);
+              const what = w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]);
               return (
-                <div className="cell" key={m.id}>
-                  {m.active ? (
-                    <button className="grow mint-open" onClick={() => open({ name: "account", id: m.id })} aria-label={`Open ${m.name}`}>
-                      {line}
-                    </button>
-                  ) : (
-                    line
-                  )}
-                  {!m.active && m.balanceSat === 0 && (
-                    <button className="text-button" style={{ color: "var(--red)" }} disabled={busy} onClick={() => remove(m)}>
-                      Remove
-                    </button>
-                  )}
-                  <input type="checkbox" role="switch" aria-label={`Use ${m.name}`} checked={m.active} disabled={busy} onChange={(e) => toggleMint(m, e.target.checked)} style={SWITCH} />
-                </div>
+                <button className="cell" key={w.id} onClick={() => (w.active ? openMints(w.id) : void setEcash({ pausedMints: (privacy.pausedMints ?? []).filter((id) => !w.mints.some((m) => m.id === id)) }))} disabled={busy}>
+                  <span className="grow gift-lines">
+                    <span className="row-title">{w.name}</span>
+                    <span className="row-sub">
+                      {what}
+                      {!w.active ? " · paused" : paused ? ` · ${paused} paused` : ""}
+                      {down && <span style={{ color: "var(--red)" }}> · one can't be reached</span>}
+                      {` · ${formatSats(w.balanceSat)} sats`}
+                    </span>
+                  </span>
+                  {w.active ? <Icon name="chevron" size={16} /> : <span style={{ color: "var(--accent)" }}>Switch on</span>}
+                </button>
               );
             })}
             <button className="cell" onClick={() => open({ name: "add-account", kind: "ecash" })}>
               <span className="grow" style={{ color: "var(--accent)" }}>
-                Add a mint
+                {wallets.length ? "New ecash wallet" : "Add an ecash wallet"}
               </span>
               <Icon name="plus" size={16} />
             </button>
           </div>
           <p className="group-note">
-            {mints.length
-              ? "Pause a mint that's giving trouble: its account goes out of sight and the wallet stops contacting it, on every linked device. Its sats stay with the mint. An empty mint can be removed."
-              : "Add a mint to hold ecash and to make private Lightning payments."}
+            {wallets.length
+              ? "Open a wallet to see its mints: add one, change the main one, pause one that's giving trouble, or remove it. A new wallet keeps a separate balance and its own card."
+              : "An ecash wallet holds sats at a mint and makes private Lightning payments. It can use several mints as one balance."}
           </p>
 
           {active.length > 1 && hub && (
             <>
               <p className="group-label">Private Lightning</p>
               <div className="group">
-                <SelectRow label="Goes through" value={hub.id} onChange={(id) => void setEcash({ hub: id })} options={active.map((m) => ({ value: m.id, label: m.name, detail: hostOf(m.mintUrl) }))} />
+                <SelectRow label="Goes through" value={hub.id} onChange={(id) => void setEcash({ hub: id })} options={active.map((w) => ({ value: w.id, label: w.name, detail: w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]) }))} />
               </div>
             </>
           )}

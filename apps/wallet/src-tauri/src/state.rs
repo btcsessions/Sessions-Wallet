@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
-use rail_ecash::{EcashAccount, EcashConfig};
+use rail_ecash::{EcashAccount, EcashConfig, EcashWallet};
 use rail_liquid::{BoltzConfig, BoltzSwaps};
 use rail_onchain::{descriptors, OnchainAccount, OnchainConfig};
 use rail_spark::{SparkAccount, SparkChain, SparkConfig, SparkForwarder};
@@ -89,6 +89,10 @@ pub struct Unlocked {
     /// be read from the device, but not in the wallet: nothing shows them,
     /// routes through them or contacts their mint.
     pub ecash_off: HashMap<AccountId, Arc<EcashAccount>>,
+    /// What the running wallet shows for ecash: one wallet per group of
+    /// ecash accounts in use (`config::ecash_groups`), by the wallet's id.
+    /// `ecash` holds the accounts themselves, one per mint.
+    pub ecash_wallets: HashMap<AccountId, Arc<EcashWallet>>,
     /// The Spending account that forwards Lightning payments to on-chain
     /// accounts, once one is open.
     pub forwarder: Option<AccountId>,
@@ -389,8 +393,7 @@ impl AppState {
                 Ok(Opened::Ecash(a)) => {
                     if crate::config::ecash_in_use(&config.prefs, spec.id()) {
                         self.start_ecash(&a);
-                        ecash.insert(spec.id().clone(), a.clone());
-                        wallet.add_account(a).await;
+                        ecash.insert(spec.id().clone(), a);
                     } else {
                         ecash_off.insert(spec.id().clone(), a);
                     }
@@ -443,6 +446,12 @@ impl AppState {
                 watch_deposits(m.watcher(), id.clone(), name, a, self.alerts.clone());
             }
         }
+        let mut ecash_wallets = HashMap::new();
+        for w in build_ecash_wallets(&config, &ecash) {
+            let id = sessions_core::Rail::id(w.as_ref()).clone();
+            wallet.add_account(w.clone()).await;
+            ecash_wallets.insert(id, w);
+        }
         let backup_config = config.clone();
         *self.inner.lock().await = Some(Unlocked {
             seed,
@@ -452,6 +461,7 @@ impl AppState {
             spark,
             ecash,
             ecash_off,
+            ecash_wallets,
             forwarder,
             unavailable,
             monitor,
@@ -506,7 +516,7 @@ impl AppState {
         }
     }
 
-    async fn open_account(
+    pub(crate) async fn open_account(
         &self,
         spec: &AccountSpec,
         seed: &Seed,
@@ -668,49 +678,36 @@ impl AppState {
     /// Put an open ecash account to work: its counter range, and the mint's
     /// websocket (spent ecash and paid invoices, pushed). Only accounts that
     /// are in use get this; a switched-off one never contacts its mint.
-    fn start_ecash(&self, a: &Arc<EcashAccount>) {
+    pub(crate) fn start_ecash(&self, a: &Arc<EcashAccount>) {
         crate::commands::prepare_ecash(self, a);
         a.start_live();
     }
 
-    /// Ecash was switched on or off, or a mint paused or resumed: move each
-    /// ecash account in or out of the running wallet to match the
-    /// preferences. An account that's switched off is reopened fresh, which
-    /// lets go of its websocket (it closes once the old handle is dropped).
+    /// Ecash was switched on or off, a mint paused or resumed, or the mints
+    /// regrouped: bring the running wallet in line with the preferences. An
+    /// account that's switched off stays open (its balance can be read) but
+    /// its websocket is closed and nothing contacts its mint.
     pub async fn apply_ecash_prefs(&self, u: &mut Unlocked) {
-        let specs: Vec<AccountSpec> = u
+        let ids: Vec<AccountId> = u
             .config
             .accounts
             .iter()
             .filter(|s| matches!(s, AccountSpec::Ecash { .. }))
-            .cloned()
+            .map(|s| s.id().clone())
             .collect();
-        for spec in specs {
-            let id = spec.id().clone();
+        for id in ids {
             let on = crate::config::ecash_in_use(&u.config.prefs, &id);
             if on {
                 if let Some(a) = u.ecash_off.remove(&id) {
                     self.start_ecash(&a);
-                    u.ecash.insert(id.clone(), a.clone());
-                    u.wallet.add_account(a).await;
+                    u.ecash.insert(id, a);
                 }
-            } else if let Some(old) = u.ecash.remove(&id) {
-                u.wallet.remove_account(&id).await;
-                drop(old);
-                let reopened = match u.seed.master_xpriv(u.config.network) {
-                    Ok(master) => self.open_account(&spec, &u.seed, &master, &u.config).await,
-                    Err(e) => Err(e),
-                };
-                match reopened {
-                    Ok(Opened::Ecash(a)) => {
-                        u.ecash_off.insert(id, a);
-                    }
-                    Ok(_) => {}
-                    // Still switched off; it shows again after the next unlock.
-                    Err(e) => tracing::warn!(account = %id, "ecash: couldn't reopen a paused account: {e}"),
-                }
+            } else if let Some(a) = u.ecash.remove(&id) {
+                a.stop_live();
+                u.ecash_off.insert(id, a);
             }
         }
+        regroup_ecash(u).await;
     }
 
     /// Add an account to the config and open it in the running wallet.
@@ -732,8 +729,7 @@ impl AppState {
             Opened::Ecash(a) => {
                 if crate::config::ecash_in_use(&u.config.prefs, &id) {
                     self.start_ecash(&a);
-                    u.ecash.insert(id.clone(), a.clone());
-                    u.wallet.add_account(a).await;
+                    u.ecash.insert(id.clone(), a);
                 } else {
                     u.ecash_off.insert(id.clone(), a);
                 }
@@ -755,7 +751,11 @@ impl AppState {
                 u.wallet.add_account(a).await;
             }
         }
+        let ecash = matches!(spec, AccountSpec::Ecash { .. });
         u.config.accounts.push(spec);
+        if ecash {
+            regroup_ecash(u).await;
+        }
         self.save_config(&u.config)?;
         Ok(id)
     }
@@ -862,6 +862,44 @@ fn spark_chain(cfg: &Config) -> SparkChain {
             }
         }
         _ => SparkChain::Default,
+    }
+}
+
+/// The ecash wallets to show: one per group, made of the group's accounts
+/// that are in use (main mint first). A group with none in use has no wallet.
+pub(crate) fn build_ecash_wallets(
+    config: &Config,
+    ecash: &HashMap<AccountId, Arc<EcashAccount>>,
+) -> Vec<Arc<EcashWallet>> {
+    let mut out = Vec::new();
+    for g in crate::config::ecash_groups(&config.prefs, &config.accounts) {
+        let mints: Vec<_> = g.mints.iter().filter_map(|m| ecash.get(m).cloned()).collect();
+        let name = config
+            .accounts
+            .iter()
+            .find(|a| a.id() == &g.id)
+            .map(|a| a.name().to_string())
+            .unwrap_or_else(|| "Ecash".into());
+        match EcashWallet::new(g.id.clone(), name, mints) {
+            Ok(w) => out.push(Arc::new(w)),
+            // No mint of it in use: nothing to show.
+            Err(_) => continue,
+        }
+    }
+    out
+}
+
+/// Replace the running wallet's ecash wallets with ones built from the
+/// accounts in use and their grouping now.
+pub(crate) async fn regroup_ecash(u: &mut Unlocked) {
+    for id in u.ecash_wallets.keys() {
+        u.wallet.remove_account(id).await;
+    }
+    u.ecash_wallets.clear();
+    for w in build_ecash_wallets(&u.config, &u.ecash) {
+        let id = sessions_core::Rail::id(w.as_ref()).clone();
+        u.wallet.add_account(w.clone()).await;
+        u.ecash_wallets.insert(id, w);
     }
 }
 
@@ -1209,6 +1247,155 @@ mod tests {
         u.config.prefs = serde_json::json!({ "theme": "sessions", "privacy": privacy });
         state.apply_ecash_prefs(u).await;
         state.save_config(&u.config).unwrap();
+    }
+
+    /// Whatever the synced preferences say, every ecash account is in
+    /// exactly one wallet and a wallet's id is one of its own accounts.
+    #[test]
+    fn ecash_groups_are_always_sound() {
+        use crate::config::{ecash_groups, set_ecash_groups, EcashGroup};
+        let mint = |id: &str| AccountSpec::Ecash {
+            id: id.into(),
+            name: id.into(),
+            mint_url: format!("https://{id}.mint.invalid"),
+        };
+        let accounts = vec![mint("a"), mint("b"), mint("c"), mint("d")];
+        let ids = |g: &[EcashGroup]| -> Vec<(String, Vec<String>)> {
+            g.iter()
+                .map(|g| (g.id.0.clone(), g.mints.iter().map(|m| m.0.clone()).collect()))
+                .collect()
+        };
+        let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+
+        // Nothing said: each account is its own wallet (as before 0.1.71).
+        let none = serde_json::json!({ "privacy": { "hub": null } });
+        assert_eq!(
+            ids(&ecash_groups(&none, &accounts)),
+            vec![("a".into(), s(&["a"])), ("b".into(), s(&["b"])), ("c".into(), s(&["c"])), ("d".into(), s(&["d"]))]
+        );
+
+        // A wallet keeps its order (main first) and its own id.
+        let two = serde_json::json!({ "privacy": { "wallets": [{ "id": "a", "mints": ["c", "a"] }] } });
+        assert_eq!(
+            ids(&ecash_groups(&two, &accounts)),
+            vec![("a".into(), s(&["c", "a"])), ("b".into(), s(&["b"])), ("d".into(), s(&["d"]))]
+        );
+
+        // Nonsense is put right: unknown ids dropped, an account claimed
+        // twice stays with the first, an id that isn't one of the wallet's
+        // accounts becomes its first, an empty wallet vanishes.
+        let odd = serde_json::json!({ "privacy": { "wallets": [
+            { "id": "gone", "mints": ["gone", "b", "b", "a"] },
+            { "id": "c", "mints": ["a", "c"] },
+            { "id": "d", "mints": ["nope"] },
+            "junk",
+        ] } });
+        assert_eq!(
+            ids(&ecash_groups(&odd, &accounts)),
+            vec![("b".into(), s(&["b", "a"])), ("c".into(), s(&["c"])), ("d".into(), s(&["d"]))]
+        );
+
+        // Saving writes only wallets of more than one mint, and reads back.
+        let mut prefs = serde_json::json!({ "theme": "sessions", "privacy": { "hub": "a", "ecashOff": false } });
+        let groups = ecash_groups(&two, &accounts);
+        set_ecash_groups(&mut prefs, &groups);
+        assert_eq!(prefs["privacy"]["wallets"], serde_json::json!([{ "id": "a", "mints": ["c", "a"] }]));
+        assert_eq!(prefs["privacy"]["hub"], "a", "the rest of privacy is kept");
+        assert_eq!(ecash_groups(&prefs, &accounts), groups);
+        set_ecash_groups(&mut prefs, &ecash_groups(&none, &accounts));
+        assert!(prefs["privacy"].get("wallets").is_none());
+
+        // The same mint twice is refused, however its address is spelled.
+        let mut config = Config::new(Network::Bitcoin);
+        config.accounts = accounts;
+        let again = AccountSpec::Ecash { id: "e".into(), name: "e".into(), mint_url: "HTTPS://A.mint.invalid/".into() };
+        assert!(config.check_new(&again).is_err());
+        assert!(config.check_new(&mint("e")).is_ok());
+    }
+
+    /// Mints grouped into one wallet show as one account; pausing one mint
+    /// leaves the wallet; removing the mint a wallet began as moves the
+    /// wallet's id, card, name and private-payments choice to its next mint.
+    #[tokio::test]
+    async fn ecash_mints_make_one_wallet() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().to_path_buf(), None);
+        state
+            .create(Seed::from_phrase(ABANDON).unwrap(), "123456")
+            .await
+            .unwrap();
+        let mint = |id: &str, name: &str| AccountSpec::Ecash {
+            id: id.into(),
+            name: name.into(),
+            mint_url: format!("https://{id}.mint.invalid"),
+        };
+        state.add_account(mint("ecash-a", "My ecash")).await.unwrap();
+        state.add_account(mint("ecash-b", "b.mint")).await.unwrap();
+        state.add_account(mint("ecash-c", "Travel")).await.unwrap();
+        let s = |l: &[(&str, &str)]| l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-a", "My ecash"), ("ecash-b", "b.mint"), ("ecash-c", "Travel")]));
+
+        // a and b become one wallet (b its main mint); c stays its own.
+        let wallets = serde_json::json!([{ "id": "ecash-a", "mints": ["ecash-b", "ecash-a"] }]);
+        set_privacy(&state, serde_json::json!({ "hub": "ecash-a", "wallets": wallets })).await;
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-a", "My ecash"), ("ecash-c", "Travel")]));
+        {
+            let g = state.inner.lock().await;
+            let u = g.as_ref().unwrap();
+            assert_eq!(u.ecash.len(), 3, "every mint's account is still open and in use");
+            let w = &u.ecash_wallets[&AccountId::from("ecash-a")];
+            let order: Vec<_> = w.mints().iter().map(|m| m.mint_url()).collect();
+            assert_eq!(order, vec!["https://ecash-b.mint.invalid", "https://ecash-a.mint.invalid"]);
+        }
+
+        // Pausing one mint leaves the wallet, on its other mint.
+        set_privacy(&state, serde_json::json!({ "hub": "ecash-a", "wallets": wallets, "pausedMints": ["ecash-a"] })).await;
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-a", "My ecash"), ("ecash-c", "Travel")]));
+        // Pausing both hides it; through a lock too.
+        set_privacy(&state, serde_json::json!({ "hub": "ecash-a", "wallets": wallets, "pausedMints": ["ecash-a", "ecash-b"] })).await;
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-c", "Travel")]));
+        state.lock().await;
+        state.unlock_with(Seed::from_phrase(ABANDON).unwrap()).await.unwrap();
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-c", "Travel")]));
+        set_privacy(&state, serde_json::json!({ "hub": "ecash-a", "wallets": wallets })).await;
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-a", "My ecash"), ("ecash-c", "Travel")]));
+
+        // A wallet's only mint isn't removed this way.
+        assert!(crate::commands::remove_ecash_mint(&state, "ecash-c".into()).await.is_err());
+
+        // Remove the mint the wallet began as (it's empty).
+        {
+            let mut g = state.inner.lock().await;
+            let u = g.as_mut().unwrap();
+            let mut card = u.config.layout.modules[0].clone();
+            card.id = "ecash:ecash-a".into();
+            u.config.layout.modules.push(card);
+        }
+        crate::commands::remove_ecash_mint(&state, "ecash-a".into()).await.unwrap();
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-b", "My ecash"), ("ecash-c", "Travel")]));
+        let cfg = Config::load(&state.paths.config()).unwrap().unwrap();
+        assert!(cfg.accounts.iter().all(|a| a.id().0 != "ecash-a"));
+        assert!(cfg.layout.modules.iter().any(|m| m.id == "ecash:ecash-b"));
+        assert!(cfg.layout.modules.iter().all(|m| m.id != "ecash:ecash-a"));
+        assert_eq!(cfg.prefs["privacy"]["hub"], "ecash-b");
+        assert!(cfg.prefs["privacy"].get("wallets").is_none(), "one mint left: nothing to list");
+        // And it's the same after a lock.
+        state.lock().await;
+        state.unlock_with(Seed::from_phrase(ABANDON).unwrap()).await.unwrap();
+        assert_eq!(ecash_shown(&state).await, s(&[("ecash-b", "My ecash"), ("ecash-c", "Travel")]));
+    }
+
+    /// The ecash accounts the wallet shows: (id, name).
+    async fn ecash_shown(state: &AppState) -> Vec<(String, String)> {
+        let g = state.inner.lock().await;
+        let u = g.as_ref().unwrap();
+        let mut out = Vec::new();
+        for a in u.wallet.accounts().await.unwrap() {
+            if a.rail == sessions_core::RailKind::Ecash {
+                out.push((a.id.0.clone(), a.name.clone()));
+            }
+        }
+        out
     }
 
 }

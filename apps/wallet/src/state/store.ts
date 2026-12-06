@@ -1,7 +1,7 @@
 import { applyTheme, THEMES, type Appearance, type ThemeId } from "../theme";
 import { adoptAccounts, defaultPrivateModules } from "../modules/adopt";
 import { pinPrompt } from "../components/PinPrompt";
-import { setBalancesHidden } from "../format";
+import { noteMintCounts, setBalancesHidden } from "../format";
 import { create } from "zustand";
 import { api } from "../api";
 import type { AccountInfo, InstalledModule, Layout, Payment, SpendStyle, WalletStatus } from "../api/types";
@@ -394,6 +394,7 @@ export const useWallet = create<State>((set, get) => {
         // The private screen has modules of its own; everything else about
         // the layout (Advanced mode…) is the wallet's.
         const layout = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
+        noteMintCounts(ecashMints.reduce<Record<string, number>>((n, m) => ({ ...n, [m.wallet]: (n[m.wallet] ?? 0) + 1 }), {}));
         set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints });
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).

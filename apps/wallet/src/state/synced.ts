@@ -57,10 +57,12 @@ export interface Synced {
   /**
    * Ecash and private Lightning. `hub`: the ecash account private payments
    * hop through. `ecashOff`: ecash is switched off on every linked device.
-   * `pausedMints`: ecash accounts (ids) switched off one at a time. The
+   * `pausedMints`: ecash accounts (ids) switched off one at a time.
+   * `wallets`: ecash accounts (one per mint) grouped into wallets, main mint
+   * first; an account not listed is a wallet of its own. The
    * native side reads the last two (`config::ecash_in_use`).
    */
-  privacy: { hub: string | null; ecashOff?: boolean; pausedMints?: string[] };
+  privacy: { hub: string | null; ecashOff?: boolean; pausedMints?: string[]; wallets?: { id: string; mints: string[] }[] };
 }
 
 export const SYNCED_DEFAULTS: Synced = {

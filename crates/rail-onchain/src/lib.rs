@@ -399,6 +399,7 @@ impl OnchainAccount {
             private: false,
             payjoin: payjoin_uri.is_some(),
             notes,
+            parts: vec![],
         })
     }
 
@@ -639,6 +640,7 @@ impl Rail for OnchainAccount {
                 fee_sat: None,
                 expires_at: None,
                 watch_id: Some(info.address.to_string()),
+                via: None,
             });
         }
 
@@ -657,6 +659,7 @@ impl Rail for OnchainAccount {
             fee_sat: None,
             expires_at: None,
             watch_id: Some(info.address.to_string()),
+            via: None,
         })
     }
 

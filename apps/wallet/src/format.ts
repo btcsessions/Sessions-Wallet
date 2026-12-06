@@ -79,6 +79,12 @@ export function accountColor(a: AccountInfo): string {
   return "var(--rail-onchain)";
 }
 
+/** How many mints each ecash wallet has (wallet id → count), kept by the store. */
+let mintCounts: Record<string, number> = {};
+export function noteMintCounts(counts: Record<string, number>) {
+  mintCounts = counts;
+}
+
 export function accountKind(a: AccountInfo): string {
   switch (a.custody.type) {
     case "hot":
@@ -90,6 +96,8 @@ export function accountKind(a: AccountInfo): string {
     case "watchOnly":
       return "Watch-only";
     case "mint":
+      // Several mints: how many, not which (that's in the wallet's Mints).
+      if ((mintCounts[a.id] ?? 1) > 1) return `Ecash at ${mintCounts[a.id]} mints`;
       try {
         return `Ecash from ${new URL(a.custody.url).host}`;
       } catch {

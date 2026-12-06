@@ -431,6 +431,7 @@ impl SparkAccount {
             private: false,
             payjoin: false,
             notes: vec![],
+            parts: vec![],
         })
     }
 }
@@ -567,6 +568,7 @@ impl Rail for SparkAccount {
             fee_sat: None,
             expires_at: None,
             watch_id: None,
+            via: None,
         };
         match req.method {
             Method::SparkAddress => {

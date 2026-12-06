@@ -163,10 +163,32 @@ impl EcashAccount {
                 if let Some(db) = shared_db(&db_path) {
                     return Ok(db);
                 }
-                ensure_redb_tables(&db_path)?;
-                let db = Arc::new(WalletRedbDatabase::new(&db_path).map_err(|e| e.to_string())?);
-                remember_db(&db_path, &db);
-                Ok(db)
+                // The last handle may be going away right now (lock then
+                // unlock, a setting changed): nothing shares it any more,
+                // but the file's lock is held until it has finished closing
+                // (which writes to disk). Give it a moment.
+                let mut tries = 0;
+                loop {
+                    let opened = ensure_redb_tables(&db_path).and_then(|()| {
+                        WalletRedbDatabase::new(&db_path).map_err(|e| e.to_string())
+                    });
+                    match opened {
+                        Ok(db) => {
+                            let db = Arc::new(db);
+                            remember_db(&db_path, &db);
+                            return Ok(db);
+                        }
+                        Err(e) if tries < 30 && e.to_ascii_lowercase().contains("already open") => {
+                            tries += 1;
+                            tracing::debug!("ecash: {} is still closing ({e}); try {tries}", db_path.display());
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            if let Some(db) = shared_db(&db_path) {
+                                return Ok(db);
+                            }
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
             })
         };
         let db = match open_db(config.db_path.clone()).await {
@@ -598,6 +620,7 @@ impl sessions_core::Rail for EcashAccount {
             fee_sat: None,
             expires_at: (quote.expiry > 0).then_some(quote.expiry),
             watch_id: Some(quote.id),
+            via: None,
         })
     }
 
@@ -630,7 +653,9 @@ impl sessions_core::Rail for EcashAccount {
             .wallet
             .melt_quote(PaymentMethod::BOLT11, invoice_str.trim(), options, None)
             .await
-            .map_err(rail_err)?;
+            .map_err(rail_err);
+        self.note_contact(&quote);
+        let quote = quote?;
 
         let amount_sat = quote.amount.to_u64();
         let fee_sat = quote.fee_reserve.to_u64();
@@ -650,6 +675,7 @@ impl sessions_core::Rail for EcashAccount {
             private: false,
             payjoin: false,
             notes: vec![],
+            parts: vec![],
         })
     }
 
@@ -664,35 +690,15 @@ impl sessions_core::Rail for EcashAccount {
             return Err(Error::Unsupported(format!("send via {:?}", quote.method)));
         }
         let needed = quote.amount_sat.saturating_add(quote.fee_sat);
-
-        let prepared = match self
-            .wallet
-            .prepare_melt(&quote.handle, HashMap::new())
-            .await
-        {
-            Ok(p) => p,
-            Err(e) => return Err(self.spend_err(e, needed).await),
-        };
-        let finalized = prepared.confirm().await.map_err(rail_err)?;
-
-        let status = match finalized.state() {
-            MeltQuoteState::Paid => PaymentStatus::Complete,
-            // Unknown is treated as in-flight: the funds are not known to be back.
-            MeltQuoteState::Pending | MeltQuoteState::Unknown => PaymentStatus::Pending,
-            s @ (MeltQuoteState::Unpaid | MeltQuoteState::Failed) => {
-                return Err(Error::rail(
-                    RAIL,
-                    format!("Lightning payment failed (quote state {s})"),
-                ));
-            }
-        };
+        let (status, amount_sat, fee_sat) =
+            self.pay_quote(&quote.handle, needed, HashMap::new()).await?;
 
         Ok(Payment {
-            id: finalized.quote_id().to_string(),
+            id: quote.handle,
             account: self.id.clone(),
             direction: Direction::Outgoing,
-            amount_sat: finalized.amount().to_u64(),
-            fee_sat: finalized.fee_paid().to_u64(),
+            amount_sat,
+            fee_sat,
             status,
             method: Method::Bolt11,
             timestamp: now(),
@@ -808,7 +814,9 @@ impl sessions_core::Rail for EcashAccount {
 #[cfg(test)]
 mod fake_mint;
 mod live;
+mod multi;
 mod repair;
+pub use multi::EcashWallet;
 pub use repair::{MintContact, MAX_SLOT, SLOT};
 #[cfg(test)]
 mod tests;

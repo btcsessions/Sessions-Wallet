@@ -464,6 +464,7 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
         )}
 
         {prepared && <QuoteNotes notes={prepared.quote.notes} payjoin={prepared.quote.payjoin} />}
+        {prepared && <QuoteParts parts={prepared.quote.parts} />}
 
         {prepared && (
           <div className="group">
@@ -624,5 +625,30 @@ function PrivateReview({ amount, payer, quote, error, busy, onSend }: { amount: 
         {busy ? "Sending privately…" : "Hold to send privately"}
       </HoldButton>
     </>
+  );
+}
+
+/** An ecash wallet paying from more than one mint: one quiet line, the split behind Show. */
+function QuoteParts({ parts }: { parts?: { source: string; amountSat: number; feeSat: number }[] }) {
+  const [open, setOpen] = useState(false);
+  if (!parts || parts.length < 2) return null;
+  return (
+    <div className="quote-parts">
+      <button className="quote-parts-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="swap" size={16} />
+        <span className="grow">Paid from {parts.length} mints as one payment</span>
+        <span className="text-button strong">{open ? "Hide" : "Show"}</span>
+      </button>
+      {open && (
+        <ul className="quote-parts-list">
+          {parts.map((p) => (
+            <li key={p.source}>
+              <span className="grow">{p.source.replace(/^mint\./, "")}</span>
+              <span className="mint-sats">{formatSats(p.amountSat)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

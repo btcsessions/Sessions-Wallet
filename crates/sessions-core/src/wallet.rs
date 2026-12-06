@@ -722,6 +722,7 @@ mod tests {
                 fee_sat: None,
                 expires_at: None,
                 watch_id: None,
+                via: None,
             })
         }
         async fn prepare_send(&self, req: SendRequest) -> Result<SendQuote> {
@@ -751,6 +752,7 @@ mod tests {
                 private: false,
                 payjoin: false,
                 notes: vec![],
+                parts: vec![],
             })
         }
         async fn send(&self, q: SendQuote, _signed: Option<String>) -> Result<Payment> {
@@ -1275,6 +1277,7 @@ mod tests {
             private: false,
             payjoin: false,
             notes: vec![],
+            parts: vec![],
         };
         let p = w.confirm_quote(bump.clone()).await.unwrap();
         assert_eq!((p.amount_sat, p.fee_sat), (0, 700));

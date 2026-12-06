@@ -15,6 +15,8 @@ import { SpendingDeposits } from "../components/SpendingDeposits";
 import { SpendingRecovery } from "../components/SpendingHealth";
 import { EcashQuoteForm, useEcashCheck } from "../components/EcashClaim";
 import { EcashContactNotice, useEcashDown } from "../components/EcashContact";
+import { AddMint, MintsList, MintView } from "../components/EcashMints";
+import { mintLabel, useAccountIntent, useWalletMints } from "../state/ecash";
 import { SweepOption } from "../components/Sweep";
 import { VaultKeys, VaultProposals } from "./VaultPanel";
 import { useWallet } from "../state/store";
@@ -24,7 +26,7 @@ import { withCardFor } from "../modules/adopt";
 import { useHomeCard } from "./AccountsSheet";
 
 /** What the options panel is showing. Views opened straight from the screen (not through the menu) have no way back to the menu. */
-type View = "menu" | "details" | "keys" | "quote" | "accounts" | "discover" | "address";
+type View = "menu" | "details" | "keys" | "quote" | "accounts" | "discover" | "address" | "mints" | "mint" | "add-mint";
 const VIEW_TITLE: Record<Exclude<View, "menu">, string> = {
   details: "Wallet details",
   keys: "Keys",
@@ -32,6 +34,9 @@ const VIEW_TITLE: Record<Exclude<View, "menu">, string> = {
   accounts: "Accounts",
   discover: "Other accounts",
   address: "Lightning address",
+  mints: "Mints",
+  mint: "Mint",
+  "add-mint": "Add a mint",
 };
 
 function mintHost(url: string): string {
@@ -64,6 +69,10 @@ function AccountView({ a }: { a: AccountInfo }) {
   const home = useHomeCard(a);
   const ecashCheck = useEcashCheck(id);
   const mintDown = useEcashDown(id);
+  const mints = useWalletMints(id);
+  const mintsDown = useWallet((s) => mints.filter((m) => m.active && s.ecashContact[m.id]?.error).length);
+  const [mintId, setMintId] = useState<string | null>(null);
+  const intent = useAccountIntent((s) => s.intent);
 
   const { value, suffix } = amountParts(held(a), unit, price, currency);
   // Under the balance: the same amount the other way (dollars under sats, sats under dollars).
@@ -88,6 +97,12 @@ function AccountView({ a }: { a: AccountInfo }) {
 
   // Anything opening over this screen (a sheet, a settings page) takes the panel away with it.
   useEffect(() => setPanel(null), [sheet]);
+  // Sent here to see this wallet's mints (from Settings, or adding a mint).
+  useEffect(() => {
+    if (intent?.id !== id) return;
+    setPanel({ view: intent.view, viaMenu: false });
+    useAccountIntent.getState().clear();
+  }, [intent, id]);
 
   const show = (view: View) => setPanel({ view, viaMenu: panel?.view === "menu" });
   const go = (next: Parameters<typeof open>[0]) => {
@@ -215,18 +230,21 @@ function AccountView({ a }: { a: AccountInfo }) {
           </button>
         );
       case "mint": {
-        const host = mintHost(a.custody.url);
+        // One mint: its name. Several: just how many (which holds what is in Mints).
+        const several = mints.length > 1;
+        const what = several ? `${mints.length} mints` : mints[0] ? mintLabel(mints[0]) : mintHost(a.custody.url);
         return (
           <button
             className={`acct-pill${mintDown ? " offline" : ""}`}
-            aria-label={`Mint: ${host}${mintDown ? ", can't be reached" : ""}. Opens mint settings`}
-            onClick={() => go({ name: "settings", page: "ecash" })}
+            aria-label={`${several ? what : `Mint: ${what}`}${mintDown ? ", one can't be reached" : ""}. Opens mints`}
+            onClick={() => setPanel({ view: "mints", viaMenu: false })}
           >
             <span className="acct-pill-icon" style={{ color: mintDown ? "var(--accent-ink)" : "var(--rail-ecash)" }}>
-              <Icon name={mintDown ? "offline" : "server"} size={16} />
+              <Icon name={mintDown ? "offline" : "bank"} size={16} />
             </span>
-            <span className="acct-pill-text">{host}</span>
-            {mintDown && <span className="soft">offline</span>}
+            <span className="acct-pill-text">{what}</span>
+            {!several && <span className="soft">mint</span>}
+            {mintDown && <span className="soft">{several ? `${mintsDown} offline` : "offline"}</span>}
             {chevron}
           </button>
         );
@@ -259,7 +277,7 @@ function AccountView({ a }: { a: AccountInfo }) {
               onClick={() => void ecashCheck.check()}
             />
             <OptionRow icon="hash" tone="violet" label="Collect by quote ID" onClick={() => show("quote")} />
-            {a.custody.type === "mint" && <OptionRow icon="server" tone="accent" label="Mints" value={mintHost(a.custody.url)} onClick={() => go({ name: "settings", page: "ecash" })} />}
+            {a.custody.type === "mint" && <OptionRow icon="bank" tone="accent" label="Mints" value={mints.length > 1 ? String(mints.length) : mints[0] ? mintLabel(mints[0]) : mintHost(a.custody.url)} onClick={() => show("mints")} />}
           </>
         )}
         {a.rail === "onchain" && a.custody.type === "hot" && <PayjoinOption account={id} />}
@@ -280,7 +298,11 @@ function AccountView({ a }: { a: AccountInfo }) {
           <OptionRow icon="trash" tone="danger" label={`Remove ${a.name}`} chevron={false} disabled={busy} onClick={() => void remove()} />
         </OptionGroup>
       )}
-      {a.custody.type === "mint" && <p className="option-note">Held by the mint at {a.custody.url}. Keep amounts small and transfer larger ones to Spending or a vault.</p>}
+      {a.custody.type === "mint" && (
+        <p className="option-note">
+          {mints.length > 1 ? "Held by your mints" : `Held by the mint at ${a.custody.url}`}. Keep amounts small and transfer larger ones to Spending or a vault.
+        </p>
+      )}
     </>
   );
 
@@ -353,10 +375,28 @@ function AccountView({ a }: { a: AccountInfo }) {
 
       {view && (
         <OptionsPanel
-          title={view === "menu" ? `${a.name} options` : VIEW_TITLE[view]}
+          title={view === "menu" ? `${a.name} options` : view === "mint" ? (mints.find((m) => m.id === mintId) ? mintLabel(mints.find((m) => m.id === mintId)!) : "Mint") : VIEW_TITLE[view]}
           onClose={() => setPanel(null)}
-          onBack={view !== "menu" && panel.viaMenu ? () => setPanel({ view: "menu", viaMenu: false }) : undefined}
+          onBack={
+            view === "mint" || view === "add-mint"
+              ? () => setPanel({ view: "mints", viaMenu: panel.viaMenu })
+              : view !== "menu" && panel.viaMenu
+                ? () => setPanel({ view: "menu", viaMenu: false })
+                : undefined
+          }
         >
+          {view === "mints" && (
+            <MintsList
+              wallet={id}
+              onMint={(m) => {
+                setMintId(m);
+                setPanel({ view: "mint", viaMenu: panel.viaMenu });
+              }}
+              onAdd={() => setPanel({ view: "add-mint", viaMenu: panel.viaMenu })}
+            />
+          )}
+          {view === "mint" && mintId && <MintView mint={mintId} onGone={() => setPanel({ view: "mints", viaMenu: panel.viaMenu })} />}
+          {view === "add-mint" && <AddMint wallet={id} onDone={() => setPanel({ view: "mints", viaMenu: panel.viaMenu })} />}
           {view === "menu" && menu}
           {view === "details" && <WalletDetails id={id} name={a.name} />}
           {view === "keys" && <VaultKeys account={id} />}

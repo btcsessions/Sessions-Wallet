@@ -11,7 +11,7 @@ import { useWallet } from "../state/store";
 import { Icon } from "../components/Icon";
 import { activeAccounts } from "../modules/AccountModule";
 import { MintPicker, SpeedSwitch, usePrivateHub, type Speed } from "../components/PrivateLightning";
-import { usePrivateOffered } from "../state/ecash";
+import { mintLabel, usePrivateOffered } from "../state/ecash";
 
 /**
  * Methods to offer for an account, best first. Spark addresses only work
@@ -82,6 +82,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
   const [speed, setSpeed] = useState<Speed>("fast");
   const hub = usePrivateHub();
   const privateOffered = usePrivateOffered();
+  const mainMint = useWallet((s) => s.ecashMints.find((m) => m.wallet === accountId && m.main));
   const canPrivate = advanced && privateOffered && method === "bolt11" && !!account && account.rail !== "ecash";
   const isPrivate = canPrivate && speed === "private";
   const hubId = isPrivate ? hub?.id : undefined;
@@ -325,6 +326,16 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
         <VerifyOnDevice account={account} request={target.request} first onSkip={() => setSkipVerify(true)} />
       ) : target ? (
         <>
+          {target.via && (
+            <div className="acct-alert" role="status" style={{ marginBottom: 12 }}>
+              <div className="acct-alert-line">
+                <Icon name="warn" size={18} />
+                <span className="grow">
+                  {mainMint ? `${mintLabel(mainMint)} can't be reached.` : "Your main mint can't be reached."} This one arrives at <strong>{target.via.replace(/^mint\./, "")}</strong>.
+                </span>
+              </div>
+            </div>
+          )}
           <div className="qr-wrap">
             {/* LNURL in the QR scans in every Lightning wallet; the address shows as text. */}
             <QR value={method === "lightningAddress" && lnAddress ? `lightning:${lnAddress.lnurl.toUpperCase()}` : target.request} />

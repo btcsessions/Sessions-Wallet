@@ -6,7 +6,7 @@ use cdk::wallet::MintConnector;
 use sessions_core::{FeePriority, Rail};
 
 use super::*;
-use crate::fake_mint::{fake_invoice, FakeMint, FEE_PAID, FEE_RESERVE};
+use crate::fake_mint::{fake_invoice, FakeLn, FakeMint, FEE_PAID, FEE_RESERVE};
 
 const MINT: &str = "https://fake.mint";
 const OTHER_MINT: &str = "https://other.mint";
@@ -476,6 +476,7 @@ impl Rail for FakeSpending {
             fee_sat: None,
             expires_at: None,
             watch_id: None,
+            via: None,
         })
     }
     async fn invoice_for(&self, _r: &PaymentRequest, amount: Sats) -> Result<String> {
@@ -493,6 +494,7 @@ impl Rail for FakeSpending {
             private: false,
             payjoin: false,
             notes: vec![],
+            parts: vec![],
         })
     }
     async fn send(&self, quote: SendQuote, _: Option<String>) -> Result<Payment> {
@@ -1094,4 +1096,269 @@ async fn the_websocket_reports_spent_ecash_and_paid_quotes() {
     eventually("paid notice", async || a.live.paid(&quote)).await;
     assert!(a.check_incoming(&quote).await.unwrap());
     assert_eq!(a.info().await.unwrap().balance.confirmed, 130 - gone);
+}
+
+// ---------- one wallet, several mints ----------
+
+/// A wallet over two fake mints: "a" is the main mint, "b" the fallback.
+struct TwoMints {
+    _dir: TempDir,
+    wallet: EcashWallet,
+    a: Arc<EcashAccount>,
+    b: Arc<EcashAccount>,
+    mint_a: Arc<FakeMint>,
+    mint_b: Arc<FakeMint>,
+    ln: Arc<FakeLn>,
+}
+
+/// `sharing`: whether each mint shares payments (NUT-15).
+async fn two_mints(tag: &str, sharing: (bool, bool)) -> TwoMints {
+    let dir = TempDir::new(tag);
+    let ln = Arc::new(FakeLn::default());
+    let mint_a = Arc::new(FakeMint::new(11));
+    let mint_b = Arc::new(FakeMint::new(22));
+    if sharing.0 {
+        mint_a.share_payments(&ln);
+    }
+    if sharing.1 {
+        mint_b.share_payments(&ln);
+    }
+    let a = Arc::new(open(&dir, "a", MINT, PHRASE_A, &mint_a).await);
+    let b = Arc::new(open(&dir, "b", OTHER_MINT, PHRASE_A, &mint_b).await);
+    let wallet =
+        EcashWallet::new(AccountId::from("a"), "Ecash".into(), vec![a.clone(), b.clone()]).unwrap();
+    TwoMints { _dir: dir, wallet, a, b, mint_a, mint_b, ln }
+}
+
+async fn balance(r: &dyn Rail) -> u64 {
+    r.info().await.unwrap().balance.confirmed
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wallet_adds_up_its_mints_and_receives_into_the_main_one() {
+    let t = two_mints("multi-sum", (true, true)).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    // Receiving goes to the main mint, and says nothing about it.
+    let target = t
+        .wallet
+        .receive(ReceiveRequest { method: Method::Bolt11, amount_sat: Some(1000), description: None })
+        .await
+        .unwrap();
+    assert_eq!(target.via, None);
+    let quote = target.watch_id.clone().unwrap();
+    t.mint_a.pay_mint_quote(&quote);
+    t.wallet.sync().await.unwrap();
+
+    assert_eq!(balance(t.a.as_ref()).await, 1000);
+    assert_eq!(balance(t.b.as_ref()).await, 500);
+    assert_eq!(balance(&t.wallet).await, 1500);
+    let info = t.wallet.info().await.unwrap();
+    assert_eq!(info.id, AccountId::from("a"));
+    assert_eq!(info.name, "Ecash");
+
+    // One activity list, every line under the wallet's own id.
+    let pays = t.wallet.payments(10).await.unwrap();
+    assert_eq!(pays.len(), 2);
+    assert!(pays.iter().all(|p| p.account == AccountId::from("a")));
+    assert_eq!(pays.iter().map(|p| p.amount_sat).sum::<u64>(), 1500);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn receiving_falls_back_while_the_main_mint_is_down_and_returns_to_it() {
+    let t = two_mints("multi-fallback", (true, true)).await;
+    let ask = || ReceiveRequest { method: Method::Bolt11, amount_sat: Some(700), description: None };
+
+    t.mint_a.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    let target = t.wallet.receive(ask()).await.unwrap();
+    assert_eq!(target.via.as_deref(), Some("other.mint"), "the fallback took it, and it says so");
+    assert!(t.a.mint_contact().error.is_some());
+    let quote = target.watch_id.clone().unwrap();
+    t.mint_b.pay_mint_quote(&quote);
+    // The wallet finds the quote at the mint that made it.
+    assert!(t.wallet.check_incoming(&quote).await.unwrap());
+    assert_eq!(balance(t.b.as_ref()).await, 700);
+    assert_eq!(balance(&t.wallet).await, 700);
+    // Still down: still the fallback, and syncing isn't an error.
+    assert_eq!(t.wallet.receive(ask()).await.unwrap().via.as_deref(), Some("other.mint"));
+    t.wallet.sync().await.unwrap();
+
+    // Back: the next receive goes to the main mint again.
+    t.mint_a.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+    let target = t.wallet.receive(ask()).await.unwrap();
+    assert_eq!(target.via, None);
+    assert!(t.a.mint_contact().error.is_none());
+
+    // Both down: an error, not a made-up invoice.
+    t.mint_a.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    t.mint_b.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(t.wallet.receive(ask()).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_mint_pays_when_one_holds_enough() {
+    let t = two_mints("multi-one", (true, true)).await;
+    receive_paid(&t.a, &t.mint_a, 1000).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    let invoice = fake_invoice(300, 1);
+    let q = t.wallet.prepare_send(bolt11_send(invoice.clone())).await.unwrap();
+    assert!(q.parts.is_empty(), "nothing to show: one mint pays");
+    assert_eq!((q.amount_sat, q.fee_sat), (300, FEE_RESERVE));
+    let p = t.wallet.send(q, None).await.unwrap();
+    assert_eq!(p.status, PaymentStatus::Complete);
+    assert_eq!((p.amount_sat, p.fee_sat), (300, FEE_PAID));
+    assert_eq!(t.mint_a.paid_invoices.lock().unwrap().as_slice(), &[invoice]);
+    assert!(t.mint_b.paid_invoices.lock().unwrap().is_empty());
+    assert_eq!(balance(t.a.as_ref()).await, 1000 - 300 - FEE_PAID);
+    assert_eq!(balance(t.b.as_ref()).await, 500);
+
+    // More than the main mint has left, but the fallback covers it alone.
+    receive_paid(&t.b, &t.mint_b, 400).await;
+    let q = t.wallet.prepare_send(bolt11_send(fake_invoice(800, 2))).await.unwrap();
+    assert!(q.parts.is_empty());
+    t.wallet.send(q, None).await.unwrap();
+    assert_eq!(balance(t.b.as_ref()).await, 900 - 800 - FEE_PAID);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mints_share_a_payment_no_one_of_them_can_make() {
+    let t = two_mints("multi-share", (true, true)).await;
+    receive_paid(&t.a, &t.mint_a, 1000).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    let invoice = fake_invoice(1200, 3);
+    let q = t.wallet.prepare_send(bolt11_send(invoice.clone())).await.unwrap();
+    assert_eq!(q.amount_sat, 1200);
+    assert_eq!(q.parts.len(), 2, "{:?}", q.parts);
+    assert_eq!(q.parts.iter().map(|p| p.amount_sat).sum::<u64>(), 1200);
+    assert_eq!(q.fee_sat, 2 * FEE_RESERVE);
+    // The fullest mint takes the bigger part, and each part fits its mint.
+    assert_eq!(q.parts[0].source, "fake.mint");
+    assert!(q.parts[0].amount_sat + q.parts[0].fee_sat <= 1000);
+    assert!(q.parts[1].amount_sat + q.parts[1].fee_sat <= 500);
+
+    let p = t.wallet.send(q, None).await.unwrap();
+    assert_eq!(p.status, PaymentStatus::Complete);
+    assert_eq!((p.amount_sat, p.fee_sat), (1200, 2 * FEE_PAID));
+    assert_eq!(t.ln.settled.lock().unwrap().as_slice(), &[invoice]);
+    assert_eq!(balance(&t.wallet).await, 1500 - 1200 - 2 * FEE_PAID);
+
+    // One line in the activity for the whole payment.
+    let out: Vec<_> = t
+        .wallet
+        .payments(10)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.direction == Direction::Outgoing)
+        .collect();
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!((out[0].amount_sat, out[0].fee_sat), (1200, 2 * FEE_PAID));
+    assert_eq!(out[0].status, PaymentStatus::Complete);
+    assert_eq!(out[0].id, p.id);
+
+    // More than everything: says how much there is.
+    match t.wallet.prepare_send(bolt11_send(fake_invoice(5000, 4))).await {
+        Err(Error::InsufficientFunds { needed, available }) => {
+            assert_eq!((needed, available), (5000, 1500 - 1200 - 2 * FEE_PAID));
+        }
+        other => panic!("expected InsufficientFunds, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shared_payment_that_cannot_complete_gives_everything_back() {
+    let t = two_mints("multi-fail", (true, true)).await;
+    receive_paid(&t.a, &t.mint_a, 1000).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    let q = t.wallet.prepare_send(bolt11_send(fake_invoice(1200, 5))).await.unwrap();
+    assert_eq!(q.parts.len(), 2);
+    // One mint drops out between the quote and the payment: its part never
+    // goes out, so the other mint's part is never taken.
+    t.mint_b.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    let r = t.wallet.send(q, None).await;
+    // The main mint's part failed for certain. The other mint never
+    // answered, so its part isn't known either way: pending, not "sent".
+    if let Ok(p) = &r {
+        assert_eq!(p.status, PaymentStatus::Pending, "{p:?}");
+    }
+    assert!(t.ln.settled.lock().unwrap().is_empty());
+    assert_eq!(balance(t.a.as_ref()).await, 1000, "the main mint's part came back at once");
+
+    // When the mint answers again, its part is found unpaid and comes back.
+    t.mint_b.offline.store(false, std::sync::atomic::Ordering::SeqCst);
+    t.wallet.sync().await.unwrap();
+    assert_eq!(balance(t.a.as_ref()).await, 1000, "the main mint's part came back");
+    assert_eq!(balance(t.b.as_ref()).await, 500);
+    let pending = t.wallet.info().await.unwrap().balance.pending_out;
+    assert_eq!(pending, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mints_that_cannot_share_say_so_and_spend_nothing() {
+    // The fallback doesn't share payments.
+    let t = two_mints("multi-noshare", (true, false)).await;
+    receive_paid(&t.a, &t.mint_a, 1000).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    let e = t.wallet.prepare_send(bolt11_send(fake_invoice(1200, 6))).await.unwrap_err();
+    assert!(e.to_string().contains("can't share a payment"), "{e}");
+    assert_eq!(balance(&t.wallet).await, 1500);
+    // Either one alone still pays what it can.
+    let q = t.wallet.prepare_send(bolt11_send(fake_invoice(450, 7))).await.unwrap();
+    t.wallet.send(q, None).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mint_can_be_emptied_into_another() {
+    let t = two_mints("multi-move", (true, true)).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    let moved = t
+        .wallet
+        .move_between(&AccountId::from("b"), &AccountId::from("a"))
+        .await
+        .unwrap();
+    assert!(moved > 450 && moved < 500, "{moved}");
+    // The fallback paid the main mint's invoice.
+    let invoice = t.mint_b.paid_invoices.lock().unwrap().last().cloned().unwrap();
+    assert!(t.mint_a.pay_invoice(&invoice));
+    // As the mint's websocket would say (the move already asked once).
+    for q in t.a.wallet.get_unissued_mint_quotes().await.unwrap() {
+        t.a.live.mark_paid(&q.id);
+    }
+    t.wallet.sync().await.unwrap();
+    assert_eq!(balance(t.a.as_ref()).await, moved);
+    let left = balance(t.b.as_ref()).await;
+    assert!(left < 20, "what's left is the unused fee reserve: {left}");
+    assert_eq!(balance(&t.wallet).await, 500 - FEE_PAID);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tokens_belong_to_one_mint() {
+    let t = two_mints("multi-token", (true, true)).await;
+    receive_paid(&t.a, &t.mint_a, 100).await;
+    receive_paid(&t.b, &t.mint_b, 500).await;
+
+    // Made from a mint that holds enough (here only the fallback does).
+    let made = t.wallet.create_token(300, None).await.unwrap();
+    assert_eq!(made.account, AccountId::from("a"));
+    let token = made.token.clone().unwrap();
+    assert_eq!(balance(t.a.as_ref()).await, 100);
+    // More than any one mint holds, though the wallet holds it in all.
+    receive_paid(&t.a, &t.mint_a, 150).await;
+    let e = t.wallet.create_token(400, None).await.unwrap_err();
+    assert!(e.to_string().contains("comes from one mint"), "{e}");
+
+    // A second wallet on another phrase redeems it into the mint it's from.
+    let dir = TempDir::new("multi-token-2");
+    let a2 = Arc::new(open(&dir, "a2", MINT, PHRASE_B, &t.mint_a).await);
+    let b2 = Arc::new(open(&dir, "b2", OTHER_MINT, PHRASE_B, &t.mint_b).await);
+    let other = EcashWallet::new(AccountId::from("a2"), "Ecash".into(), vec![a2.clone(), b2.clone()]).unwrap();
+    let got = other.redeem(PaymentRequest::CashuToken { token }).await.unwrap();
+    assert_eq!(got.account, AccountId::from("a2"));
+    assert_eq!(balance(b2.as_ref()).await, 300);
+    assert_eq!(balance(a2.as_ref()).await, 0);
 }

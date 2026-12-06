@@ -5729,3 +5729,145 @@ button.acct-alert.tappable > svg:last-child {
   right: -36px;
   bottom: -36px;
 }
+
+/* Mints: an ecash wallet's mints, in its options panel. */
+.mint-summary {
+  margin: 2px 4px 14px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--label-2);
+}
+.mint-summary strong {
+  color: var(--label);
+  font-weight: 700;
+}
+.option-label-row {
+  margin: 16px 4px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--label-2);
+}
+.option-label-row:first-child {
+  margin-top: 0;
+}
+.mint-sats {
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.mint-badge {
+  margin-right: 8px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.mint-warn {
+  color: var(--accent);
+}
+.mint-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 18px;
+  text-align: center;
+}
+.mint-head-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--rail-ecash) 16%, transparent);
+  color: var(--rail-ecash);
+}
+.mint-head-sub {
+  font-size: 13px;
+  color: var(--label-2);
+}
+.mint-head-sub.mint-warn {
+  color: var(--accent);
+}
+.mint-head-balance {
+  margin: 2px 0 0;
+  font-size: 44px;
+  line-height: 1;
+}
+.mint-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 12px 0 14px;
+  color: var(--label-2);
+}
+.mint-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--label);
+  font: inherit;
+}
+.option-row.mint-suggest {
+  cursor: default;
+}
+.option-row.mint-suggest .btn {
+  flex: none;
+}
+
+/* Pay sheet: an ecash wallet paying from several mints. */
+.quote-parts {
+  margin: 8px 0 0;
+}
+.quote-parts-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.quote-parts-line > svg {
+  flex: none;
+  color: var(--rail-ecash);
+}
+.quote-parts-list {
+  margin: 0;
+  padding: 2px 14px;
+  list-style: none;
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.quote-parts-list li {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+}
+.quote-parts-list li + li {
+  border-top: 1px solid var(--separator);
+}
+.quote-parts .grow {
+  flex: 1;
+  min-width: 0;
+}
+.quote-parts-list {
+  margin-bottom: 10px;
+}

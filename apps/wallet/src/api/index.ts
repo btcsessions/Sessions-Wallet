@@ -283,6 +283,12 @@ export interface WalletApi {
   ecashContact(): Promise<Record<string, MintContact>>;
   /** Every ecash account, switched-off ones included. Reads this device only. */
   ecashMints(): Promise<EcashMint[]>;
+  /** Add a mint to an ecash wallet, as its last fallback. Asks the mint for its info once. */
+  ecashAddMint(wallet: string, mintUrl: string): Promise<string>;
+  /** Take an empty mint out of its wallet. The synced preferences change: reload them after. */
+  ecashRemoveMint(mint: string): Promise<void>;
+  /** Move what a fallback mint holds to its wallet's main mint over Lightning. Sats sent. */
+  ecashMoveToMain(mint: string): Promise<number>;
   /** Price recovering Spending's recoverable funds to an on-chain address. */
   prepareSpendingRecovery(account: string, address: string, feeRateSatVb: number): Promise<RecoveryQuote>;
   /** Recover what was priced; returns the txids. */

@@ -716,6 +716,7 @@ impl SwapProvider for SparkForwarder {
             fee_sat: Some(fee),
             expires_at: Some(invoice.expires_at),
             watch_id: Some(invoice.payment_hash),
+            via: None,
         })
     }
 
@@ -1069,6 +1070,7 @@ mod tests {
             fee_sat: None,
             expires_at: None,
             watch_id: None,
+            via: None,
         }
     }
 

@@ -54,6 +54,8 @@ pub(crate) struct Live {
     wake: tokio::sync::Notify,
     /// Tests: connect here instead of the mint's address.
     url_override: Mutex<Option<String>>,
+    /// The running websocket task, so it can be stopped (`stop_live`).
+    task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl Live {
@@ -132,7 +134,18 @@ impl EcashAccount {
         let Some(url) = url else { return };
         let weak = Arc::downgrade(self);
         let live = self.live.clone();
-        tokio::spawn(run(weak, live, url));
+        let task = tokio::spawn(run(weak, live, url));
+        *self.live.task.lock().unwrap_or_else(|e| e.into_inner()) = Some(task.abort_handle());
+    }
+
+    /// Close the mint's websocket and stop reconnecting (the account was
+    /// switched off). `start_live` opens it again.
+    pub fn stop_live(&self) {
+        if let Some(task) = self.live.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            task.abort();
+        }
+        self.live.down();
+        self.live.started.store(false, Ordering::SeqCst);
     }
 
     #[cfg(test)]

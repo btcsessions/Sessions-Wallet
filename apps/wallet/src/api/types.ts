@@ -119,6 +119,8 @@ export interface ReceiveTarget {
   feeSat?: number | null;
   expiresAt?: number | null;
   watchId?: string | null;
+  /** An ecash wallet whose main mint couldn't be reached: the mint (host) that took this one instead. */
+  via?: string | null;
 }
 
 export type FeePriority = "fast" | "normal" | "slow" | number;
@@ -135,6 +137,8 @@ export interface SendQuote {
   /** Will try payjoin first, with this transaction as the fallback. */
   payjoin?: boolean;
   notes?: string[];
+  /** An ecash wallet paying from more than one mint: who pays how much. */
+  parts?: { source: string; amountSat: number; feeSat: number }[];
 }
 
 export interface Prepared {
@@ -257,11 +261,18 @@ export interface MintContact {
   error: string | null;
 }
 
-/** One ecash account, for Settings → Ecash (switched-off ones included). */
+/** One mint of an ecash wallet (switched-off ones included). */
 export interface EcashMint {
   id: string;
   name: string;
   mintUrl: string;
+  /** The ecash wallet it's part of (that wallet's account id). */
+  wallet: string;
+  walletName: string;
+  /** New sats arrive here: the first of the wallet's mints. */
+  main: boolean;
+  /** Can share one payment with other mints (multinut). null: not known yet. */
+  splits: boolean | null;
   /** In the wallet and talking to its mint; false while ecash is off or this mint is paused. */
   active: boolean;
   /** What it holds, as this device last knew. */

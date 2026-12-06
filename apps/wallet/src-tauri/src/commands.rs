@@ -978,23 +978,43 @@ async fn spending(state: &AppState, id: &AccountId) -> Result<Arc<rail_spark::Sp
         .ok_or_else(|| Error::Unsupported("receive bitcoin deposits to claim".into()))
 }
 
+/// The ecash accounts in use behind `account`: an ecash wallet's mints (main
+/// first), or the one account when `account` is a mint's own id.
+async fn ecash_members(
+    state: &AppState,
+    account: &AccountId,
+) -> Result<Vec<Arc<rail_ecash::EcashAccount>>> {
+    let guard = state.inner.lock().await;
+    let u = guard.as_ref().ok_or(Error::Locked)?;
+    let groups = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts);
+    let ids = match groups.iter().find(|g| &g.id == account) {
+        Some(g) => g.mints.clone(),
+        None => vec![account.clone()],
+    };
+    Ok(ids.iter().filter_map(|id| u.ecash.get(id).cloned()).collect())
+}
+
 /// Collect a paid ecash quote by its ID (one this device lost track of: made
 /// on another device, or before a reinstall). Returns the sats collected.
+/// A quote belongs to one mint: each of the wallet's mints is asked in turn
+/// until one has it.
 #[tauri::command]
 pub async fn claim_ecash_quote(
     state: State<'_, AppState>,
     account: AccountId,
     quote_id: String,
 ) -> Result<u64> {
-    let a = {
-        let guard = state.inner.lock().await;
-        let u = guard.as_ref().ok_or(Error::Locked)?;
-        u.ecash
-            .get(&account)
-            .cloned()
-            .ok_or_else(|| Error::Unsupported("collect ecash quotes".into()))?
-    };
-    a.claim_quote(&quote_id).await
+    let mints = ecash_members(&state, &account).await?;
+    let mut first_err = None;
+    for a in &mints {
+        match a.claim_quote(&quote_id).await {
+            Ok(sats) => return Ok(sats),
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    Err(first_err.unwrap_or_else(|| Error::Unsupported("collect ecash quotes".into())))
 }
 
 /// Ecash accounts whose mint this device can't reach right now (account →
@@ -1011,47 +1031,71 @@ pub async fn ecash_contact(
         .collect())
 }
 
-/// One ecash account, for Settings → Ecash: switched-off ones included.
+/// One mint of an ecash wallet (an ecash account), for the wallet's Mints
+/// screen and Settings → Ecash: switched-off ones included.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EcashMint {
     pub id: AccountId,
     pub name: String,
     pub mint_url: String,
+    /// The ecash wallet it's part of (that wallet's account id).
+    pub wallet: AccountId,
+    /// The wallet's name.
+    pub wallet_name: String,
+    /// New sats arrive here: the first of the wallet's mints.
+    pub main: bool,
     /// In the wallet and talking to its mint. False while ecash is off or
     /// this mint is paused.
     pub active: bool,
     /// What it holds, as this device last knew.
     pub balance_sat: u64,
+    /// Whether it can share one payment with other mints (NUT-15), from
+    /// what this device has saved about the mint. `None`: not known yet.
+    pub splits: Option<bool>,
 }
 
-/// Every ecash account in the wallet, in the order they were added. Reads
+/// Every ecash account in the wallet, grouped: each wallet's mints together
+/// in their order (main first), wallets in the order they were added. Reads
 /// this device only: no request to any mint.
 #[tauri::command]
 pub async fn ecash_mints(state: State<'_, AppState>) -> Result<Vec<EcashMint>> {
     let rows: Vec<(EcashMint, Option<Arc<rail_ecash::EcashAccount>>)> = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
-        u.config
-            .accounts
-            .iter()
-            .filter_map(|s| match s {
-                AccountSpec::Ecash { id, name, mint_url } => {
-                    let active = u.ecash.get(id);
-                    Some((
-                        EcashMint {
-                            id: id.clone(),
-                            name: name.clone(),
-                            mint_url: mint_url.clone(),
-                            active: active.is_some(),
-                            balance_sat: 0,
-                        },
-                        active.or(u.ecash_off.get(id)).cloned(),
-                    ))
-                }
-                _ => None,
-            })
-            .collect()
+        let mut rows = Vec::new();
+        for g in crate::config::ecash_groups(&u.config.prefs, &u.config.accounts) {
+            let wallet_name = u
+                .config
+                .accounts
+                .iter()
+                .find(|a| a.id() == &g.id)
+                .map(|a| a.name().to_string())
+                .unwrap_or_default();
+            for (i, m) in g.mints.iter().enumerate() {
+                let Some(AccountSpec::Ecash { id, name, mint_url }) =
+                    u.config.accounts.iter().find(|a| a.id() == m)
+                else {
+                    continue;
+                };
+                let active = u.ecash.get(id);
+                rows.push((
+                    EcashMint {
+                        id: id.clone(),
+                        name: name.clone(),
+                        mint_url: mint_url.clone(),
+                        wallet: g.id.clone(),
+                        wallet_name: wallet_name.clone(),
+                        main: i == 0,
+                        active: active.is_some(),
+                        balance_sat: 0,
+                        splits: None,
+                    },
+                    active.or(u.ecash_off.get(id)).cloned(),
+                ));
+            }
+        }
+        rows
     };
     let mut out = Vec::new();
     for (mut row, account) in rows {
@@ -1060,30 +1104,226 @@ pub async fn ecash_mints(state: State<'_, AppState>) -> Result<Vec<EcashMint>> {
                 .await
                 .map(|i| i.balance.confirmed + i.balance.pending_in + i.balance.pending_out)
                 .unwrap_or(0);
+            row.splits = a.splits_payments_known().await;
         }
         out.push(row);
     }
     Ok(out)
 }
 
-/// Ecash: look for ecash this phrase owns that this device doesn't show
-/// (received on a linked device, or before a reinstall). Returns sats found.
+/// What a mint goes by when it's added to a wallet: its host.
+fn mint_label(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or(rest);
+    let host = host.strip_prefix("mint.").unwrap_or(host);
+    host.chars().take(32).collect()
+}
+
+/// Add a mint to an ecash wallet, as its last fallback. The mint is asked
+/// for its info once first (one request): an address that isn't a mint, or
+/// can't be reached, isn't added. Returns the new mint's account id.
 #[tauri::command]
-pub async fn check_ecash_mint(state: State<'_, AppState>, account: AccountId) -> Result<u64> {
-    let a = {
+pub async fn ecash_add_mint(
+    state: State<'_, AppState>,
+    wallet: AccountId,
+    mint_url: String,
+) -> Result<AccountId> {
+    let mint_url = mint_url.trim().trim_end_matches('/').to_string();
+    if !mint_url.starts_with("https://") {
+        return Err(Error::Invalid("Mint addresses must start with https://".into()));
+    }
+    // Open it (no request yet), then let go of the wallet while asking.
+    let (spec, account) = {
+        let mut guard = state.inner.lock().await;
+        let u = guard.as_mut().ok_or(Error::Locked)?;
+        if !crate::config::ecash_groups(&u.config.prefs, &u.config.accounts)
+            .iter()
+            .any(|g| g.id == wallet)
+        {
+            return Err(Error::AccountNotFound(wallet.0.clone()));
+        }
+        let spec = AccountSpec::Ecash {
+            id: u.config.fresh_id("ecash"),
+            name: mint_label(&mint_url),
+            mint_url: mint_url.clone(),
+        };
+        u.config.check_new(&spec)?;
+        let master = u.seed.master_xpriv(u.config.network)?;
+        let crate::state::Opened::Ecash(account) =
+            state.open_account(&spec, &u.seed, &master, &u.config).await?
+        else {
+            return Err(Error::Invalid("That isn't an ecash mint".into()));
+        };
+        (spec, account)
+    };
+    if let Err(e) = account.splits_payments().await {
+        tracing::warn!("ecash: adding {mint_url}: {e}");
+        return Err(Error::Invalid(
+            "Couldn't reach a mint at that address. Check it and try again".into(),
+        ));
+    }
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    u.config.check_new(&spec)?;
+    let id = spec.id().clone();
+    let mut groups = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts);
+    let Some(g) = groups.iter_mut().find(|g| g.id == wallet) else {
+        return Err(Error::AccountNotFound(wallet.0.clone()));
+    };
+    g.mints.push(id.clone());
+    u.config.accounts.push(spec);
+    crate::config::set_ecash_groups(&mut u.config.prefs, &groups);
+    if crate::config::ecash_in_use(&u.config.prefs, &id) {
+        state.start_ecash(&account);
+        u.ecash.insert(id.clone(), account);
+    } else {
+        u.ecash_off.insert(id.clone(), account);
+    }
+    crate::state::regroup_ecash(u).await;
+    state.save_config(&u.config)?;
+    Ok(id)
+}
+
+/// What a mint holds, in use or switched off, as this device last knew.
+async fn ecash_held(u: &crate::state::Unlocked, id: &AccountId) -> Result<u64> {
+    let a = u
+        .ecash
+        .get(id)
+        .or(u.ecash_off.get(id))
+        .ok_or_else(|| Error::AccountNotFound(id.0.clone()))?;
+    let b = sessions_core::Rail::info(a.as_ref()).await?.balance;
+    Ok(b.confirmed + b.pending_in + b.pending_out)
+}
+
+/// Take an empty mint out of its ecash wallet. The wallet goes on with its
+/// other mints. If the mint was the one the wallet began as, the wallet's
+/// id becomes its next mint's: this device's home card, the wallet's name
+/// and the private-payments choice follow it.
+#[tauri::command]
+pub async fn ecash_remove_mint(state: State<'_, AppState>, mint: AccountId) -> Result<()> {
+    remove_ecash_mint(&state, mint).await
+}
+
+/// See [`ecash_remove_mint`].
+pub(crate) async fn remove_ecash_mint(state: &AppState, mint: AccountId) -> Result<()> {
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    let mut groups = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts);
+    let Some(g) = groups.iter_mut().find(|g| g.mints.contains(&mint)) else {
+        return Err(Error::AccountNotFound(mint.0.clone()));
+    };
+    if g.mints.len() < 2 {
+        return Err(Error::Invalid(
+            "It's this wallet's only mint. Remove the wallet instead, from its options".into(),
+        ));
+    }
+    if ecash_held(u, &mint).await? > 0 {
+        return Err(Error::Invalid(
+            "It still holds sats. Move them out first: only an empty mint can be removed".into(),
+        ));
+    }
+    g.mints.retain(|m| m != &mint);
+    let old = g.id.clone();
+    if old == mint {
+        let new = g.mints[0].clone();
+        g.id = new.clone();
+        // The wallet keeps its name.
+        let name = u
+            .config
+            .accounts
+            .iter()
+            .find(|a| a.id() == &old)
+            .map(|a| a.name().to_string());
+        if let (Some(name), Some(spec)) = (name, u.config.accounts.iter_mut().find(|a| a.id() == &new)) {
+            *spec.name_mut() = name;
+        }
+        let (from, to) = (format!(":{}", old.0), format!(":{}", new.0));
+        for m in u.config.layout.modules.iter_mut() {
+            if let Some(kind) = m.id.strip_suffix(&from) {
+                m.id = format!("{kind}{to}");
+            }
+        }
+        if let Some(hub) = u.config.prefs.pointer_mut("/privacy/hub") {
+            if hub.as_str() == Some(old.0.as_str()) {
+                *hub = serde_json::Value::String(new.0.clone());
+            }
+        }
+    }
+    u.config.accounts.retain(|a| a.id() != &mint);
+    if let Some(a) = u.ecash.remove(&mint) {
+        a.stop_live();
+    }
+    u.ecash_off.remove(&mint);
+    if let Some(paused) = u.config.prefs.pointer_mut("/privacy/pausedMints").and_then(|p| p.as_array_mut()) {
+        paused.retain(|p| p.as_str() != Some(mint.0.as_str()));
+    }
+    crate::config::set_ecash_groups(&mut u.config.prefs, &groups);
+    crate::state::regroup_ecash(u).await;
+    state.save_config(&u.config)
+}
+
+/// Move what a fallback mint holds to its wallet's main mint, over
+/// Lightning (the fee comes out of what's moved). Returns the sats sent.
+#[tauri::command]
+pub async fn ecash_move_to_main(state: State<'_, AppState>, mint: AccountId) -> Result<u64> {
+    let (wallet, main) = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
-        u.ecash
-            .get(&account)
+        let groups = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts);
+        let g = groups
+            .iter()
+            .find(|g| g.mints.contains(&mint))
+            .ok_or_else(|| Error::AccountNotFound(mint.0.clone()))?;
+        let main = g.mints[0].clone();
+        if main == mint {
+            return Err(Error::Invalid("That's already the main mint".into()));
+        }
+        if !u.ecash.contains_key(&mint) || !u.ecash.contains_key(&main) {
+            return Err(Error::Invalid(
+                "Both mints need to be switched on to move sats between them".into(),
+            ));
+        }
+        let wallet = u
+            .ecash_wallets
+            .get(&g.id)
             .cloned()
-            .ok_or_else(|| Error::Unsupported("check the mint".into()))?
+            .ok_or_else(|| Error::AccountNotFound(g.id.0.clone()))?;
+        (wallet, main)
     };
-    prepare_ecash(&state, &a);
-    let found = a.check_mint().await?;
-    if let Ok(c) = a.counters().await {
-        state.backup.note_ecash_counters(c);
+    wallet.move_between(&mint, &main).await
+}
+
+/// Ecash: look for ecash this phrase owns that this device doesn't show
+/// (received on a linked device, or before a reinstall). Returns sats found.
+/// Each of the wallet's mints is checked (each at most once per half hour).
+#[tauri::command]
+pub async fn check_ecash_mint(state: State<'_, AppState>, account: AccountId) -> Result<u64> {
+    let mints = ecash_members(&state, &account).await?;
+    if mints.is_empty() {
+        return Err(Error::Unsupported("check the mint".into()));
     }
-    Ok(found)
+    let mut found = 0;
+    let mut first_err = None;
+    let mut any_ok = false;
+    for a in &mints {
+        prepare_ecash(&state, a);
+        match a.check_mint().await {
+            Ok(n) => {
+                found += n;
+                any_ok = true;
+            }
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+        if let Ok(c) = a.counters().await {
+            state.backup.note_ecash_counters(c);
+        }
+    }
+    match first_err {
+        Some(e) if !any_ok => Err(e),
+        _ => Ok(found),
+    }
 }
 
 /// On-chain deposits to a Spending account that aren't in its balance yet:
@@ -1182,30 +1422,55 @@ pub async fn remove_account(state: State<'_, AppState>, id: AccountId) -> Result
         return state.private_remove(&id).await.map(|_| ());
     }
     let w = wallet(&state).await?;
-    // A switched-off ecash account isn't in the wallet; its balance is read
-    // from what this device last knew (no request to the mint).
-    let off = {
+    // An ecash wallet goes with all its mints, switched off or not. What a
+    // switched-off one holds is read from what this device last knew (no
+    // request to the mint).
+    let ecash_mints: Vec<AccountId> = {
         let guard = state.inner.lock().await;
-        guard.as_ref().ok_or(Error::Locked)?.ecash_off.get(&id).cloned()
+        let u = guard.as_ref().ok_or(Error::Locked)?;
+        let found = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts)
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| g.mints)
+            .unwrap_or_default();
+        let mut held = 0;
+        for m in &found {
+            held += ecash_held(u, m).await?;
+        }
+        if held > 0 {
+            return Err(Error::Invalid(
+                "Move the funds out first. Only empty accounts can be removed".into(),
+            ));
+        }
+        found
     };
-    let info = match &off {
-        Some(a) => sessions_core::Rail::info(a.as_ref()).await?,
-        None => w.account(&id).await?.info().await?,
-    };
-    let b = info.balance;
-    if b.confirmed + b.pending_in + b.pending_out > 0 {
-        return Err(Error::Invalid(if off.is_some() {
-            "It still holds sats. Switch it back on and move them out first: only empty accounts can be removed".into()
-        } else {
-            "Move the funds out first. Only empty accounts can be removed".into()
-        }));
+    if ecash_mints.is_empty() {
+        let b = w.account(&id).await?.info().await?.balance;
+        if b.confirmed + b.pending_in + b.pending_out > 0 {
+            return Err(Error::Invalid(
+                "Move the funds out first. Only empty accounts can be removed".into(),
+            ));
+        }
     }
-    drop(off);
     w.remove_account(&id).await;
     let mut guard = state.inner.lock().await;
     let u = guard.as_mut().ok_or(Error::Locked)?;
-    u.config.accounts.retain(|a| a.id() != &id);
-    u.ecash_off.remove(&id);
+    u.config.accounts.retain(|a| a.id() != &id && !ecash_mints.contains(a.id()));
+    for m in &ecash_mints {
+        if let Some(a) = u.ecash.remove(m) {
+            a.stop_live();
+        }
+        u.ecash_off.remove(m);
+    }
+    if !ecash_mints.is_empty() {
+        u.ecash_wallets.remove(&id);
+        let groups = crate::config::ecash_groups(&u.config.prefs, &u.config.accounts);
+        crate::config::set_ecash_groups(&mut u.config.prefs, &groups);
+        if let Some(paused) = u.config.prefs.pointer_mut("/privacy/pausedMints").and_then(|p| p.as_array_mut()) {
+            paused.retain(|p| !ecash_mints.iter().any(|m| p.as_str() == Some(m.0.as_str())));
+        }
+        crate::state::regroup_ecash(u).await;
+    }
     if u.onchain.remove(&id).is_some() {
         u.refresh_monitor();
     }

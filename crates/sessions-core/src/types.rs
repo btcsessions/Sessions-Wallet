@@ -233,6 +233,11 @@ pub struct ReceiveTarget {
     pub expires_at: Option<u64>,
     /// Rail-specific id used to watch for settlement.
     pub watch_id: Option<String>,
+    /// Set when it will arrive somewhere other than the usual place: an
+    /// ecash wallet whose main mint couldn't be reached names the mint that
+    /// took it instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// What it costs to receive into an account through a swap, before anything
@@ -371,6 +376,20 @@ pub struct SendQuote {
     /// Plain-language caveats to show before confirming.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// When the payment is shared between several sources (an ecash wallet
+    /// paying from more than one mint): who pays how much.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<QuotePart>,
+}
+
+/// One source's share of a payment (see [`SendQuote::parts`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotePart {
+    /// Where it comes from, e.g. a mint's address.
+    pub source: String,
+    pub amount_sat: Sats,
+    pub fee_sat: Sats,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

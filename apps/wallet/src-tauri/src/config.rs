@@ -197,6 +197,107 @@ pub fn ecash_in_use(prefs: &serde_json::Value, id: &AccountId) -> bool {
         .is_some_and(|l| l.iter().any(|v| v.as_str() == Some(id.0.as_str())))
 }
 
+/// One ecash wallet: the ecash accounts (one per mint) it's made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EcashGroup {
+    /// The wallet's id: the id of one of its accounts (the one it began as),
+    /// so its home card, activity and settings keep pointing at it.
+    pub id: AccountId,
+    /// Its accounts in order: the main mint, then the fallbacks.
+    pub mints: Vec<AccountId>,
+}
+
+/// How the ecash accounts are grouped into wallets
+/// (`prefs.privacy.wallets`: `[{ id, mints: [account ids] }]`, synced like
+/// the other ecash switches). An account no entry mentions is a wallet of
+/// its own, which is what every ecash account was before 0.1.71. Whatever
+/// the preferences say, the answer is always sound: every ecash account in
+/// exactly one wallet, and a wallet's id one of its own accounts.
+pub fn ecash_groups(prefs: &serde_json::Value, accounts: &[AccountSpec]) -> Vec<EcashGroup> {
+    let all: Vec<&AccountId> = accounts
+        .iter()
+        .filter(|a| matches!(a, AccountSpec::Ecash { .. }))
+        .map(|a| a.id())
+        .collect();
+    let mut taken: Vec<AccountId> = Vec::new();
+    let mut groups: Vec<EcashGroup> = Vec::new();
+    let listed = prefs
+        .get("privacy")
+        .and_then(|p| p.get("wallets"))
+        .and_then(|w| w.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for entry in &listed {
+        let mut mints: Vec<AccountId> = Vec::new();
+        for m in entry.get("mints").and_then(|m| m.as_array()).into_iter().flatten() {
+            let Some(m) = m.as_str() else { continue };
+            let Some(id) = all.iter().find(|a| a.0 == m) else { continue };
+            if !taken.contains(id) && !mints.contains(id) {
+                mints.push((*id).clone());
+            }
+        }
+        let Some(first) = mints.first().cloned() else { continue };
+        let id = entry
+            .get("id")
+            .and_then(|i| i.as_str())
+            .and_then(|i| mints.iter().find(|m| m.0 == i).cloned())
+            .unwrap_or(first);
+        taken.extend(mints.iter().cloned());
+        groups.push(EcashGroup { id, mints });
+    }
+    for id in &all {
+        if !taken.contains(id) {
+            groups.push(EcashGroup {
+                id: (*id).clone(),
+                mints: vec![(*id).clone()],
+            });
+        }
+    }
+    // In the order the wallets' own accounts were added.
+    groups.sort_by_key(|g| all.iter().position(|a| **a == g.id));
+    groups
+}
+
+/// Save a grouping. Only wallets of more than one mint are written: one mint
+/// alone is a wallet of its own without being listed.
+pub fn set_ecash_groups(prefs: &mut serde_json::Value, groups: &[EcashGroup]) {
+    if !prefs.is_object() {
+        *prefs = serde_json::json!({});
+    }
+    let privacy = prefs
+        .as_object_mut()
+        .expect("just made an object")
+        .entry("privacy")
+        .or_insert_with(|| serde_json::json!({ "hub": null }));
+    if !privacy.is_object() {
+        *privacy = serde_json::json!({ "hub": null });
+    }
+    let wallets: Vec<serde_json::Value> = groups
+        .iter()
+        .filter(|g| g.mints.len() > 1)
+        .map(|g| serde_json::json!({ "id": g.id.0, "mints": g.mints.iter().map(|m| m.0.clone()).collect::<Vec<_>>() }))
+        .collect();
+    let privacy = privacy.as_object_mut().expect("just made an object");
+    if wallets.is_empty() {
+        privacy.remove("wallets");
+    } else {
+        privacy.insert("wallets".into(), serde_json::Value::Array(wallets));
+    }
+}
+
+/// A mint's address in one spelling, to tell whether two are the same mint.
+pub fn mint_key(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+            let path = if path.is_empty() { String::new() } else { format!("/{path}") };
+            format!("{}://{}{}", scheme.to_ascii_lowercase(), host.to_ascii_lowercase(), path)
+        }
+        None => url.to_ascii_lowercase(),
+    }
+}
+
 /// Trimmed account name, 1 to 32 characters.
 pub fn check_name(name: &str) -> Result<String> {
     let name = name.trim();
@@ -391,6 +492,15 @@ impl Config {
                 {
                     return dup();
                 }
+            }
+            // Every ecash account derives its ecash from the same phrase, so
+            // two on one mint would hand out the same ecash twice.
+            AccountSpec::Ecash { mint_url, .. }
+                if self.accounts.iter().any(|a| {
+                    matches!(a, AccountSpec::Ecash { mint_url: m, .. } if mint_key(m) == mint_key(mint_url))
+                }) =>
+            {
+                return Err(Error::Invalid("That mint is already in your wallet".into()));
             }
             _ => {}
         }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { MINTS as SUGGESTED_MINTS } from "../state/mints";
+import { openMints, useEcashWallets } from "../state/ecash";
 import { api } from "../api";
 import type { NewAccount } from "../api/types";
 import { Icon } from "../components/Icon";
@@ -47,7 +48,12 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
   const [name, setName] = useState(
     kind === "multisig" ? "Vault" : kind === "ecash" ? "Ecash" : kind === "hardware" ? "Cold storage" : kind === "savings" ? "On-Chain" : "Watching",
   );
-  const [mintChoice, setMintChoice] = useState(MINTS[0].value);
+  // A mint already in the wallet can't be added again (every ecash wallet
+  // derives its ecash from the same phrase), so it isn't offered.
+  const wallets = useEcashWallets();
+  const taken = wallets.flatMap((w) => w.mints.map((m) => m.mintUrl.replace(/\/+$/, "").toLowerCase()));
+  const mintOptions = MINTS.filter((m) => m.value === "custom" || !taken.includes(m.value.toLowerCase()));
+  const [mintChoice, setMintChoice] = useState(mintOptions[0].value);
   const [understood, setUnderstood] = useState(false);
   const [descriptor, setDescriptor] = useState("");
   const [customMint, setCustomMint] = useState("https://");
@@ -131,7 +137,7 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
       {kind === "ecash" && (
         <>
           <div className="group">
-            <SelectRow label="Mint" value={mintChoice} onChange={setMintChoice} options={MINTS} />
+            <SelectRow label="Mint" value={mintChoice} onChange={setMintChoice} options={mintOptions} />
             {mintChoice === "custom" && (
               <label className="cell">
                 <span className="visually-hidden">Mint URL</span>
@@ -139,6 +145,21 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
               </label>
             )}
           </div>
+          {wallets.length > 0 && (
+            <p className="group-note">
+              This makes a separate ecash wallet, with its own balance and its own card. More mints can be added to it later.{" "}
+              <button
+                className="text-button strong"
+                style={{ padding: 0 }}
+                onClick={() => {
+                  close();
+                  openMints((wallets.find((w) => w.active) ?? wallets[0]).id, "add-mint");
+                }}
+              >
+                Add a mint to {(wallets.find((w) => w.active) ?? wallets[0]).name} instead
+              </button>
+            </p>
+          )}
           <p className="notice">
             <strong>The mint holds these sats for you.</strong> Ecash is private and instant, but if the mint disappears so does the money. Keep amounts
             small and use mints you trust.

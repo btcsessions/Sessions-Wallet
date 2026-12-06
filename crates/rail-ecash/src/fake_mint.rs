@@ -8,7 +8,7 @@
 //! No DLEQ proofs, no fees on inputs, no NUT-20 signature check.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use cdk::dhke::{sign_message, verify_message};
@@ -45,6 +45,53 @@ struct MeltQ {
     amount: u64,
     request: String,
     state: MeltQuoteState,
+    /// A part of a shared payment (NUT-15): the whole invoice's amount.
+    part_of: Option<u64>,
+}
+
+/// The Lightning network the fake mints pay over, for shared payments: the
+/// parts of an invoice settle only once together they cover it, like a real
+/// multi-path payment.
+#[derive(Default)]
+pub struct FakeLn {
+    /// Invoice → sats of it the mints are holding out.
+    held: Mutex<HashMap<String, u64>>,
+    arrived: tokio::sync::Notify,
+    /// Invoices that settled.
+    pub settled: Mutex<Vec<String>>,
+}
+
+impl FakeLn {
+    /// How long a part waits for the others before giving up.
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+
+    /// Offer `sats` towards `invoice` (worth `total`). True once the parts
+    /// cover it; false, and the part withdrawn, if the others never came.
+    async fn offer(&self, invoice: &str, sats: u64, total: u64) -> bool {
+        *self.held.lock().unwrap().entry(invoice.to_string()).or_default() += sats;
+        self.arrived.notify_waiters();
+        let deadline = tokio::time::Instant::now() + Self::WAIT;
+        loop {
+            let waiting = self.arrived.notified();
+            if self.held.lock().unwrap().get(invoice).copied().unwrap_or(0) >= total {
+                let mut settled = self.settled.lock().unwrap();
+                if !settled.iter().any(|i| i == invoice) {
+                    settled.push(invoice.to_string());
+                }
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, waiting).await.is_err() {
+                // Another part may have completed it in the meantime.
+                let mut held = self.held.lock().unwrap();
+                let have = held.get(invoice).copied().unwrap_or(0);
+                if have >= total {
+                    return true;
+                }
+                held.insert(invoice.to_string(), have.saturating_sub(sats));
+                return false;
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -74,6 +121,8 @@ pub struct FakeMint {
     pub requests: Mutex<Vec<&'static str>>,
     /// New mint quotes come out already expired.
     pub expired_quotes: std::sync::atomic::AtomicBool,
+    /// Shares payments with other mints (NUT-15), over this network.
+    pub ln: Mutex<Option<Arc<FakeLn>>>,
 }
 
 impl std::fmt::Debug for FakeMint {
@@ -114,7 +163,13 @@ impl FakeMint {
             offline: std::sync::atomic::AtomicBool::new(false),
             requests: Mutex::new(Vec::new()),
             expired_quotes: std::sync::atomic::AtomicBool::new(false),
+            ln: Mutex::new(None),
         }
+    }
+
+    /// Make this mint one that shares payments (NUT-15), paying over `ln`.
+    pub fn share_payments(&self, ln: &Arc<FakeLn>) {
+        *self.ln.lock().unwrap() = Some(ln.clone());
     }
 
     /// Simulate the Lightning invoice behind a mint quote being paid.
@@ -398,12 +453,25 @@ impl MintConnector for FakeMint {
             .request
             .amount_milli_satoshis()
             .ok_or(Error::InvoiceAmountUndefined)?;
+        let part = match req.options {
+            Some(cdk::nuts::MeltOptions::Mpp { mpp }) => {
+                if self.ln.lock().unwrap().is_none() {
+                    return Err(Error::MppUnitMethodNotSupported(
+                        CurrencyUnit::Sat,
+                        PaymentMethod::BOLT11,
+                    ));
+                }
+                Some(mpp.amount.to_u64() / 1000)
+            }
+            _ => None,
+        };
         let mut st = self.state.lock().unwrap();
         let id = Self::next_id(&mut st, "meltq");
         let q = MeltQ {
-            amount: msat / 1000,
+            amount: part.unwrap_or(msat / 1000),
             request: req.request.to_string(),
             state: MeltQuoteState::Unpaid,
+            part_of: part.map(|_| msat / 1000),
         };
         let resp = Self::melt_quote_response(&id, &q, None);
         st.melt_quotes.insert(id, q);
@@ -442,22 +510,38 @@ impl MintConnector for FakeMint {
         request: MeltRequest<String>,
     ) -> Result<MeltQuoteResponse<String>, Error> {
         self.check_online("post_melt")?;
-        let mut st = self.state.lock().unwrap();
-        let (amount, invoice) = {
-            let q = st
-                .melt_quotes
-                .get(request.quote())
-                .ok_or(Error::UnknownQuote)?;
-            if q.state == MeltQuoteState::Paid {
-                return Err(Error::RequestAlreadyPaid);
+        let (amount, invoice, part_of, total, ys) = {
+            let mut st = self.state.lock().unwrap();
+            let (amount, invoice, part_of) = {
+                let q = st
+                    .melt_quotes
+                    .get(request.quote())
+                    .ok_or(Error::UnknownQuote)?;
+                if q.state == MeltQuoteState::Paid {
+                    return Err(Error::RequestAlreadyPaid);
+                }
+                (q.amount, q.request.clone(), q.part_of)
+            };
+            let (total, ys) = self.verify_inputs(&st, request.inputs())?;
+            if total < amount + FEE_RESERVE {
+                return Err(Error::TransactionUnbalanced(total, amount, FEE_RESERVE));
             }
-            (q.amount, q.request.clone())
+            // Taken while the payment is out, like a real mint.
+            st.spent.extend(ys.iter().cloned());
+            (amount, invoice, part_of, total, ys)
         };
-        let (total, ys) = self.verify_inputs(&st, request.inputs())?;
-        if total < amount + FEE_RESERVE {
-            return Err(Error::TransactionUnbalanced(total, amount, FEE_RESERVE));
+        // A part of a shared payment settles only with the other parts.
+        if let Some(whole) = part_of {
+            let ln = self.ln.lock().unwrap().clone().expect("a sharing mint has a network");
+            if !ln.offer(&invoice, amount, whole).await {
+                let mut st = self.state.lock().unwrap();
+                for y in &ys {
+                    st.spent.remove(y);
+                }
+                return Err(Error::PaymentFailed);
+            }
         }
-        st.spent.extend(ys);
+        let mut st = self.state.lock().unwrap();
 
         // NUT-08 change: split the overpayment over the blank outputs in order.
         let mut change_left = total - amount - FEE_PAID;
@@ -516,14 +600,19 @@ impl MintConnector for FakeMint {
             max_amount: Some(Amount::from(1_000_000u64)),
             options: None,
         };
-        Ok(MintInfo::new().name("fake mint").nuts(
-            Nuts::new()
-                .nut04(NUT04Settings::new(vec![mint_settings], false))
-                .nut05(NUT05Settings::new(vec![melt_settings], false))
-                .nut07(true)
-                .nut08(true)
-                .nut17(vec![cdk::nuts::nut17::SupportedMethods::default_bolt11(CurrencyUnit::Sat)]),
-        ))
+        let mut nuts = Nuts::new()
+            .nut04(NUT04Settings::new(vec![mint_settings], false))
+            .nut05(NUT05Settings::new(vec![melt_settings], false))
+            .nut07(true)
+            .nut08(true)
+            .nut17(vec![cdk::nuts::nut17::SupportedMethods::default_bolt11(CurrencyUnit::Sat)]);
+        if self.ln.lock().unwrap().is_some() {
+            nuts = nuts.nut15(vec![cdk::nuts::nut15::MppMethodSettings {
+                method: PaymentMethod::BOLT11,
+                unit: CurrencyUnit::Sat,
+            }]);
+        }
+        Ok(MintInfo::new().name("fake mint").nuts(nuts))
     }
 
     async fn post_check_state(

@@ -125,7 +125,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
                 icon="coins"
                 tint="#34C759"
                 title="Ecash"
-                sub={ecashOff ? "Ecash is off" : mints.length ? `${mints.length === 1 ? "1 mint" : `${mints.length} mints`}${mints.some((m) => !m.active) ? ` · ${mints.filter((m) => !m.active).length} paused` : ""} · private Lightning` : "Mints and private Lightning"}
+                sub={ecashOff ? "Ecash is off" : mints.length ? `${mints.length === 1 ? "1 mint" : `${mints.length} mints`}${mints.some((m) => !m.active) ? ` · ${mints.filter((m) => !m.active).length} paused` : ""} · private Lightning` : "Wallets, mints and private Lightning"}
                 onClick={() => go("ecash")}
               />
             )}

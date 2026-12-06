@@ -412,10 +412,59 @@ function shopItem(id: string) {
   return p;
 }
 
+type MockPrivacy = { hub?: string | null; ecashOff?: boolean; pausedMints?: string[]; wallets?: { id: string; mints: string[] }[] };
+function mockPrivacy(): MockPrivacy {
+  return (mockPrefs as { privacy?: MockPrivacy }).privacy ?? {};
+}
+
 /** As `config::ecash_in_use`: is this ecash account switched on? */
 function mockEcashInUse(id: string): boolean {
-  const p = (mockPrefs as { privacy?: { ecashOff?: boolean; pausedMints?: string[] } }).privacy;
-  return !p?.ecashOff && !(p?.pausedMints ?? []).includes(id);
+  const p = mockPrivacy();
+  return !p.ecashOff && !(p.pausedMints ?? []).includes(id);
+}
+
+/** As `config::ecash_groups`: the ecash accounts (one per mint) as wallets. */
+function mockEcashGroups(): { id: string; mints: string[] }[] {
+  const all = accounts.filter((a) => a.rail === "ecash").map((a) => a.id);
+  const taken = new Set<string>();
+  const groups: { id: string; mints: string[] }[] = [];
+  for (const w of mockPrivacy().wallets ?? []) {
+    const mints = [...new Set(w.mints)].filter((m) => all.includes(m) && !taken.has(m));
+    if (!mints.length) continue;
+    mints.forEach((m) => taken.add(m));
+    groups.push({ id: mints.includes(w.id) ? w.id : mints[0], mints });
+  }
+  for (const id of all) if (!taken.has(id)) groups.push({ id, mints: [id] });
+  return groups.sort((a, b) => all.indexOf(a.id) - all.indexOf(b.id));
+}
+
+function mockSetGroups(groups: { id: string; mints: string[] }[]) {
+  const privacy = { hub: null, ...mockPrivacy() } as MockPrivacy;
+  const wallets = groups.filter((g) => g.mints.length > 1);
+  if (wallets.length) privacy.wallets = wallets;
+  else delete privacy.wallets;
+  mockPrefs = { ...mockPrefs, privacy };
+}
+
+/** What the app sees: one account per ecash wallet, its mints added up. */
+function mockShownAccounts(): AccountInfo[] {
+  const out = accounts.filter((a) => a.rail !== "ecash");
+  for (const g of mockEcashGroups()) {
+    const live = g.mints.filter(mockEcashInUse).map((m) => accounts.find((a) => a.id === m)!);
+    if (!live.length) continue;
+    const anchor = accounts.find((a) => a.id === g.id)!;
+    out.push({
+      ...live[0],
+      id: g.id,
+      name: anchor.name,
+      balance: {
+        confirmed: live.reduce((n, a) => n + a.balance.confirmed, 0),
+        pendingIn: live.reduce((n, a) => n + a.balance.pendingIn, 0),
+        pendingOut: live.reduce((n, a) => n + a.balance.pendingOut, 0),
+      },
+    });
+  }
+  return out;
 }
 
 export const mockApi: WalletApi = {
@@ -575,7 +624,7 @@ export const mockApi: WalletApi = {
   },
 
   async accounts() {
-    return structuredClone(accounts.filter((a) => a.rail !== "ecash" || mockEcashInUse(a.id)));
+    return structuredClone(mockShownAccounts());
   },
   async privateOpen(pin) {
     await sleep(500);
@@ -868,7 +917,9 @@ export const mockApi: WalletApi = {
       return;
     }
     mockBackupSoon();
-    accounts = accounts.filter((a) => a.id !== id);
+    const whole = mockEcashGroups().find((g) => g.id === id)?.mints ?? [];
+    accounts = accounts.filter((a) => a.id !== id && !whole.includes(a.id));
+    mockSetGroups(mockEcashGroups());
     layout = { ...layout, modules: layout.modules.filter((m) => !m.id.endsWith(`:${id}`)) };
   },
   async cosignerKey() {
@@ -921,7 +972,20 @@ export const mockApi: WalletApi = {
     const isPrivate = onchain && style === "private" && first.rail === "onchain";
     if (isPrivate && first.custody.type === "hardware") throw "Private send needs coins at two or more different addresses. Use Efficient for this one";
     const feeSat = onchain ? rate * (isPrivate ? 340 : 141) : 3;
-    const have = first.balance.confirmed + first.balance.pendingIn;
+    // An ecash wallet pays from all its mints: one alone, or several sharing it.
+    const mints = first.rail === "ecash" ? (mockEcashGroups().find((g) => g.id === first.id)?.mints ?? []).filter(mockEcashInUse).map(find) : [];
+    const have = mints.length ? mints.reduce((n, a) => n + a.balance.confirmed, 0) : first.balance.confirmed + first.balance.pendingIn;
+    let parts: { source: string; amountSat: number; feeSat: number }[] = [];
+    if (mints.length > 1 && !mints.some((a) => a.balance.confirmed >= plan.amountSat + 3)) {
+      let left = plan.amountSat;
+      for (const a of [...mints].sort((x, y) => y.balance.confirmed - x.balance.confirmed)) {
+        const part = Math.min(left, Math.max(0, a.balance.confirmed - 3));
+        if (part <= 0) continue;
+        parts.push({ source: a.custody.type === "mint" ? a.custody.url.replace(/^https:\/\//, "").replace(/\/.*$/, "") : a.name, amountSat: part, feeSat: 3 });
+        left -= part;
+      }
+      if (left > 0) parts = [];
+    }
     const drain = !!spend?.sendMax && onchain && first.rail === "onchain" && plan.legs.length === 1 && leg.type !== "viaSwap";
     if (drain && have <= feeSat) throw `This account's ${have.toLocaleString()} sats don't cover the network fee`;
     const amountSat = drain ? have - feeSat : plan.amountSat + swapFee;
@@ -938,6 +1002,7 @@ export const mockApi: WalletApi = {
         private: isPrivate,
         payjoin: false,
         notes: isPrivate ? [] : [],
+        ...(parts.length > 1 ? { parts, feeSat: parts.length * 3 } : {}),
       },
       leg,
       remaining: plan.legs.slice(1),
@@ -979,6 +1044,12 @@ export const mockApi: WalletApi = {
       amountSat,
       feeSat: swapped && amountSat ? Math.ceil(amountSat * 0.005) + 530 : method === "liquidAddress" ? 120 : null,
       expiresAt: method === "bolt11" || method === "liquidAddress" ? now() + 3600 : null,
+      // Preview with ?mintdown=1: the main mint is down, a fallback takes it.
+      via: (() => {
+        if (a.rail !== "ecash" || typeof location === "undefined" || !/[?&]mintdown=1/.test(location.search)) return null;
+        const next = (mockEcashGroups().find((g) => g.id === a.id)?.mints ?? []).filter(mockEcashInUse).map(find)[1];
+        return next && next.custody.type === "mint" ? next.custody.url.replace(/^https:\/\//, "").replace(/\/.*$/, "") : null;
+      })(),
     };
   },
   async redeem(_token, into) {
@@ -1038,21 +1109,84 @@ export const mockApi: WalletApi = {
     return mockLnAddress;
   },
   async ecashMints() {
-    return accounts
-      .filter((a) => a.rail === "ecash")
-      .map((a) => ({
-        id: a.id,
-        name: a.name,
-        mintUrl: a.custody.type === "mint" ? a.custody.url : "",
-        active: mockEcashInUse(a.id),
-        balanceSat: a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut,
-      }));
+    const out = [];
+    for (const g of mockEcashGroups()) {
+      const anchor = accounts.find((a) => a.id === g.id)!;
+      for (const [i, m] of g.mints.entries()) {
+        const a = accounts.find((x) => x.id === m)!;
+        const mintUrl = a.custody.type === "mint" ? a.custody.url : "";
+        out.push({
+          id: a.id,
+          name: a.name,
+          mintUrl,
+          wallet: g.id,
+          walletName: anchor.name,
+          main: i === 0,
+          active: mockEcashInUse(a.id),
+          balanceSat: a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut,
+          splits: !/cashu\.chat/.test(mintUrl),
+        });
+      }
+    }
+    return out;
+  },
+  async ecashAddMint(wallet, mintUrl) {
+    await sleep(700);
+    const url = mintUrl.trim().replace(/\/+$/, "");
+    if (!url.startsWith("https://")) throw "Mint addresses must start with https://";
+    if (accounts.some((a) => a.custody.type === "mint" && a.custody.url.replace(/\/+$/, "").toLowerCase() === url.toLowerCase())) throw "That mint is already in your wallet";
+    if (/unreachable/.test(url)) throw "Couldn't reach a mint at that address. Check it and try again";
+    const base = accounts.find((a) => a.id === wallet || a.rail === "ecash");
+    if (!base) throw "Account not found";
+    const id = `ecash-${Math.floor(Math.random() * 1e6)}`;
+    accounts.push({ ...base, id, name: url.replace(/^https:\/\/(mint\.)?/, "").replace(/\/.*$/, ""), custody: { type: "mint", url }, balance: { confirmed: 0, pendingIn: 0, pendingOut: 0 } });
+    const groups = mockEcashGroups();
+    const g = groups.find((x) => x.id === wallet);
+    if (g) {
+      g.mints.push(id);
+      groups.splice(groups.findIndex((x) => x.id === id), 1);
+    }
+    mockSetGroups(groups);
+    return id;
+  },
+  async ecashRemoveMint(mint) {
+    await sleep(300);
+    const groups = mockEcashGroups();
+    const g = groups.find((x) => x.mints.includes(mint));
+    if (!g) throw "Account not found";
+    if (g.mints.length < 2) throw "It's this wallet's only mint. Remove the wallet instead, from its options";
+    const a = accounts.find((x) => x.id === mint)!;
+    if (a.balance.confirmed > 0) throw "It still holds sats. Move them out first: only an empty mint can be removed";
+    g.mints = g.mints.filter((m) => m !== mint);
+    if (g.id === mint) {
+      const next = accounts.find((x) => x.id === g.mints[0])!;
+      next.name = a.name;
+      g.id = next.id;
+      layout = { ...layout, modules: layout.modules.map((m) => (m.id.endsWith(`:${mint}`) ? { ...m, id: m.id.replace(`:${mint}`, `:${next.id}`) } : m)) };
+      if (mockPrivacy().hub === mint) mockPrefs = { ...mockPrefs, privacy: { ...mockPrivacy(), hub: next.id } };
+    }
+    accounts.splice(accounts.indexOf(a), 1);
+    mockSetGroups(groups);
+  },
+  async ecashMoveToMain(mint) {
+    await sleep(1200);
+    const g = mockEcashGroups().find((x) => x.mints.includes(mint));
+    const from = accounts.find((x) => x.id === mint);
+    const to = accounts.find((x) => x.id === g?.mints[0]);
+    if (!g || !from || !to || from === to) throw "That's already the main mint";
+    const moved = Math.max(0, from.balance.confirmed - 6);
+    if (!moved) throw "There's too little to move: the Lightning fee would take it all";
+    from.balance.confirmed -= moved + 1;
+    to.balance.confirmed += moved;
+    return moved;
   },
   async ecashContact() {
     const down = typeof location !== "undefined" && /[?&]mintdown=1/.test(location.search);
     const now = Math.floor(Date.now() / 1000);
     return Object.fromEntries(
-      accounts.filter((a) => a.rail === "ecash").map((a) => [a.id, { lastOkAt: now - 3600, error: down ? "No route to host (os error 65)" : null }]),
+      accounts
+        .filter((a) => a.rail === "ecash")
+        .map((a) => [a.id, { lastOkAt: now - 3600, error: down && mockEcashGroups().some((g) => g.mints[0] === a.id) ? "No route to host (os error 65)" : null }]),
     );
   },
   async checkEcashMint() {

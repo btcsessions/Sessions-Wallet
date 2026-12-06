@@ -773,6 +773,7 @@ impl BoltzSwaps {
             fee_sat: Some(amount - receive),
             expires_at: Some(expires_at),
             watch_id: Some(resp.id),
+            via: None,
         })
     }
 
@@ -873,6 +874,7 @@ impl BoltzSwaps {
             fee_sat: Some(amount - receive),
             expires_at: Some(expires_at),
             watch_id: Some(resp.id),
+            via: None,
         })
     }
 
@@ -993,6 +995,7 @@ impl BoltzSwaps {
             // Settlement arrives as a Lightning payment to our own invoice, so
             // keep the account's watch id; the swap is tracked by `tick`.
             watch_id: ours.watch_id.clone(),
+            via: None,
         })
     }
 
@@ -2119,6 +2122,7 @@ mod tests {
             fee_sat: None,
             expires_at: None,
             watch_id: None,
+            via: None,
         };
         const ADDR: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
         // Wrong receive combinations.
