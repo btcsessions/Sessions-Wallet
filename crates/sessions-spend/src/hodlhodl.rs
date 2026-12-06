@@ -562,8 +562,10 @@ pub fn currency_ok(code: &str) -> bool {
     (3..=5).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase())
 }
 
-/// Offers to sell bitcoin for a currency, cheapest first. One request, no key.
-pub async fn offers(http: &reqwest::Client, base: &str, search: &Search) -> Result<Vec<Offer>> {
+/// Offers to sell bitcoin for a currency, cheapest first. One request. It
+/// needs no key, but with one Hodl Hodl answers as it would for that user
+/// (its website shows a signed-in user offers the keyless list leaves out).
+pub async fn offers(http: &reqwest::Client, base: &str, key: Option<&str>, search: &Search) -> Result<Vec<Offer>> {
     if !currency_ok(&search.currency) {
         return Err(HodlError::Invalid("Pick a currency".into()));
     }
@@ -579,7 +581,11 @@ pub async fn offers(http: &reqwest::Client, base: &str, search: &Search) -> Resu
     if let Some(amount) = search.amount.filter(|a| a.is_finite() && *a > 0.0) {
         query.push(("filters[amount]", format!("{amount:.2}")));
     }
-    let body = send("offers", http.get(format!("{base}/offers")).query(&query)).await?;
+    let mut request = http.get(format!("{base}/offers")).query(&query);
+    if let Some(key) = key.filter(|k| !k.is_empty()) {
+        request = authed(request, key)?;
+    }
+    let body = send("offers", request).await?;
     let list = body.get("offers").and_then(Value::as_array).ok_or_else(|| HodlError::Unreadable("no offers list".into()))?;
     Ok(list.iter().filter_map(offer).collect())
 }
@@ -1124,12 +1130,12 @@ mod tests {
         })
         .await;
         let http = client().unwrap();
-        let list = offers(&http, &base, &Search { currency: "CAD".into(), amount: Some(500.0) }).await.unwrap();
+        let list = offers(&http, &base, None, &Search { currency: "CAD".into(), amount: Some(500.0) }).await.unwrap();
         assert_eq!(list.len(), 3);
         let single = one_offer(&http, &base, None, &list[0].id).await.unwrap();
         assert_eq!(single.version, "kb5r");
         assert!(matches!(one_offer(&http, &base, None, "nosuchoffer").await, Err(HodlError::NotFound)));
-        assert!(matches!(offers(&http, &base, &Search { currency: "cad".into(), amount: None }).await, Err(HodlError::Invalid(_))));
+        assert!(matches!(offers(&http, &base, None, &Search { currency: "cad".into(), amount: None }).await, Err(HodlError::Invalid(_))));
         let asked = asked.lock().unwrap();
         let first = asked[0].to_ascii_lowercase();
         assert!(first.starts_with("get /api/v1/offers?"), "{first}");

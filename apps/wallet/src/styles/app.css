@@ -6509,3 +6509,47 @@ button.acct-alert.tappable > svg:last-child {
   color: var(--label-2);
   font-size: 13px;
 }
+
+/* Connecting, as numbered steps. */
+.hh-how {
+  list-style: none;
+  counter-reset: hh-how;
+  margin: 0 0 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hh-how li {
+  counter-increment: hh-how;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--label);
+}
+.hh-how li::before {
+  content: counter(hh-how);
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: var(--accent-ink);
+  font-family: var(--font-number);
+  font-size: 14px;
+  font-weight: 700;
+}
+.hh-how li > span {
+  flex: 1;
+  min-width: 0;
+}
+.hh-how .btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

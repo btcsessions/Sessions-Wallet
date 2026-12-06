@@ -316,14 +316,26 @@ pub async fn set_prefs(state: &AppState, account: Option<String>, currency: Opti
     Ok(view_of(state, &kept))
 }
 
-/// Offers to sell bitcoin for a currency. Public: needs no key. Kept a minute.
-pub async fn offers(base: &str, search: &Search) -> Result<Vec<Offer>> {
+/// How the last list of offers was asked for and how many came back, for the support details.
+static LAST_OFFERS: std::sync::Mutex<Option<(bool, usize)>> = std::sync::Mutex::new(None);
+
+/// Offers to sell bitcoin for a currency. Needs no key; once connected the
+/// key is sent, so the list is the one Hodl Hodl gives that user. Kept a minute.
+pub async fn offers(base: &str, key: Option<&str>, search: &Search) -> Result<Vec<Offer>> {
+    let key = key.filter(|k| !k.is_empty());
     let cents = search.amount.filter(|a| a.is_finite() && *a > 0.0).map(|a| (a * 100.0).round() as u64);
-    let slot = format!("{}:{}", search.currency, cents.map_or(String::new(), |c| c.to_string()));
+    let slot = format!("{}:{}:{}", if key.is_some() { "key" } else { "" }, search.currency, cents.map_or(String::new(), |c| c.to_string()));
     if let Some(list) = heard(|h| h.offers.get(&slot).filter(|(at, _)| at.elapsed() < OFFERS_FOR).map(|(_, list)| list.clone())) {
         return Ok(list);
     }
-    let list = hodlhodl::offers(&hodlhodl::client()?, base, search).await?;
+    let http = hodlhodl::client()?;
+    let (list, with_key) = match hodlhodl::offers(&http, base, key, search).await {
+        Ok(list) => (list, key.is_some()),
+        // A key Hodl Hodl no longer takes mustn't hide the public list.
+        Err(HodlError::BadKey) if key.is_some() => (hodlhodl::offers(&http, base, None, search).await?, false),
+        Err(e) => return Err(e.into()),
+    };
+    *LAST_OFFERS.lock().unwrap_or_else(|e| e.into_inner()) = Some((with_key, list.len()));
     heard(|h| {
         h.offers.retain(|_, (at, _)| at.elapsed() < OFFERS_FOR);
         h.offers.insert(slot, (Instant::now(), list.clone()));
@@ -536,6 +548,9 @@ pub async fn notes(state: &AppState) -> Vec<String> {
         kept.trades.len(),
         kept.trades.iter().filter(|t| t.address.is_some()).count(),
     )];
+    if let Some((with_key, count)) = *LAST_OFFERS.lock().unwrap_or_else(|e| e.into_inner()) {
+        lines.push(format!("Hodl Hodl offers last asked {}: {count} back", if with_key { "with the key" } else { "without a key" }));
+    }
     lines.extend(hodlhodl::shapes().into_iter().map(|s| format!("Hodl Hodl answer, {s}")));
     lines
 }
@@ -566,7 +581,8 @@ pub async fn hodlhodl_set_prefs(state: State<'_, AppState>, account: Option<Stri
 #[tauri::command]
 pub async fn hodlhodl_offers(state: State<'_, AppState>, search: Search) -> Result<Vec<Offer>> {
     unlocked(&state).await?;
-    offers(hodlhodl::API, &search).await
+    let key = kept(&state).await.map(|k| k.api_key).unwrap_or_default();
+    offers(hodlhodl::API, Some(&key), &search).await
 }
 
 #[tauri::command]
@@ -626,6 +642,10 @@ pub async fn hodlhodl_open(app: AppHandle, state: State<'_, AppState>, url: Stri
 
 #[cfg(test)]
 mod tests {
+    /// What's heard from Hodl Hodl is shared in the process and cleared on
+    /// connecting, so these tests take turns.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -723,6 +743,7 @@ mod tests {
 
     #[tokio::test]
     async fn connecting_needs_a_backup_a_tick_and_a_key_that_works() {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let state = wallet(dir.path()).await;
         let (base, asked) = server(200, ME).await;
@@ -842,6 +863,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_escrow_is_confirmed_only_when_it_passes() {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let ours = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
         let state = connected_wallet(dir.path(), &[("goodescrow1", ours), ("wrongaddr1", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")]).await;
@@ -878,6 +900,7 @@ mod tests {
 
     #[tokio::test]
     async fn ive_paid_is_only_said_when_the_coins_are_safely_locked() {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let ours = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
         let state = connected_wallet(dir.path(), &[("lockedok1", ours), ("elsewhere1", "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")]).await;
@@ -903,15 +926,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_connected_wallet_asks_for_offers_with_its_key() {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().await;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/v1", listener.local_addr().unwrap());
+        let log = seen.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else { break };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+                log.lock().unwrap().push(head.contains("authorization: bearer "));
+                let body = r#"{"status":"success","offers":[]}"#;
+                let _ = sock.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        // Currencies no other test uses: what's heard is shared in the process.
+        offers(&base, Some("abcdefghijklmnopqrstuvwxyz0123456789"), &Search { currency: "SEK".into(), amount: None }).await.unwrap();
+        offers(&base, Some(""), &Search { currency: "SEK".into(), amount: None }).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![true, false]);
+    }
+
+    #[tokio::test]
     async fn offers_are_kept_a_minute_so_a_busy_screen_asks_once() {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().await;
         let (base, asked) = server(200, include_str!("../../../../crates/sessions-spend/tests/fixtures/hodlhodl-offers.json")).await;
         // A currency no other test uses: what's heard is shared in the process.
         let search = Search { currency: "NOK".into(), amount: Some(250.0) };
-        assert_eq!(offers(&base, &search).await.unwrap().len(), 3);
-        assert_eq!(offers(&base, &search).await.unwrap().len(), 3);
+        assert_eq!(offers(&base, None, &search).await.unwrap().len(), 3);
+        assert_eq!(offers(&base, None, &search).await.unwrap().len(), 3);
         assert_eq!(asked.lock().unwrap().len(), 1);
         // Another amount is another question.
-        offers(&base, &Search { currency: "NOK".into(), amount: None }).await.unwrap();
+        offers(&base, None, &Search { currency: "NOK".into(), amount: None }).await.unwrap();
         assert_eq!(asked.lock().unwrap().len(), 2);
     }
 }

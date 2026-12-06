@@ -141,11 +141,28 @@ function Connect({ onDone, onCancel }: { onDone: () => void; onCancel: () => voi
       }
     >
       <h2 className="fr-heading bw-heading">Connect once</h2>
-      <p className="fr-note bw-lede">Make an API key in your Hodl Hodl account, on the API access tab, and paste it here.</p>
-      <button className="btn small bw-site" disabled={busy} onClick={keysPage}>
-        Open Hodl Hodl
-        <Icon name="external" size={14} />
-      </button>
+      <p className="fr-note bw-lede">Signing in on Hodl Hodl's site doesn't connect the wallet. The wallet connects with a key you copy across.</p>
+      <ol className="hh-how">
+        <li>
+          <span>
+            Open your Hodl Hodl account settings and go to <strong>API access</strong>.
+          </span>
+          <button className="btn small" disabled={busy} onClick={keysPage}>
+            Open
+            <Icon name="external" size={14} />
+          </button>
+        </li>
+        <li>
+          <span>
+            Copy the <strong>API key</strong> there.
+          </span>
+        </li>
+        <li>
+          <span>
+            Come back and tap <strong>Paste</strong> below, then <strong>Connect</strong>.
+          </span>
+        </li>
+      </ol>
 
       <div className="group">
         <label className="cell hh-key">
