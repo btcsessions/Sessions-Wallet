@@ -120,7 +120,9 @@ impl<R: Runtime> Marmot<R> {
             .await
             .map_err(|e| match e {
                 tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => {
-                    r.message.unwrap_or_else(|| "Group messaging failed".into())
+                    r.message
+                        .filter(|m| !m.trim().is_empty())
+                        .unwrap_or_else(|| "Group messaging failed without giving a reason".into())
                 }
                 other => other.to_string(),
             })

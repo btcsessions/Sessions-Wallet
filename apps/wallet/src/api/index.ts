@@ -400,6 +400,8 @@ export interface WalletApi {
   groupJoinLookup(code: string): Promise<GroupJoinFound>;
   /** Ask to join; the creator approves, then the invite arrives. */
   groupJoinSend(code: string, name: string): Promise<void>;
+  /** Group vaults in outline and the last failure, with no keys, codes or names in it. */
+  groupDiagnostics(): Promise<string>;
   /** The wallet's Nostr identity for group vaults. */
   nostrIdentity(): Promise<NostrIdentity>;
   /** `socialNpub: ""` unlinks. */

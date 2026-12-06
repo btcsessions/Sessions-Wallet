@@ -224,6 +224,7 @@ export const tauriApi: WalletApi = {
   groupConfirm: (groupId) => invoke("group_confirm", { groupId }),
   groupJoinLookup: (code) => invoke("group_join_lookup", { code }),
   groupJoinSend: (code, name) => invoke("group_join_send", { code, name }),
+  groupDiagnostics: () => invoke("group_diagnostics"),
   nostrIdentity: () => invoke("nostr_identity"),
   nostrUpdate: (update) => invoke("nostr_update", { update }),
   nwcList: () => invoke("nwc_list"),

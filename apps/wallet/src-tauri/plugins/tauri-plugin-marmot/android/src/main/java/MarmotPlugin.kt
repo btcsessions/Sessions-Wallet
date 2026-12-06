@@ -124,10 +124,26 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
         @Volatile private var initialized = false
     }
 
-    private fun message(e: Throwable): String = when (e) {
-        is MarmotKitException -> (e.message ?: e.javaClass.simpleName).removePrefix("details=").removePrefix("message=")
-        else -> e.message ?: e.javaClass.simpleName
+    /** Never blank: a blank message reaches the screen as nothing at all. */
+    private fun message(e: Throwable): String {
+        val said = when (e) {
+            is MarmotKitException -> (e.message ?: "").removePrefix("details=").removePrefix("message=")
+            else -> e.message ?: ""
+        }.trim()
+        if (said.isNotEmpty()) return said
+        val cause = e.cause?.message?.trim().orEmpty()
+        return if (cause.isNotEmpty()) "${e.javaClass.simpleName}: $cause" else e.javaClass.simpleName
     }
+
+    /** Say which part of starting up failed. */
+    private inline fun <T> step(what: String, block: () -> T): T =
+        try {
+            block()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw IllegalStateException("$what: ${message(e)}", e)
+        }
 
     /** Run `block` off the main thread and answer the invoke. */
     private fun run(invoke: Invoke, what: String, block: suspend () -> JSObject) {
@@ -164,7 +180,7 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
                     account = null
                 }
                 if (!initialized) {
-                    MarmotAndroid.initialize(activity.applicationContext)
+                    step("loading") { MarmotAndroid.initialize(activity.applicationContext) }
                     initialized = true
                 }
                 secrets.put(args.pubkeyHex, args.secretHex)
@@ -178,11 +194,11 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
                     moderationReportConfig = null,
                     deployment = marmotDeploymentNeutral(),
                 )
-                val m = Marmot.newWithConfiguration(args.root, relays, options)
-                m.start()
-                val known = m.listAccounts().any { it.accountIdHex == args.pubkeyHex }
+                val m = step("opening") { Marmot.newWithConfiguration(args.root, relays, options) }
+                step("connecting") { m.start() }
+                val known = step("reading accounts") { m.listAccounts() }.any { it.accountIdHex == args.pubkeyHex }
                 if (!known) {
-                    m.login(nsec(args.secretHex), relays, relays, relays)
+                    step("signing in") { m.login(nsec(args.secretHex), relays, relays, relays) }
                 } else {
                     try { m.signInAccount(args.pubkeyHex) } catch (e: Throwable) { Log.i(TAG, "sign in: ${e.message}") }
                 }

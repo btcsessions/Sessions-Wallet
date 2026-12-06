@@ -11,7 +11,7 @@ const short = (npub: string) => `${npub.slice(0, 12)}…${npub.slice(-6)}`;
 
 /** Join someone's group vault with the code (or link, or QR) they gave you. */
 export function GroupJoinSheet({ code: initial }: { code?: string }) {
-  const { close, open } = useWallet();
+  const { close, open, notify } = useWallet();
   const [code, setCode] = useState(initial ?? "");
   const [found, setFound] = useState<GroupJoinFound | null>(null);
   const [name, setName] = useState("");
@@ -46,10 +46,21 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
       {found && !sent ? "Back" : "Cancel"}
     </button>
   );
+  const copyDetails = () =>
+    run(async () => {
+      const text = await (await api()).groupDiagnostics();
+      await navigator.clipboard.writeText(text);
+      notify("ok", "Copied. It has no keys, codes or names in it.");
+    });
   const errorLine = error && (
-    <p className="field-error" role="alert" style={{ marginTop: 10 }}>
-      <Icon name="warn" size={14} /> {error}
-    </p>
+    <>
+      <p className="field-error" role="alert" style={{ marginTop: 10, marginBottom: 0 }}>
+        <Icon name="warn" size={14} /> {error}
+      </p>
+      <button className="text-button" style={{ margin: "0 8px 8px" }} disabled={busy} onClick={copyDetails}>
+        Copy details for support
+      </button>
+    </>
   );
 
   // Once they let us in, the group shows up: open it.

@@ -259,16 +259,20 @@ pub async fn group_join_send(
     name: String,
 ) -> Result<()> {
     state.check_screen()?;
+    crate::group::noted("asking to join", ask(&app, &state, &code, &name).await)
+}
+
+async fn ask(app: &tauri::AppHandle, state: &AppState, code: &str, name: &str) -> Result<()> {
     // Be reachable before asking: the creator invites our published key
     // package, and the invite only arrives while group messaging runs.
-    crate::group::ready(&app, &state).await?;
+    crate::group::ready(app, state).await?;
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 40 {
         return Err(Error::Invalid("Add your name (up to 40 characters) so they know it's you".into()));
     }
-    let code = JoinCode::parse(&code)?;
+    let code = JoinCode::parse(code)?;
     let b = find(&code).await?;
-    let key = wallet_key(&state).await?;
+    let key = wallet_key(state).await?;
     let event = join::request_event(&code, &b.host, &key, name, now())?;
     let mut targets = b.relays.clone();
     targets.retain(|r| r.starts_with("wss://"));
@@ -279,13 +283,13 @@ pub async fn group_join_send(
         }
     }
     published(Relays::default().publish(&targets, &[event]).await)?;
-    crate::group::remember_name(&state, name)?;
-    let mut s = load(&state);
+    crate::group::remember_name(state, name)?;
+    let mut s = load(state);
     s.requested.retain(|r| r.host != b.host);
     s.requested.push(Requested {
         host: b.host,
         name: b.name,
         at: now(),
     });
-    store(&state, &s)
+    store(state, &s)
 }

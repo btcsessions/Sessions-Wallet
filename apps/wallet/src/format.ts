@@ -116,7 +116,7 @@ export function relativeTime(unix: number): string {
 }
 
 export function errorText(e: unknown): string {
-  if (typeof e === "string") return e;
-  if (e instanceof Error) return e.message;
-  return "Something went wrong";
+  // Never blank: screens show an error only when there is text to show.
+  const said = typeof e === "string" ? e : e instanceof Error ? e.message : "";
+  return said.trim() || "Something went wrong";
 }

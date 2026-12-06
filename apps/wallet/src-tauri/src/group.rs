@@ -81,8 +81,63 @@ fn save(state: &AppState, s: &Store) -> Result<()> {
     std::fs::rename(&tmp, &p).map_err(|e| Error::Storage(e.to_string()))
 }
 
+/// Take anything key-shaped out of a message before it is shown or copied:
+/// an `nsec1…` or 64 hex characters (a secret key looks like a public one).
+fn scrub(e: &str) -> String {
+    let mut out = String::with_capacity(e.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        let key = (word.len() > 20 && word.to_ascii_lowercase().starts_with("nsec1"))
+            || (word.len() == 64 && word.chars().all(|c| c.is_ascii_hexdigit()));
+        out.push_str(if key { "[hidden]" } else { word.as_str() });
+        word.clear();
+    };
+    for c in e.chars() {
+        if c.is_ascii_alphanumeric() {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// The group runtime's own wording, or a plain line when it gave none: a
+/// blank error reaches the screen as nothing at all.
+fn reason(e: &str) -> String {
+    let e = scrub(e.trim());
+    if e.is_empty() {
+        "no reason given".into()
+    } else {
+        e
+    }
+}
+
 fn net(e: String) -> Error {
-    Error::Invalid(e)
+    let e = scrub(e.trim());
+    Error::Invalid(if e.is_empty() {
+        "Group messaging failed without giving a reason".into()
+    } else {
+        e
+    })
+}
+
+/// The last thing that went wrong with group vaults (when, doing what, why),
+/// for "Copy details for support". Kept in memory only.
+static LAST_FAILURE: std::sync::Mutex<Option<(u64, String, String)>> = std::sync::Mutex::new(None);
+
+/// Remember a failure for the support details, and hand the result back.
+pub(crate) fn noted<T>(doing: &str, r: Result<T>) -> Result<T> {
+    if let Err(e) = &r {
+        // A locked wallet isn't a fault.
+        if !matches!(e, Error::Locked) {
+            *LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((group_join::now(), doing.to_string(), reason(&e.to_string())));
+        }
+    }
+    r
 }
 
 fn marmot(app: &AppHandle) -> tauri::State<'_, Marmot<Wry>> {
@@ -107,11 +162,42 @@ pub(crate) async fn ready(app: &AppHandle, state: &AppState) -> Result<String> {
             &pubkey,
         )
         .await
-        .map_err(net)?;
+        .map_err(|e| {
+            Error::Invalid(format!(
+                "Couldn't start group messaging on this device ({})",
+                reason(&e)
+            ))
+        })?;
     if status.account != pubkey {
         return Err(Error::Invalid("Group messaging is signed in as another key".into()));
     }
     Ok(pubkey)
+}
+
+/// Lines for "Copy details for support" on the group vault screens: counts
+/// and the last failure, never a key, a code or a name.
+#[tauri::command]
+pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Result<String> {
+    let s = load(&state);
+    let js = group_join::load(&state);
+    let mut out = format!(
+        "Sessions Wallet {} ({})\nGroup messaging: {}\nGroup vaults here: {} ({} made here)\nJoin codes open: {}\nJoin requests sent: {}\n",
+        app.package_info().version,
+        crate::backup::DEVICE_KIND,
+        if marmot(&app).available() { "in this build" } else { "not in this build" },
+        s.vaults.len(),
+        s.vaults.iter().filter(|v| v.creator).count(),
+        js.codes.len(),
+        js.requested.len(),
+    );
+    match LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some((at, doing, why)) => out.push_str(&format!(
+            "Last failure: {doing}, {} s ago: {why}\n",
+            group_join::now().saturating_sub(*at)
+        )),
+        None => out.push_str("Last failure: none since the app was opened\n"),
+    }
+    Ok(out)
 }
 
 async fn send(app: &AppHandle, group: &str, m: &WalletMsg) -> Result<()> {
@@ -773,4 +859,39 @@ pub async fn group_accounts(state: State<'_, AppState>) -> Result<Vec<String>> {
             _ => None,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_blank_failure_still_says_something() {
+        assert_eq!(net(String::new()).to_string(), "Group messaging failed without giving a reason");
+        assert_eq!(net("  \n".into()).to_string(), "Group messaging failed without giving a reason");
+        assert_eq!(net("relay closed".into()).to_string(), "relay closed");
+        assert_eq!(reason(""), "no reason given");
+        assert_eq!(reason(" signing in: timed out "), "signing in: timed out");
+    }
+
+    #[test]
+    fn keys_are_taken_out_of_messages() {
+        let hex = "a".repeat(64);
+        let nsec = format!("nsec1{}", "q".repeat(58));
+        let said = scrub(&format!("signing in: bad key {nsec} for {hex}, relay wss://nos.lol"));
+        assert_eq!(said, "signing in: bad key [hidden] for [hidden], relay wss://nos.lol");
+        // Ordinary words and short hex stay.
+        assert_eq!(scrub("error 0xdeadbeef in nsecurity"), "error 0xdeadbeef in nsecurity");
+    }
+
+    #[test]
+    fn failures_are_kept_for_support_but_not_a_locked_wallet() {
+        *LAST_FAILURE.lock().unwrap() = None;
+        let _ = noted::<()>("asking to join", Err(Error::Locked));
+        assert!(LAST_FAILURE.lock().unwrap().is_none());
+        let _ = noted::<()>("asking to join", Err(Error::Invalid(String::new())));
+        let kept = LAST_FAILURE.lock().unwrap().clone().unwrap();
+        assert_eq!((kept.1.as_str(), kept.2.as_str()), ("asking to join", "no reason given"));
+        assert!(noted("asking to join", Ok(7)).is_ok());
+    }
 }

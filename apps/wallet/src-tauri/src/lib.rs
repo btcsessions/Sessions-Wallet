@@ -374,6 +374,7 @@ pub fn run() {
             group::group_confirm,
             group_join::group_join_lookup,
             group_join::group_join_send,
+            group::group_diagnostics,
             nostr_id::nostr_identity,
             nostr_id::nostr_update,
             nwc::nwc_list,

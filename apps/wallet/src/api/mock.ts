@@ -1634,6 +1634,9 @@ export const mockApi: WalletApi = {
     await sleep(500);
     if (!name.trim()) throw "Add your name (up to 40 characters) so they know it's you";
   },
+  async groupDiagnostics() {
+    return "Sessions Wallet preview\nGroup messaging: pretend\nNo requests leave the preview.";
+  },
   async nostrIdentity() {
     return { ...nostrId };
   },
