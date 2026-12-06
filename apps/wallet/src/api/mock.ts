@@ -5,6 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
+import type { HodlOffer, HodlTrade, HodlTrader, HodlView } from "./types";
 import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
@@ -390,6 +391,56 @@ const freedomiaListeners = new Set<(r: { reached: boolean }) => void>();
 // Bitcoin Well, pretend: whatever the form saved, checked roughly the way the app checks it.
 const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, sendTo: null, question: null, answer: null, message: null, bankLink: null };
 let bitcoinwell: BitcoinWellView = NO_WELL;
+
+// Hodl Hodl in the preview: a few sellers and a trade that moves along by itself.
+const HODL_SITE = { keysPage: "https://accounts.hodlhodl.com/accounts/edit", site: "https://hodlhodl.com" };
+let hodl: HodlView = { connected: false, login: null, hasSignatureKey: false, account: null, currency: null, backupOk: true, ...HODL_SITE };
+const hodlTrader = (login: string, rating: number | null, trades: number, more: Partial<HodlTrader> = {}): HodlTrader => ({
+  login, rating, trades, online: "online", verified: false, strongHodler: false, averagePaymentMinutes: 9, averageReleaseMinutes: 12, daysSinceLastTrade: 1, blockedBy: 0, country: "Canada", url: null, ...more,
+});
+const hodlOffer = (id: string, trader: HodlTrader, premiumPercent: number, min: number, max: number, methods: string[], more: Partial<HodlOffer> = {}): HodlOffer => ({
+  id, version: "1", currency: "CAD", price: Math.round(126_400 * (1 + premiumPercent / 100)), premiumPercent, rateSource: "Kraken", min, max, firstTradeLimit: null,
+  title: "Fast release, weekdays and evenings", description: "Send from an account in your own name. No third-party payments. I release as soon as the transfer lands, usually within minutes.",
+  paymentWindowMinutes: 90, confirmations: 1, workingNow: true, experiencedOnly: false, country: "Canada", feeRate: null,
+  instructions: methods.map((method, i) => ({ id: `${id}-${i}`, version: "1", methodId: String(125 + i), method, kind: "Bank wire" })), trader, ...more,
+});
+const HODL_OFFERS: HodlOffer[] = [
+  hodlOffer("mockA1", hodlTrader("northern_stack", 0.99, 412, { verified: true, averageReleaseMinutes: 6 }), 1.8, 100, 3000, ["Interac e-Transfer"]),
+  hodlOffer("mockB2", hodlTrader("prairie_sats", 1, 96, { online: "recently_online" }), 2.4, 50, 1500, ["Interac e-Transfer", "Wise"]),
+  hodlOffer("mockC3", hodlTrader("maple_hodl", 0.97, 1280, { verified: true, blockedBy: 3 }), 2.9, 200, 10000, ["Interac e-Transfer", "Bank wire", "Cash deposit"]),
+  hodlOffer("mockD4", hodlTrader("quiet_miner", null, 0, { online: "offline", averageReleaseMinutes: null }), 3.5, 20, 400, ["Wise"], { title: null, description: null }),
+];
+type MockTrade = { trade: HodlTrade; at: number; paidAt: number | null };
+const hodlTrades: MockTrade[] = [];
+/** Moves a trade along with the clock: escrow opens, coins lock, and after "I've paid" the seller releases. */
+function hodlTick(m: MockTrade): HodlTrade {
+  const t = m.trade;
+  const age = (Date.now() - m.at) / 1000;
+  if (t.status === "pending" && age > 4) {
+    t.escrow = { ...t.escrow, address: "bc1qmockescrow0000000000000000000000000000000000000000000000q", witnessScript: "52", youConfirmed: true, counterpartyConfirmed: true };
+    t.escrowOk = true;
+    t.status = "depositing";
+  }
+  if (t.status === "depositing" && age > 12) {
+    t.escrow = { ...t.escrow, confirmations: 1, depositedSat: t.volumeSat, depositTxid: "mock" };
+    t.status = "in_progress";
+    t.paymentSecondsLeft = 90 * 60;
+    t.depositSecondsLeft = null;
+  }
+  if (t.status === "in_progress") t.paymentSecondsLeft = Math.max(0, 90 * 60 - Math.floor(age - 12));
+  if (t.status === "paid" && m.paidAt && Date.now() - m.paidAt > 10_000) {
+    t.status = "completed";
+    t.canBeCanceled = false;
+    t.escrow = { ...t.escrow, releasedSat: t.volumeSat, releaseTxid: "mock" };
+  }
+  return { ...t, escrow: { ...t.escrow } };
+}
+function hodlFind(id: string): MockTrade {
+  const m = hodlTrades.find((x) => x.trade.id === id);
+  if (!m) throw new Error("Hodl Hodl doesn't know that trade");
+  return m;
+}
+
 let spendOrders: SpendOrder[] = [];
 const spendChecks = new Map<string, number>();
 const SHOP: (GiftProduct & { min: number; max: number; packages: number[]; note: string })[] = [
@@ -1934,6 +1985,92 @@ export const mockApi: WalletApi = {
   async bitcoinwellOpenBank() {
     if (!bitcoinwell.bankLink) throw new Error("Add your bank's sign-in page first");
     window.open(bitcoinwell.bankLink, "_blank", "noopener");
+  },
+  async hodlState() {
+    return hodl;
+  },
+  async hodlConnect(form) {
+    await sleep(500);
+    if (!form.understood) throw new Error("Tick the box first");
+    if (form.apiKey.trim().length < 8) throw new Error("Hodl Hodl didn't accept that API key. Copy it again from the API access tab");
+    hodl = { ...hodl, connected: true, login: "bensessions", hasSignatureKey: form.signatureKey.trim() !== "" };
+    return hodl;
+  },
+  async hodlDisconnect() {
+    hodl = { ...hodl, connected: false, login: null, hasSignatureKey: false, account: null };
+    hodlTrades.length = 0;
+    return hodl;
+  },
+  async hodlSetPrefs(account, currency) {
+    hodl = { ...hodl, account: account ?? hodl.account, currency: currency ?? hodl.currency };
+    return hodl;
+  },
+  async hodlOffers(search) {
+    await sleep(350);
+    if (search.currency !== "CAD") return [];
+    return HODL_OFFERS.filter((o) => search.amount === null || (search.amount >= o.min && search.amount <= o.max));
+  },
+  async hodlOffer(id) {
+    await sleep(200);
+    const o = HODL_OFFERS.find((x) => x.id === id);
+    if (!o) throw new Error("That offer is gone");
+    return o;
+  },
+  async hodlStart(offerId, instructionId, valueCents) {
+    await sleep(600);
+    if (!hodl.connected) throw new Error("Connect Hodl Hodl first");
+    const o = HODL_OFFERS.find((x) => x.id === offerId);
+    if (!o) throw new Error("That offer is gone");
+    const value = valueCents / 100;
+    const volumeSat = Math.floor((value / o.price) * 100_000_000);
+    const trade: HodlTrade = {
+      id: `mock${hodlTrades.length + 1}`, role: "buyer", status: "pending", canceledStatus: null, disputeStatus: null, signerMode: "server_seed", pendingRelease: null, canBeCanceled: true,
+      value: value.toFixed(2), currency: o.currency, price: o.price, volumeSat, toBuyerSat: Math.floor(volumeSat * 0.995), exchangeFeeSat: Math.floor(volumeSat * 0.005), networkFeeSat: 0,
+      releaseAddress: hodl.hasSignatureKey ? "bc1qmockfresh00000000000000000000000000q" : "bc1qmocksaved00000000000000000000000000q", confirmationsNeeded: o.confirmations, paymentWindowMinutes: o.paymentWindowMinutes,
+      paymentSecondsLeft: null, depositSecondsLeft: 3600, paymentMethod: o.instructions.find((i) => i.id === instructionId)?.method ?? null,
+      paymentDetails: "Send to pay@northernstack.example\nSecurity answer: orange\nNo memo, please.", createdAt: new Date().toISOString(), counterparty: o.trader,
+      escrow: { address: null, witnessScript: null, youConfirmed: false, counterpartyConfirmed: false, confirmations: 0, depositedSat: 0, releasedSat: 0, depositTxid: null, releaseTxid: null },
+      escrowOk: null, escrowNote: null, addressOurs: hodl.hasSignatureKey ? true : null, account: hodl.hasSignatureKey ? hodl.account : null,
+    };
+    const m = { trade, at: Date.now(), paidAt: null };
+    hodlTrades.unshift(m);
+    return hodlTick(m);
+  },
+  async hodlTrade(id) {
+    await sleep(200);
+    return hodlTick(hodlFind(id));
+  },
+  async hodlTrades() {
+    await sleep(200);
+    return hodlTrades.map(hodlTick);
+  },
+  async hodlPaid(id) {
+    await sleep(400);
+    const m = hodlFind(id);
+    if (hodlTick(m).status !== "in_progress") throw new Error("The coins aren't locked in escrow yet. Don't pay until they are.");
+    m.trade.status = "paid";
+    m.trade.canBeCanceled = false;
+    m.paidAt = Date.now();
+    return hodlTick(m);
+  },
+  async hodlCancel(id) {
+    await sleep(400);
+    const m = hodlFind(id);
+    m.trade.status = "canceled";
+    m.trade.canBeCanceled = false;
+    return hodlTick(m);
+  },
+  async hodlChat(id) {
+    await sleep(200);
+    const m = hodlFind(id);
+    const at = new Date(m.at).toISOString();
+    return [
+      { text: "Contract created. Do not pay until the escrow is funded.", author: "Hodl Hodl", fromAdmin: true, sentAt: at },
+      { text: "Hi! Funding the escrow now. Please send from an account in your own name.", author: m.trade.counterparty.login, fromAdmin: false, sentAt: at },
+    ];
+  },
+  async hodlOpen(url) {
+    window.open(url, "_blank", "noopener");
   },
   async btcmapForget() {
     btcmapSynced = 0;

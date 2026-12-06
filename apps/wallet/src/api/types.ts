@@ -1034,7 +1034,135 @@ export interface BitcoinWellEdit {
   bankLink: string;
 }
 
-// BTC Map: places that take bitcoin (Spend screen).
+// Hodl Hodl: buying from another person, coins held in escrow (Buy/Sell screen).
+
+/** What's kept on this device for Hodl Hodl. */
+export interface HodlView {
+  connected: boolean;
+  login: string | null;
+  /** A fresh address can be sent with each trade. */
+  hasSignatureKey: boolean;
+  /** The account bought coins go to. */
+  account: string | null;
+  /** The currency last looked at. */
+  currency: string | null;
+  /** A passkey or a confirmed recovery phrase restores this wallet. */
+  backupOk: boolean;
+  /** Where the keys are made, and Hodl Hodl's own site. */
+  keysPage: string;
+  site: string;
+}
+
+export interface HodlTrader {
+  login: string;
+  online: "online" | "recently_online" | "offline" | string;
+  /** A share of 1 (0.99 is 99%); null before a first rating. */
+  rating: number | null;
+  trades: number;
+  verified: boolean;
+  strongHodler: boolean;
+  averagePaymentMinutes: number | null;
+  averageReleaseMinutes: number | null;
+  daysSinceLastTrade: number | null;
+  /** How many traders have blocked them. */
+  blockedBy: number;
+  country: string | null;
+  /** Their page on Hodl Hodl. */
+  url: string | null;
+}
+
+/** One way a seller takes payment. The instruction's text only comes with a trade. */
+export interface HodlInstruction {
+  id: string;
+  version: string;
+  methodId: string;
+  method: string;
+  kind: string;
+}
+
+/** An offer to sell bitcoin. */
+export interface HodlOffer {
+  id: string;
+  version: string;
+  currency: string;
+  /** The currency's price for one bitcoin. */
+  price: number;
+  /** Over (or under) the market, in percent, when the offer follows an exchange. */
+  premiumPercent: number | null;
+  rateSource: string | null;
+  min: number;
+  max: number;
+  firstTradeLimit: number | null;
+  title: string | null;
+  description: string | null;
+  paymentWindowMinutes: number;
+  confirmations: number;
+  workingNow: boolean;
+  experiencedOnly: boolean;
+  country: string | null;
+  /** Hodl Hodl's fee for this user, as a share; only on one offer read while connected. */
+  feeRate: number | null;
+  instructions: HodlInstruction[];
+  trader: HodlTrader;
+}
+
+/** A trade, with what the wallet checked about it. */
+export interface HodlTrade {
+  id: string;
+  role: "buyer" | "seller" | string;
+  status: "pending" | "depositing" | "in_progress" | "paid" | "completed" | "canceled" | "disputed" | "resolved" | string;
+  canceledStatus: string | null;
+  disputeStatus: string | null;
+  signerMode: string | null;
+  pendingRelease: string | null;
+  canBeCanceled: boolean;
+  /** The money, as Hodl Hodl writes it ("500.00"). */
+  value: string;
+  currency: string;
+  price: number | null;
+  volumeSat: number;
+  /** What reaches the buyer after fees. */
+  toBuyerSat: number | null;
+  exchangeFeeSat: number | null;
+  networkFeeSat: number | null;
+  /** Where the coins go when released. */
+  releaseAddress: string | null;
+  confirmationsNeeded: number;
+  paymentWindowMinutes: number;
+  paymentSecondsLeft: number | null;
+  depositSecondsLeft: number | null;
+  paymentMethod: string | null;
+  /** The seller's own words on how to pay. */
+  paymentDetails: string | null;
+  createdAt: string | null;
+  counterparty: HodlTrader;
+  escrow: {
+    address: string | null;
+    witnessScript: string | null;
+    youConfirmed: boolean;
+    counterpartyConfirmed: boolean;
+    confirmations: number;
+    depositedSat: number;
+    releasedSat: number;
+    depositTxid: string | null;
+    releaseTxid: string | null;
+  };
+  /** true: a 2-of-3 whose address is its script's. false: it isn't (see `escrowNote`). null: no escrow yet. */
+  escrowOk: boolean | null;
+  escrowNote: string | null;
+  /** true: the coins go to the address this wallet gave. false: Hodl Hodl shows another. null: none was given. */
+  addressOurs: boolean | null;
+  /** The account that address belongs to. */
+  account: string | null;
+}
+
+export interface HodlMessage {
+  text: string;
+  author: string;
+  fromAdmin: boolean;
+  sentAt: string;
+}
+
 
 export type BtcKind = "food" | "groceries" | "shops" | "services" | "atm" | "stay";
 

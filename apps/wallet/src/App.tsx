@@ -45,6 +45,7 @@ import { CardEditSheet, CardSheet, CardsSheet, PastOrdersSheet } from "./sheets/
 import { Trade } from "./Trade";
 import { useTrade } from "./state/trade";
 import { BitcoinWellSheet } from "./sheets/BitcoinWellSheet";
+import { HodlHodlSheet } from "./sheets/HodlHodlSheet";
 
 function ActiveSheet() {
   const sheet = useWallet((s) => s.sheet);
@@ -113,6 +114,8 @@ function ActiveSheet() {
       return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
     case "bitcoinwell":
       return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} />;
+    case "hodlhodl":
+      return <HodlHodlSheet key={`${sheet.page ?? ""}:${sheet.offer ?? ""}:${sheet.trade ?? ""}`} page={sheet.page} offer={sheet.offer} trade={sheet.trade} />;
   }
 }
 
@@ -203,7 +206,9 @@ export function App() {
       useTrade.getState().clear();
       return;
     }
-    if (tradeOn) void useTrade.getState().load().catch(() => {});
+    if (!tradeOn) return;
+    void useTrade.getState().load().catch(() => {});
+    void useTrade.getState().loadHodl().catch(() => {});
   }, [status, tradeOn]);
   // The Freedomia window closed (computers).
   useEffect(() => {

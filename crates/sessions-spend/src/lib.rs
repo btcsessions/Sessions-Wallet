@@ -10,6 +10,8 @@
 //!   its own dashboard does, once the user has signed in on Freedomia's page.
 //! * [`bitcoinwell`] checks what the user types in from their Bitcoin Well
 //!   account (the Buy/Sell screen). It asks nothing of Bitcoin Well.
+//! * [`hodlhodl`] is Hodl Hodl's API for buying from another person (the
+//!   Buy/Sell screen): offers, a contract as the buyer, and the escrow check.
 //! * [`cards`] is the saved cards: sealed one by one, so they can sit on disk
 //!   and travel in the wallet backup without being readable there.
 //!
@@ -23,6 +25,7 @@ pub mod bitrefill;
 pub mod btcmap;
 pub mod cards;
 pub mod freedomia;
+pub mod hodlhodl;
 pub mod mcp;
 pub mod oauth;
 pub mod toon;

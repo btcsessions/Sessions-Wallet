@@ -64,6 +64,10 @@ import type {
   BtcMapStatus,
   FreedomiaView,
   BitcoinWellView,
+  HodlMessage,
+  HodlOffer,
+  HodlTrade,
+  HodlView,
   BitcoinWellEdit,
   BtcNearby,
   BtcPlaceDetails,
@@ -492,6 +496,29 @@ export interface WalletApi {
   bitcoinwellOpenBank(): Promise<void>;
   /** Open Bitcoin Well's own site in the browser, to copy the details from. */
   bitcoinwellOpenSite(): Promise<void>;
+
+  // Hodl Hodl (Buy/Sell screen): buying from another person through its API.
+  hodlState(): Promise<HodlView>;
+  /** Check the keys with Hodl Hodl and keep them (sealed, this device only). */
+  hodlConnect(form: { apiKey: string; signatureKey: string; understood: boolean }): Promise<HodlView>;
+  hodlDisconnect(): Promise<HodlView>;
+  /** Which on-chain account bought coins go to, and the currency last looked at. */
+  hodlSetPrefs(account: string | null, currency: string | null): Promise<HodlView>;
+  /** Offers to sell bitcoin for a currency, cheapest first. Needs no key; kept a minute. */
+  hodlOffers(search: { currency: string; amount: number | null }): Promise<HodlOffer[]>;
+  hodlOffer(id: string): Promise<HodlOffer>;
+  /** Start a trade as the buyer. `valueCents`: the money in hundredths. */
+  hodlStart(offerId: string, instructionId: string, valueCents: number): Promise<HodlTrade>;
+  /** A trade as it stands (asked of Hodl Hodl at most every few seconds). Confirms a checked escrow. */
+  hodlTrade(id: string): Promise<HodlTrade>;
+  hodlTrades(): Promise<HodlTrade[]>;
+  /** "I've paid": refused unless the coins are locked in a checked escrow. */
+  hodlPaid(id: string): Promise<HodlTrade>;
+  hodlCancel(id: string): Promise<HodlTrade>;
+  /** A trade's chat. Reading only: Hodl Hodl's API can't send. */
+  hodlChat(id: string): Promise<HodlMessage[]>;
+  /** Open one of Hodl Hodl's own pages in the browser. */
+  hodlOpen(url: string): Promise<void>;
 }
 
 declare const __APP_BUILD__: boolean;

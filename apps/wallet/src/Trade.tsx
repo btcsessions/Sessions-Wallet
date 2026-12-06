@@ -3,10 +3,11 @@ import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordi
 import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
 import { BitcoinWellModule } from "./modules/BitcoinWellModule";
+import { HodlHodlModule } from "./modules/HodlHodlModule";
 import { useWallet } from "./state/store";
 import { TRADE_MODULES, useTrade } from "./state/trade";
 
-const COMPONENTS: Record<string, TileDef["component"]> = { bitcoinwell: BitcoinWellModule };
+const COMPONENTS: Record<string, TileDef["component"]> = { bitcoinwell: BitcoinWellModule, hodlhodl: HodlHodlModule };
 
 function tileDef(id: string): TileDef | undefined {
   const m = TRADE_MODULES.find((x) => x.id === id);
@@ -64,7 +65,7 @@ export function Trade() {
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>
-          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add Bitcoin Well back.
+          Nothing here. {useWallet.getState().desktop ? "Click" : "Tap"} Edit to add a module back.
         </p>
       )}
     </main>

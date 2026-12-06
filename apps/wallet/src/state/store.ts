@@ -42,6 +42,8 @@ export type SheetName =
   | { name: "freedomia" }
   /** Bitcoin Well: the e-Transfer details for buying, or the set-up form. */
   | { name: "bitcoinwell"; page?: "buy" | "setup" }
+  /** Hodl Hodl: offers (the default), connecting, the list of trades, one offer or one trade. */
+  | { name: "hodlhodl"; page?: "offers" | "connect" | "trades"; offer?: string; trade?: string }
   | { name: "btcmap-place"; id: number };
 
 interface Toast {

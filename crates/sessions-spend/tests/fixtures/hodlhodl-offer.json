@@ -1,0 +1,80 @@
+{
+ "status": "success",
+ "offer": {
+  "id": "offerid000000001",
+  "version": "kb5r",
+  "asset_code": "BTC",
+  "asset_layer": "BTC",
+  "searchable": true,
+  "country": "Global",
+  "country_code": "Global",
+  "working_now": true,
+  "side": "sell",
+  "title": null,
+  "description": null,
+  "currency_code": "CAD",
+  "price": "62714.25",
+  "amount_source": "fiat",
+  "min_amount": "200.00",
+  "max_amount": "3500.00",
+  "first_trade_limit": null,
+  "balance": null,
+  "initial_balance": null,
+  "min_amount_sats": "318907",
+  "max_amount_sats": "5580868",
+  "first_trade_limit_sats": null,
+  "balance_sats": null,
+  "initial_balance_sats": null,
+  "fee": {
+   "author_fee_rate": "0.00500000",
+   "intermediary_fee_rate": "0.00000000"
+  },
+  "payment_window_minutes": 90,
+  "confirmations": 1,
+  "payment_method_instructions": [
+   {
+    "id": "39181",
+    "version": "1jvhkw",
+    "payment_method_id": "762",
+    "payment_method_type": "Online payment system",
+    "payment_method_name": "Paysend"
+   },
+   {
+    "id": "96661",
+    "version": "1kxg3c",
+    "payment_method_id": "11340",
+    "payment_method_type": "Online payment system",
+    "payment_method_name": "M-PESA (Remitly)"
+   },
+   {
+    "id": "39176",
+    "version": "1lz97c",
+    "payment_method_id": "21",
+    "payment_method_type": "Online payment system",
+    "payment_method_name": "Western Union"
+   }
+  ],
+  "trader": {
+   "login": "trader1",
+   "online_status": "recently_online",
+   "rating": "0.99",
+   "my_review": null,
+   "trades_count": 741,
+   "url": "https://hodlhodl.com/users/trader1",
+   "verified": false,
+   "verified_by": null,
+   "strong_hodler": false,
+   "country": "Global",
+   "country_code": "Global",
+   "average_payment_time_minutes": 2,
+   "average_release_time_minutes": 0,
+   "days_since_last_trade": 0,
+   "blocked_by": 34
+  },
+  "price_source": "exchange_rate",
+  "exchange_rate_provider": "Coinbase",
+  "exchange_price_deviation": "1.30000000",
+  "exchange_price_sign": "+",
+  "exchange_price_unit": "%"
+ }
+}

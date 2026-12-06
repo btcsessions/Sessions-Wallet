@@ -1,0 +1,24 @@
+{
+  "status": "success",
+  "user": {
+    "login": "test_user",
+    "online_status": "offline",
+    "rating": null,
+    "my_review": null,
+    "trades_count": 0,
+    "url": "https://hodlhodl.com/users/test_user",
+    "verified": false,
+    "verified_by": null,
+    "strong_hodler": false,
+    "country": "Global",
+    "country_code": "Global",
+    "average_payment_time_minutes": null,
+    "average_release_time_minutes": null,
+    "days_since_last_trade": null,
+    "blocked_by": 0,
+    "encrypted_seed": "12345",
+    "xpub": "xpub661MyMwAqRbcGwsEFC9rfPVWBXN8z4ucUFg456jk1ZpVDi6oyuxgfU2zTtwEoy6NAKqYzynxZyXSDePdUFhScn9t5PH9bTfgCdkeL1SRXmQ",
+    "ark_pubkey": "0000000000000000000000000000000000000000000000000000000000000173",
+    "hide_sensitive_info_from_notifications": null
+  }
+}

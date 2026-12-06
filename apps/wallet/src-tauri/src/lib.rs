@@ -20,6 +20,7 @@ mod multisig_hw;
 #[cfg(desktop)]
 mod desktop;
 mod freedomia;
+mod hodlhodl;
 mod group;
 mod group_join;
 mod hidden;
@@ -201,6 +202,19 @@ pub fn run() {
             bitcoinwell::bitcoinwell_forget,
             bitcoinwell::bitcoinwell_open_bank,
             bitcoinwell::bitcoinwell_open_site,
+            hodlhodl::hodlhodl_state,
+            hodlhodl::hodlhodl_connect,
+            hodlhodl::hodlhodl_disconnect,
+            hodlhodl::hodlhodl_set_prefs,
+            hodlhodl::hodlhodl_offers,
+            hodlhodl::hodlhodl_offer,
+            hodlhodl::hodlhodl_start,
+            hodlhodl::hodlhodl_trade,
+            hodlhodl::hodlhodl_trades,
+            hodlhodl::hodlhodl_paid,
+            hodlhodl::hodlhodl_cancel,
+            hodlhodl::hodlhodl_chat,
+            hodlhodl::hodlhodl_open,
             commands::status,
             commands::private_open,
             commands::private_close,

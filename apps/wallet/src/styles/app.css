@@ -5871,3 +5871,641 @@ button.acct-alert.tappable > svg:last-child {
 .quote-parts-list {
   margin-bottom: 10px;
 }
+
+/* --- Hodl Hodl: buying from a person, coins in escrow ---------------------- */
+
+.hh-escrow {
+  position: relative;
+  display: block;
+  flex: none;
+  --hh: #7a5cd6;
+}
+.hh-escrow svg circle {
+  stroke: color-mix(in srgb, var(--hh) 55%, transparent);
+}
+.hh-holder,
+.hh-lock {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.hh-holder {
+  --k: var(--hh);
+  background: color-mix(in srgb, var(--k) 18%, var(--card));
+  color: var(--k);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.hh-holder.you {
+  --k: var(--accent-ink);
+}
+.hh-holder.them {
+  --k: var(--blue);
+}
+.hh-holder.dim {
+  --k: var(--label-3);
+}
+.hh-lock {
+  background: var(--hh);
+  color: #fff;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--hh) 40%, transparent);
+}
+.hh-title svg {
+  color: #7a5cd6;
+}
+.hh-tile-body {
+  align-items: center;
+}
+.hh-art-button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.hh-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.art-glyph.hh-glyph {
+  right: -30px;
+  bottom: -34px;
+}
+
+/* Filters over the list of offers. */
+.hh-filters {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0 18px;
+}
+.hh-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 600;
+}
+.hh-chip.on {
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: var(--accent-ink);
+}
+.hh-chip select,
+.hh-chip input {
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.hh-chip select {
+  max-width: 132px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.hh-chip select option {
+  color: #000;
+}
+.hh-chip.amount {
+  flex: 1;
+}
+.hh-chip.amount input {
+  width: 100%;
+}
+.hh-chip:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.hh-caret {
+  display: inline-grid;
+  transform: rotate(90deg);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.hh-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 4px 8px;
+}
+.hh-empty {
+  margin: 28px 12px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+
+/* A trader: the letter, the name, the standing. */
+.hh-avatar {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  --k: #7a5cd6;
+  background: color-mix(in srgb, var(--k) 18%, var(--card));
+  color: var(--k);
+  font-family: var(--font-rounded);
+  font-weight: 800;
+  line-height: 1;
+}
+.hh-avatar.b {
+  --k: var(--accent-ink);
+}
+.hh-avatar.c {
+  --k: var(--blue);
+}
+.hh-avatar.d {
+  --k: var(--green);
+}
+.hh-avatar.e {
+  --k: #c2417a;
+}
+.hh-avatar i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.hh-trader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--r-tile);
+  background: var(--card);
+  box-shadow: var(--shadow-tile);
+}
+.hh-trader-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+.hh-login {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-standing {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--label-2);
+}
+.hh-standing > svg {
+  color: var(--accent);
+  fill: currentColor;
+}
+.hh-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: var(--green-fill);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+}
+.hh-offer {
+  gap: 12px;
+  align-items: center;
+}
+.hh-offer .one-line,
+.hh-trades .one-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-price {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.hh-premium {
+  font-family: var(--font-number);
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.hh-premium.best {
+  color: var(--green);
+}
+.hh-facts {
+  margin: 10px 6px 0;
+  font-size: 13px;
+  color: var(--label-2);
+}
+.hh-state {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--label-2);
+}
+
+/* One offer: the amount. */
+.hh-amount {
+  margin: 22px 0 12px;
+  text-align: center;
+}
+.hh-amount label {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+}
+.hh-amount input {
+  width: 5.2ch;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font-family: var(--font-number);
+  font-size: 52px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  outline: none;
+}
+.hh-amount input[aria-invalid="true"] {
+  color: var(--red);
+}
+.hh-amount-code {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--label-2);
+}
+.hh-amount-sats {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--label-2);
+}
+.hh-chips {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.hh-chips .btn {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: 14px;
+}
+.hh-select {
+  max-width: 58%;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  text-align: right;
+  text-align-last: right;
+  outline: none;
+  cursor: pointer;
+}
+.hh-select option {
+  color: #000;
+}
+.hh-terms {
+  margin: 4px 4px 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+.hh-terms summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  cursor: pointer;
+  list-style: none;
+}
+.hh-terms summary::-webkit-details-marker {
+  display: none;
+}
+.hh-terms[open] .hh-caret {
+  transform: rotate(-90deg);
+}
+.hh-terms p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hh-terms-title {
+  font-weight: 700;
+  color: var(--label);
+}
+
+/* Connecting. */
+.cell.hh-key {
+  gap: 10px;
+}
+.cell.hh-key > svg {
+  flex: none;
+  color: var(--label-2);
+}
+.cell.hh-key input {
+  flex: 1;
+  min-width: 0;
+}
+.fr-point.hh-green {
+  --k: var(--green);
+}
+.hh-understood {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 4px 18px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--label);
+}
+.hh-understood input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* A trade. */
+.hh-trade-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--r-tile);
+  background: var(--card);
+  box-shadow: var(--shadow-tile);
+}
+.hh-sats {
+  font-family: var(--font-number);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.hh-lock-line {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.hh-lock-line.ok {
+  color: var(--green);
+}
+.hh-timer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.hh-timer .num {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.hh-danger {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border-radius: var(--r-control);
+  background: color-mix(in srgb, var(--red) 12%, var(--card));
+  color: var(--red);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.hh-steps {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0 4px;
+}
+.hh-step {
+  display: flex;
+  gap: 14px;
+}
+.hh-step-rail {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.hh-step-rail i {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 2px var(--separator);
+  color: #fff;
+}
+.hh-step-rail::after {
+  content: "";
+  flex: 1;
+  width: 2px;
+  min-height: 18px;
+  margin: 4px 0;
+  border-radius: 1px;
+  background: var(--separator);
+}
+.hh-step:last-child .hh-step-rail::after {
+  display: none;
+}
+.hh-step.done .hh-step-rail i {
+  background: var(--green);
+  box-shadow: none;
+}
+.hh-step.done .hh-step-rail::after {
+  background: var(--green);
+}
+.hh-step.now .hh-step-rail i {
+  box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.hh-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 16px;
+}
+.hh-step-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--label);
+}
+.hh-step.todo .hh-step-title {
+  color: var(--label-2);
+  font-weight: 500;
+}
+.hh-pay {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+  border-radius: var(--r-control);
+  background: var(--card);
+  box-shadow: var(--shadow-tile);
+}
+.hh-pay-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px 12px 14px;
+}
+.hh-pay-row + .hh-pay-row {
+  border-top: 1px solid var(--separator);
+}
+.hh-pay-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hh-pay-value {
+  font-family: var(--font-number);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--label);
+}
+.hh-pay-details {
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.hh-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+}
+.hh-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.hh-cancel {
+  align-self: center;
+  color: var(--red);
+}
+.hh-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  margin: 8px 0 20px;
+}
+.hh-done-mark {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--green-fill);
+  color: var(--green);
+}
+.hh-done h2 {
+  margin: 14px 0 4px;
+  font-family: var(--font-title);
+  font-size: 30px;
+}
+.hh-done p {
+  margin: 0;
+  color: var(--label-2);
+}
+
+/* The chat, read only. */
+.hh-chat {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hh-chat li {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 84%;
+}
+.hh-chat li.mine {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.hh-chat li.admin {
+  align-self: center;
+  align-items: center;
+  max-width: 100%;
+  text-align: center;
+}
+.hh-bubble {
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--card);
+  color: var(--label);
+  font-size: 15px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.hh-chat li.mine .hh-bubble {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.hh-chat li.admin .hh-bubble {
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 13px;
+}

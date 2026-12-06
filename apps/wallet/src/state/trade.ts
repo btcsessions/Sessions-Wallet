@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api";
-import type { BitcoinWellEdit, BitcoinWellView, InstalledModule } from "../api/types";
+import type { BitcoinWellEdit, BitcoinWellView, HodlView, InstalledModule } from "../api/types";
 import { useSpend } from "./spend";
 import { useWallet } from "./store";
 
@@ -39,6 +39,7 @@ function save(key: string, v: unknown) {
 /** The Buy/Sell screen's modules, and the sizes each comes in (first is the default). */
 export const TRADE_MODULES: { id: string; name: string; blurb: string; sizes: InstalledModule["size"][] }[] = [
   { id: "bitcoinwell", name: "Bitcoin Well", blurb: "Buy and sell by Interac e-Transfer (Canada).", sizes: ["medium", "small"] },
+  { id: "hodlhodl", name: "Hodl Hodl", blurb: "Buy from another person, with the coins held in escrow.", sizes: ["medium", "small"] },
 ];
 
 /** This device's Buy/Sell layout: what was saved, minus anything unknown. A
@@ -80,9 +81,26 @@ interface TradeState {
   sell(): void;
   /** Buy: the e-Transfer details, or the set-up form when there's no welltag yet. */
   buy(): void;
+
+  /** Hodl Hodl, as kept on this device (`null`: not read yet). */
+  hodl: HodlView | null;
+  /** What the tile shows: how many offers there are in the currency last looked at, and the best price. */
+  hodlOffers: { currency: string; count: number; bestPremium: number | null; at: number } | null;
+  /** Trades of this account that aren't over. */
+  hodlOpen: number;
+  setHodl(v: HodlView): void;
+  /** Hodl Hodl was opened on this device: from now on its tile may show live numbers. */
+  hodlUsed(): void;
+  /** Read what's kept, then (at most every ten minutes) the offer count, and open trades when connected. */
+  loadHodl(force?: boolean): Promise<void>;
   /** The wallet locked: nothing stays in memory here. */
   clear(): void;
 }
+
+/** The tile asks Hodl Hodl for its numbers no more often than this. */
+const HODL_TILE_EVERY = 10 * 60_000;
+/** The currency offers are shown in until one is picked. */
+export const HODL_CURRENCY = "CAD";
 
 export const useTrade = create<TradeState>((set, get) => ({
   enabled: load("tradeTab", true),
@@ -146,7 +164,49 @@ export const useTrade = create<TradeState>((set, get) => ({
     useWallet.getState().open({ name: "bitcoinwell", page: "buy" });
   },
 
+  hodl: null,
+  hodlOffers: null,
+  hodlOpen: 0,
+  hodlUsed() {
+    if (load("hodlUsed", false)) return;
+    save("hodlUsed", true);
+    void get().loadHodl(true).catch(() => {});
+  },
+  setHodl(hodl) {
+    set({ hodl });
+  },
+  async loadHodl(force) {
+    const a = await api();
+    const hodl = await a.hodlState();
+    set({ hodl });
+    // Only when the tile is on the screen: nothing is asked for a module that was removed.
+    if (!get().layout.some((m) => m.id === "hodlhodl")) return;
+    // And only once Hodl Hodl has been opened here: until then the wallet never contacts it.
+    if (!hodl.connected && !load("hodlUsed", false)) return;
+    const currency = hodl.currency ?? HODL_CURRENCY;
+    const last = get().hodlOffers;
+    if (!force && last && last.currency === currency && Date.now() - last.at < HODL_TILE_EVERY) return;
+    // Stamp it first so two screens opening together ask once.
+    set({ hodlOffers: { currency, count: last?.currency === currency ? last.count : 0, bestPremium: last?.currency === currency ? last.bestPremium : null, at: Date.now() } });
+    try {
+      const offers = await a.hodlOffers({ currency, amount: null });
+      const premiums = offers.map((o) => o.premiumPercent).filter((p): p is number => p !== null);
+      set({ hodlOffers: { currency, count: offers.length, bestPremium: premiums.length ? Math.min(...premiums) : null, at: Date.now() } });
+    } catch {
+      // The tile just shows no number; the sheet says what went wrong when opened.
+      set({ hodlOffers: null });
+    }
+    if (hodl.connected) {
+      try {
+        const trades = await a.hodlTrades();
+        set({ hodlOpen: trades.filter((t) => !["completed", "canceled", "resolved"].includes(t.status)).length });
+      } catch {
+        /* the sheet says why */
+      }
+    }
+  },
+
   clear() {
-    set({ well: null });
+    set({ well: null, hodl: null, hodlOpen: 0 });
   },
 }));

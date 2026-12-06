@@ -9,6 +9,8 @@ const paths: Record<string, string> = {
   up: "M7 17 17 7M8 7h9v9",
   down: "M17 7 7 17M16 17H7V8",
   swap: "M4 8h14l-4-4M20 16H6l4 4",
+  chat: "M4 5h16v11H9l-5 4V5z",
+  star: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8L12 3z",
   // A bank: a roof over four columns.
   bank: "M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18",
   arrowRight: "M4 12h16M14 6l6 6-6 6",

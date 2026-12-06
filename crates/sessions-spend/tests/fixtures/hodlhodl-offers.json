@@ -1,0 +1,247 @@
+{
+ "status": "success",
+ "filters": {
+  "side": "sell",
+  "currency_code": "CAD",
+  "only_working_now": false,
+  "include_global": true
+ },
+ "sort": {},
+ "pagination": {
+  "limit": 3,
+  "offset": 0
+ },
+ "offers": [
+  {
+   "id": "offerid000000001",
+   "version": "kb5r",
+   "asset_code": "BTC",
+   "asset_layer": "BTC",
+   "searchable": true,
+   "country": "Global",
+   "country_code": "Global",
+   "working_now": true,
+   "side": "sell",
+   "title": null,
+   "description": null,
+   "currency_code": "CAD",
+   "price": "62714.25",
+   "amount_source": "fiat",
+   "min_amount": "200.00",
+   "max_amount": "3500.00",
+   "first_trade_limit": null,
+   "balance": null,
+   "initial_balance": null,
+   "min_amount_sats": "318907",
+   "max_amount_sats": "5580868",
+   "first_trade_limit_sats": null,
+   "balance_sats": null,
+   "initial_balance_sats": null,
+   "fee": {
+    "author_fee_rate": "0.00500000",
+    "intermediary_fee_rate": "0.00000000"
+   },
+   "payment_window_minutes": 90,
+   "confirmations": 1,
+   "payment_method_instructions": [
+    {
+     "id": "39181",
+     "version": "1jvhkw",
+     "payment_method_id": "762",
+     "payment_method_type": "Online payment system",
+     "payment_method_name": "Paysend"
+    },
+    {
+     "id": "96661",
+     "version": "1kxg3c",
+     "payment_method_id": "11340",
+     "payment_method_type": "Online payment system",
+     "payment_method_name": "M-PESA (Remitly)"
+    },
+    {
+     "id": "39176",
+     "version": "1lz97c",
+     "payment_method_id": "21",
+     "payment_method_type": "Online payment system",
+     "payment_method_name": "Western Union"
+    }
+   ],
+   "trader": {
+    "login": "trader1",
+    "online_status": "recently_online",
+    "rating": "0.99",
+    "my_review": null,
+    "trades_count": 741,
+    "url": "https://hodlhodl.com/users/trader1",
+    "verified": false,
+    "verified_by": null,
+    "strong_hodler": false,
+    "country": "Global",
+    "country_code": "Global",
+    "average_payment_time_minutes": 2,
+    "average_release_time_minutes": 0,
+    "days_since_last_trade": 0,
+    "blocked_by": 42
+   },
+   "price_source": "exchange_rate",
+   "exchange_rate_provider": "Coinbase",
+   "exchange_price_deviation": "1.30000000",
+   "exchange_price_sign": "+",
+   "exchange_price_unit": "%"
+  },
+  {
+   "id": "offerid000000002",
+   "version": "22x4",
+   "asset_code": "BTC",
+   "asset_layer": "BTC",
+   "searchable": true,
+   "country": "Global",
+   "country_code": "Global",
+   "working_now": true,
+   "side": "sell",
+   "title": null,
+   "description": null,
+   "currency_code": "CAD",
+   "price": "62714.25",
+   "amount_source": "fiat",
+   "min_amount": "200.00",
+   "max_amount": "2000.00",
+   "first_trade_limit": null,
+   "balance": null,
+   "initial_balance": null,
+   "min_amount_sats": "318907",
+   "max_amount_sats": "3189068",
+   "first_trade_limit_sats": null,
+   "balance_sats": null,
+   "initial_balance_sats": null,
+   "fee": {
+    "author_fee_rate": "0.00500000",
+    "intermediary_fee_rate": "0.00000000"
+   },
+   "payment_window_minutes": 90,
+   "confirmations": 1,
+   "payment_method_instructions": [
+    {
+     "id": "92411",
+     "version": "6p9s9s",
+     "payment_method_id": "359",
+     "payment_method_type": "Stablecoins",
+     "payment_method_name": "Tether"
+    },
+    {
+     "id": "93210",
+     "version": "6q253s",
+     "payment_method_id": "742",
+     "payment_method_type": "Bitcoin L2",
+     "payment_method_name": "Bitcoin Lightning Network"
+    },
+    {
+     "id": "94587",
+     "version": "6ranq8",
+     "payment_method_id": "581",
+     "payment_method_type": "Stablecoins",
+     "payment_method_name": "DAI"
+    }
+   ],
+   "trader": {
+    "login": "trader1",
+    "online_status": "recently_online",
+    "rating": "0.99",
+    "my_review": null,
+    "trades_count": 741,
+    "url": "https://hodlhodl.com/users/trader1",
+    "verified": false,
+    "verified_by": null,
+    "strong_hodler": false,
+    "country": "Global",
+    "country_code": "Global",
+    "average_payment_time_minutes": 2,
+    "average_release_time_minutes": 0,
+    "days_since_last_trade": 0,
+    "blocked_by": 42
+   },
+   "price_source": "exchange_rate",
+   "exchange_rate_provider": "Coinbase",
+   "exchange_price_deviation": "1.30000000",
+   "exchange_price_sign": "+",
+   "exchange_price_unit": "%"
+  },
+  {
+   "id": "offerid000000003",
+   "version": "hxpn",
+   "asset_code": "BTC",
+   "asset_layer": "BTC",
+   "searchable": true,
+   "country": "Global",
+   "country_code": "Global",
+   "working_now": true,
+   "side": "sell",
+   "title": "No-KYC / Instant BTC for Stablecoins \u2705",
+   "description": "Swapping your Stables to BTC in minutes, unlimited volume!\n\n\u26a1Please note: I reserve the right to cancel the trade if the Bitcoin price moves significantly against me more than 1% or if the incoming transaction is delayed / takes too long to confirm. In such cases, we can either set up a new trade at the updated price or you can choose to cover the difference.\n\n\u26a1 New users on the platform looking to trade $10,000+ please send a small $2 USDT/USDC coverage before we trade.",
+   "currency_code": "CAD",
+   "price": "62838.07",
+   "amount_source": "fiat",
+   "min_amount": "1400.00",
+   "max_amount": "50000.00",
+   "first_trade_limit": null,
+   "balance": null,
+   "initial_balance": null,
+   "min_amount_sats": "2227949",
+   "max_amount_sats": "79569595",
+   "first_trade_limit_sats": null,
+   "balance_sats": null,
+   "initial_balance_sats": null,
+   "fee": {
+    "author_fee_rate": "0.00500000",
+    "intermediary_fee_rate": "0.00000000"
+   },
+   "payment_window_minutes": 90,
+   "confirmations": 1,
+   "payment_method_instructions": [
+    {
+     "id": "66508",
+     "version": "5nx76g",
+     "payment_method_id": "581",
+     "payment_method_type": "Stablecoins",
+     "payment_method_name": "DAI"
+    },
+    {
+     "id": "65529",
+     "version": "5q8ds0",
+     "payment_method_id": "359",
+     "payment_method_type": "Stablecoins",
+     "payment_method_name": "Tether"
+    },
+    {
+     "id": "65532",
+     "version": "5s6t9s",
+     "payment_method_id": "513",
+     "payment_method_type": "Stablecoins",
+     "payment_method_name": "USD Coin"
+    }
+   ],
+   "trader": {
+    "login": "trader2",
+    "online_status": "recently_online",
+    "rating": "1.00",
+    "my_review": null,
+    "trades_count": 3195,
+    "url": "https://hodlhodl.com/users/trader2",
+    "verified": false,
+    "verified_by": null,
+    "strong_hodler": false,
+    "country": "Global",
+    "country_code": "Global",
+    "average_payment_time_minutes": null,
+    "average_release_time_minutes": 0,
+    "days_since_last_trade": 0,
+    "blocked_by": 83
+   },
+   "price_source": "exchange_rate",
+   "exchange_rate_provider": "Coinbase",
+   "exchange_price_deviation": "1.50000000",
+   "exchange_price_sign": "+",
+   "exchange_price_unit": "%"
+  }
+ ]
+}

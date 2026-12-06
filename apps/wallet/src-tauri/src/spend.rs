@@ -938,6 +938,10 @@ pub async fn spend_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
         out.push_str(&line);
         out.push('\n');
     }
+    for line in crate::hodlhodl::notes(&state).await {
+        out.push_str(&line);
+        out.push('\n');
+    }
     // Bitcoin Well: what has been filled in, never what it says.
     if let Ok(w) = crate::bitcoinwell::view(&state).await {
         let filled = [&w.send_to, &w.question, &w.answer, &w.message].iter().filter(|x| x.is_some()).count();
