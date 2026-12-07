@@ -1,3 +1,4 @@
+import { GroupSetupTiles } from "./modules/GroupSetupTiles";
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { ChainWarning } from "./components/NodeConnection";
 import { SpendingWarning } from "./components/SpendingHealth";
@@ -295,6 +296,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
             {shown.map((m) => (
               <Tile key={m.id} module={m} editing={editing} />
             ))}
+            {!editing && !inPrivate && <GroupSetupTiles />}
             {editing && (
               <button className="add-tile" onClick={() => open({ name: "gallery" })}>
                 <Icon name="plus" size={22} />

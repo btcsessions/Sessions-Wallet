@@ -355,6 +355,15 @@ impl OnchainAccount {
         Ok(())
     }
 
+    /// Sign a PSBT with this account's own key, when it has one (a vault
+    /// whose phone key is here). Returns the PSBT, unchanged when there is
+    /// no key here or it isn't one of the transaction's.
+    pub fn sign_own(&self, psbt_base64: &str) -> Result<String> {
+        let mut psbt = Self::psbt_from_b64(psbt_base64)?;
+        self.sign_locally(&mut psbt)?;
+        Ok(psbt.to_string())
+    }
+
     /// The quote handle: the PSBT, plus the payjoin URI when we'll try payjoin.
     fn decode_handle(handle: &str) -> Result<(Psbt, Option<String>)> {
         match handle.split_once('\n') {

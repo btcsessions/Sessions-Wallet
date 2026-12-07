@@ -18,7 +18,11 @@ pub const KIND_BROADCAST: u16 = 4608;
 /// "This is me": a member's name, sent on joining.
 pub const KIND_HELLO: u16 = 4609;
 
-pub const WALLET_KINDS: [u16; 9] = [
+/// "Not from me": a member turns a spend down (since 0.1.76; older apps
+/// don't read this kind).
+pub const KIND_DECLINE: u16 = 4610;
+
+pub const WALLET_KINDS: [u16; 10] = [
     KIND_VAULT_PROPOSAL,
     KIND_KEY,
     KIND_FINALIZE,
@@ -28,6 +32,7 @@ pub const WALLET_KINDS: [u16; 9] = [
     KIND_CANCEL,
     KIND_BROADCAST,
     KIND_HELLO,
+    KIND_DECLINE,
 ];
 
 /// Protocol version in every message.
@@ -126,6 +131,15 @@ pub struct Cancel {
     pub replacement: Option<String>,
 }
 
+/// A member won't sign this spend. A later signature from them takes it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decline {
+    pub spend: String,
+    #[serde(default)]
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Broadcast {
@@ -150,6 +164,7 @@ pub enum WalletMsg {
     Signature(Signature),
     Cancel(Cancel),
     Broadcast(Broadcast),
+    Decline(Decline),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -187,6 +202,7 @@ impl WalletMsg {
             WalletMsg::Signature(_) => KIND_SIGNATURE,
             WalletMsg::Cancel(_) => KIND_CANCEL,
             WalletMsg::Broadcast(_) => KIND_BROADCAST,
+            WalletMsg::Decline(_) => KIND_DECLINE,
         }
     }
 
@@ -202,6 +218,7 @@ impl WalletMsg {
             WalletMsg::Signature(b) => enc(b),
             WalletMsg::Cancel(b) => enc(b),
             WalletMsg::Broadcast(b) => enc(b),
+            WalletMsg::Decline(b) => enc(b),
         }
     }
 
@@ -216,6 +233,7 @@ impl WalletMsg {
             KIND_SIGNATURE => WalletMsg::Signature(dec(content)?),
             KIND_CANCEL => WalletMsg::Cancel(dec(content)?),
             KIND_BROADCAST => WalletMsg::Broadcast(dec(content)?),
+            KIND_DECLINE => WalletMsg::Decline(dec(content)?),
             k => return Err(Error::Invalid(format!("not a wallet message kind: {k}"))),
         })
     }

@@ -1,3 +1,4 @@
+import { useGroups } from "./state/groups";
 import { Fragment, useEffect } from "react";
 import { lockAfterMinutes } from "./state/autolock";
 import { refreshChainStatus } from "./components/NodeConnection";
@@ -27,6 +28,9 @@ import { ContactsSheet } from "./sheets/ContactsSheet";
 import { CheckinSheet } from "./components/Checkins";
 import { GroupSheet } from "./sheets/GroupSheet";
 import { GroupJoinSheet } from "./sheets/GroupJoinSheet";
+import { GroupChatSheet } from "./sheets/GroupChatSheet";
+import { GroupHardwareSheet, GroupLeaveSheet, GroupVerifySheet } from "./sheets/GroupExtras";
+import { GroupSpendSheet } from "./sheets/GroupSpendSheet";
 import { NostrIdSheet } from "./sheets/NostrIdSheet";
 import { DevicesSheet } from "./sheets/DevicesSheet";
 import { NwcSheet } from "./sheets/NwcSheet";
@@ -84,6 +88,16 @@ function ActiveSheet() {
       return <GroupSheet key={sheet.groupId ?? "new"} groupId={sheet.groupId} />;
     case "group-join":
       return <GroupJoinSheet code={sheet.code} />;
+    case "group-spend":
+      return <GroupSpendSheet key={sheet.id} account={sheet.account} id={sheet.id} />;
+    case "group-chat":
+      return <GroupChatSheet key={sheet.groupId} groupId={sheet.groupId} />;
+    case "group-verify":
+      return <GroupVerifySheet groupId={sheet.groupId} />;
+    case "group-leave":
+      return <GroupLeaveSheet account={sheet.account} />;
+    case "group-hw":
+      return <GroupHardwareSheet key={sheet.account} account={sheet.account} device={sheet.device} />;
     case "nostr-id":
       return <NostrIdSheet />;
     case "devices":
@@ -144,6 +158,10 @@ function Splash() {
   );
 }
 
+/** Screens worth coming back to after an auto-lock. */
+const RESUME = ["group", "group-join", "group-spend", "group-chat", "group-hw", "group-verify", "vault", "account"];
+let resumeAt: ReturnType<typeof useWallet.getState>["sheet"] = null;
+
 export function App() {
   const { status, boot } = useWallet();
   const desktop = useWallet((s) => s.desktop);
@@ -164,6 +182,21 @@ export function App() {
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  // Group vaults: cards and badges while the wallet is open; and back to
+  // where the person was when the phone locked itself.
+  useEffect(() => {
+    if (status === "unlocked") {
+      void useGroups.getState().start();
+      if (resumeAt) {
+        const at = resumeAt;
+        resumeAt = null;
+        useWallet.getState().open(at);
+      }
+    } else if (status === "locked" || status === "empty") {
+      useGroups.getState().reset();
+    }
+  }, [status]);
 
   // Join links (sessionswallet://join/CODE) from a text message or a browser.
   useEffect(() => {
@@ -235,6 +268,10 @@ export function App() {
         hiddenAt = Date.now();
       } else if (minutes > 0 && hiddenAt && Date.now() - hiddenAt > minutes * 60_000 && useWallet.getState().status === "unlocked") {
         await (await api()).lock();
+        // Come back to the same screen after unlocking (a vault being set up,
+        // an account, a payment): being sent home each time is tedious.
+        const at = useWallet.getState().sheet;
+        resumeAt = at && RESUME.includes(at.name) && !useWallet.getState().privateOpen ? at : null;
         useWallet.setState({ status: "locked", sheet: null });
       }
     };

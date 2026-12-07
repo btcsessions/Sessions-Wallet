@@ -1,0 +1,45 @@
+import { Icon } from "../components/Icon";
+import { TileArt } from "../components/TileArt";
+import { useGroups } from "../state/groups";
+import { useWallet } from "../state/store";
+
+/**
+ * Group vaults still being set up, as cards on the home screen from the moment they're made or joined.
+ * They aren't stored in the layout: each turns into the vault's own card when it's finished.
+ */
+export function GroupSetupTiles() {
+  const setups = useGroups((s) => s.summary.setups);
+  const open = useWallet((s) => s.open);
+  return (
+    <>
+      {setups.map((g) => {
+        const keys = g.stage === "keys";
+        const mine = g.needsMe || (g.creator && !keys);
+        return (
+          <div className="tile" data-size="small" key={g.groupId}>
+            <TileArt tint="var(--rail-vault)">
+              <span className="art-glyph">
+                <Icon name="groupVault" size={112} stroke={1} />
+              </span>
+            </TileArt>
+            <div className="tile-title" style={{ ["--tint" as string]: "var(--rail-vault)" }}>
+              <Icon name="groupVault" size={16} />
+              {g.name}
+            </div>
+            <div className="balance-line">
+              <button style={{ textAlign: "left" }} onClick={() => open({ name: "group", groupId: g.groupId })} aria-label={`${g.name}: ${keys ? `${g.keysIn} of ${g.total} keys added` : `${g.people} of ${g.total} people in`}. ${mine ? "Finish setup" : "Being set up"}`}>
+                <div className="big-stat num fit" style={{ ["--len" as string]: 6 }}>
+                  {keys ? g.keysIn : g.people} of {g.total}
+                </div>
+              </button>
+            </div>
+            <div className="tile-foot" style={{ marginTop: 4 }}>
+              {keys ? "keys added" : "people in"}
+            </div>
+            <span className={`gv-tag gv-tile-badge${mine ? " accent" : ""}`}>{mine ? "Finish setup" : "Setting up"}</span>
+          </div>
+        );
+      })}
+    </>
+  );
+}

@@ -5,8 +5,9 @@
 //! * The proposal is the first one with that id; its sender is the proposer.
 //! * A slot is filled only by its holder. A later key replaces an earlier one,
 //!   until the vault is finalized.
-//! * Only the proposer finalizes, and only with exactly the descriptor the
-//!   submitted keys make. Anything else is ignored (and reported).
+//! * Anyone holding a slot (or the proposer) finalizes, and only with exactly
+//!   the descriptor the submitted keys make. Anything else is ignored (and
+//!   reported). Before 0.1.76 only the proposer could.
 //! * A confirm counts only from a slot holder, for the finalized hash.
 //! * The vault is ready when every holder has confirmed.
 
@@ -198,8 +199,10 @@ pub fn reduce(msgs: &[Msg], id: &str, network: Network) -> Option<SetupState> {
                 if s.finalized {
                     continue;
                 }
-                if m.sender != s.proposer {
-                    s.problems.push("Someone other than the creator tried to finalize; ignored".into());
+                // Anyone with a key in the vault can lock it in: the finalize
+                // must still be exactly what the submitted keys make.
+                if m.sender != s.proposer && !s.slots.iter().any(|x| x.holder == m.sender) {
+                    s.problems.push("Someone without a key in the vault tried to finalize; ignored".into());
                     continue;
                 }
                 let keys: Option<Vec<String>> = s.slots.iter().map(|x| x.key.clone()).collect();
@@ -340,7 +343,8 @@ mod tests {
         let addr = s.first_address.clone().unwrap();
         assert!(d.starts_with("wsh(sortedmulti(2,"));
 
-        // B can't finalize; a wrong descriptor is refused; the right one counts.
+        // Someone without a key can't finalize; a wrong descriptor is refused;
+        // the right one counts from any key holder, not only the proposer.
         let fin = |desc: &str, hash: &str| {
             WalletMsg::Finalize(Finalize {
                 proposal: "p1".into(),
@@ -348,9 +352,11 @@ mod tests {
                 hash: hash.into(),
             })
         };
-        msgs.push(msg(5, B, fin(&d, &h)));
+        let outsider = "d".repeat(64);
+        msgs.push(msg(5, &outsider, fin(&d, &h)));
         msgs.push(msg(6, A, fin("wsh(sortedmulti(1,xpub))", &h)));
-        msgs.push(msg(7, A, fin(&d, &h)));
+        assert!(!reduce(&msgs, "p1", Network::Bitcoin).unwrap().finalized);
+        msgs.push(msg(7, B, fin(&d, &h)));
         // A key after finalize is ignored.
         msgs.push(msg(8, C, key(2, &k[0])));
         let s = reduce(&msgs, "p1", Network::Bitcoin).unwrap();

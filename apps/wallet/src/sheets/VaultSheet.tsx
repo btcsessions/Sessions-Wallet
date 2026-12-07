@@ -135,16 +135,43 @@ function GroupVaults() {
             </button>
           </div>
         ))}
-        {list.vaults.map((v) => (
-          <button className="cell" key={v.groupId} onClick={() => open({ name: "group", groupId: v.groupId })}>
-            <span className="grow" style={{ textAlign: "left" }}>
-              {v.name}
-              <br />
-              <small className="muted">{v.account ? "Ready" : v.proposal ? "Adding keys" : v.creator ? "Inviting" : "Waiting for setup"}</small>
-            </span>
-            <Icon name="chevron" size={16} />
-          </button>
-        ))}
+        {list.vaults.map((v) =>
+          list.gone.includes(v.groupId) ? (
+            // Its account was removed: a leftover that can be cleared.
+            <div className="gv-person" key={v.groupId}>
+              <span className="gv-av e" aria-hidden>
+                <Icon name="groupVault" size={18} />
+              </span>
+              <span className="who">
+                <b>{v.name}</b>
+                <small>No longer on this phone</small>
+              </span>
+              <button
+                className="btn small gv-danger"
+                disabled={busy}
+                onClick={() =>
+                  run(async () => {
+                    await (await api()).groupDelete(v.groupId);
+                    await load();
+                  })
+                }
+              >
+                <Icon name="trash" size={16} /> Remove
+              </button>
+            </div>
+          ) : (
+            <button className="gv-person" style={{ width: "100%", textAlign: "left" }} key={v.groupId} onClick={() => (v.account ? open({ name: "account", id: v.account }) : open({ name: "group", groupId: v.groupId }))}>
+              <span className="gv-av a" aria-hidden>
+                <Icon name="groupVault" size={18} />
+              </span>
+              <span className="who">
+                <b>{v.name}</b>
+                <small style={v.account ? { color: "var(--green)" } : undefined}>{v.account ? `Ready · ${v.threshold} of ${v.total}` : v.proposal ? "Adding keys" : v.creator ? "Inviting" : "Waiting for everyone"}</small>
+              </span>
+              <Icon name="chevron" size={16} />
+            </button>
+          ),
+        )}
       </div>
     </>
   );
@@ -298,38 +325,26 @@ export function VaultSheet() {
           </button>
         }
       >
-        <p className="notice">A vault needs several keys to spend, kept in different places. A thief or a lost device on its own can't take your bitcoin.</p>
-        <div className="device-grid">
-          <button className="device-card featured" onClick={() => setStep("quorum")}>
-            <span className="device-icon-wrap">
-              <Icon name="vault" size={36} />
-            </span>
-            <strong>Create a vault</strong>
-            <span>Pick your keys: hardware wallets, this phone, people you trust</span>
+        <p className="gv-sub" style={{ margin: "0 4px 16px" }}>Several keys, kept in different places. One lost or stolen key can't move your bitcoin.</p>
+        <div className="gv-grid">
+          <button className="gv-opt" onClick={() => setStep("quorum")}>
+            <Icon name="vault" size={30} />
+            Create a vault
           </button>
-          <button className="device-card featured" onClick={() => setStep("import")}>
-            <span className="device-icon-wrap">
-              <Icon name="down" size={36} />
-            </span>
-            <strong>Import a vault</strong>
-            <span>From Sparrow, Nunchuk, Caravan, BlueWallet and others, by file or QR</span>
+          <button className="gv-opt" onClick={() => setStep("import")}>
+            <Icon name="down" size={30} />
+            Import a vault
           </button>
           {advanced && (
             <>
-          <button className="device-card featured" onClick={() => open({ name: "group" })}>
-            <span className="device-icon-wrap">
-              <Icon name="groupVault" size={36} />
-            </span>
-            <strong>Vault with others</strong>
-            <span>Family or partners: each person adds their own key from their own phone</span>
-          </button>
-          <button className="device-card featured" onClick={() => open({ name: "group-join" })}>
-            <span className="device-icon-wrap">
-              <Icon name="scan" size={36} />
-            </span>
-            <strong>Join a vault</strong>
-            <span>Someone invited you: scan their QR or enter their code</span>
-          </button>
+              <button className="gv-opt" onClick={() => open({ name: "group" })}>
+                <Icon name="groupVault" size={30} />
+                Vault with others
+              </button>
+              <button className="gv-opt" onClick={() => open({ name: "group-join" })}>
+                <Icon name="scan" size={30} />
+                Join a vault
+              </button>
             </>
           )}
         </div>
@@ -521,7 +536,7 @@ export function VaultSheet() {
   }
 
   if (step === "importReview" && preview) {
-    const deviceOptions = DEVICES.filter((d) => d.connect !== "ledger").map((d) => d.name);
+    const deviceOptions = DEVICES.map((d) => d.name);
     return (
       <Sheet
         title="Import vault"

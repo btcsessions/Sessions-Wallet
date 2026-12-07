@@ -6553,3 +6553,832 @@ button.acct-alert.tappable > svg:last-child {
   align-items: center;
   gap: 6px;
 }
+
+/* ───────── Group vaults (set up, spend together, chat) ─────────
+   One look for every group vault screen: a big heading, one line under it,
+   one main thing in the middle, and the button at the bottom. */
+.gv {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.gv-fill {
+  flex: 1;
+  min-height: 16px;
+}
+.gv-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 24px;
+}
+.gv-foot .btn {
+  margin: 0;
+}
+.gv-foot-note {
+  margin: 2px 8px 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--label-2);
+  text-align: center;
+}
+.gv-sub {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--label-2);
+}
+.gv-center {
+  text-align: center;
+}
+.gv-hero {
+  align-self: center;
+  width: 88px;
+  height: 88px;
+  margin: 20px 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--green-fill);
+  color: var(--green);
+}
+.gv-hero.warn {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-hero.danger {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+}
+.gv-hero.accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-field {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 60px;
+  margin-top: 8px;
+  padding: 0 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+}
+.gv-field span {
+  font-size: 12px;
+  color: var(--label-2);
+}
+.gv-field input {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--label);
+}
+.gv-keys {
+  display: inline-flex;
+  gap: 12px;
+}
+.gv-keys span {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--label-3);
+}
+.gv-keys span.on {
+  background: var(--accent);
+  box-shadow: none;
+}
+.gv-quorum {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 28px;
+  font-size: 15px;
+  color: var(--label-2);
+}
+/* People */
+.gv-av {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  color: var(--accent);
+}
+.gv-av.b {
+  background: color-mix(in srgb, #b38cff 20%, var(--card));
+  color: #9a6cf5;
+}
+.gv-av.c {
+  background: color-mix(in srgb, #5ab8e0 20%, var(--card));
+  color: #3d9cc6;
+}
+.gv-av.d {
+  background: color-mix(in srgb, #5fd39a 20%, var(--card));
+  color: #2f9c66;
+}
+.gv-av.e {
+  background: var(--fill-strong);
+  color: var(--label);
+}
+.gv-av svg {
+  display: block;
+}
+.gv-av.sm {
+  width: 28px;
+  height: 28px;
+  font-size: 11px;
+}
+.gv-av.lg {
+  width: 52px;
+  height: 52px;
+  font-size: 19px;
+}
+.gv-av.empty {
+  background: none;
+  color: var(--label-3);
+  box-shadow: inset 0 0 0 1.5px var(--label-3);
+}
+.gv-av.ring-ok {
+  box-shadow: 0 0 0 2px var(--green);
+}
+.gv-av.ring-no {
+  box-shadow: 0 0 0 2px var(--red);
+}
+.gv-stack {
+  display: inline-flex;
+}
+.gv-stack .gv-av + .gv-av {
+  margin-left: -8px;
+}
+.gv-stack .gv-av {
+  box-shadow: 0 0 0 2px var(--card);
+}
+.gv-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 0 14px 0 12px;
+}
+.gv-person + .gv-person {
+  border-top: 1px solid var(--separator);
+}
+.gv-person .who {
+  flex: 1;
+  min-width: 0;
+}
+.gv-person .who b {
+  display: block;
+  font-weight: 600;
+}
+.gv-person .who small {
+  display: block;
+  font-size: 13px;
+  color: var(--label-2);
+}
+.gv-person .ok {
+  color: var(--green);
+  display: grid;
+}
+.gv-person .later {
+  font-size: 14px;
+  color: var(--label-2);
+}
+.gv-code {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 14px 0 0;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  letter-spacing: 0.04em;
+}
+.gv-sq {
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1.5px var(--control-border, var(--label-3));
+}
+/* Big choices (this phone or a hardware wallet) */
+.gv-choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 92px;
+  padding: 0 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  text-align: left;
+}
+.gv-choice + .gv-choice {
+  margin-top: 12px;
+}
+.gv-choice .ic {
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-choice .ic.blue {
+  background: color-mix(in srgb, #5ab8e0 18%, transparent);
+  color: #3d9cc6;
+}
+.gv-choice .tx {
+  flex: 1;
+  min-width: 0;
+}
+.gv-choice .tx b {
+  display: block;
+  font-size: 17px;
+}
+.gv-choice .tx small {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--label-2);
+}
+/* Progress ring */
+.gv-ring {
+  position: relative;
+  align-self: center;
+  width: 148px;
+  height: 148px;
+  margin-top: 16px;
+}
+.gv-ring .in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.gv-ring .in b {
+  font-family: var(--font-number);
+  font-size: 40px;
+  line-height: 0.95;
+  font-weight: 400;
+}
+.gv-ring .in small {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--label-2);
+}
+/* Three points with icons (warnings) */
+.gv-points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 28px;
+}
+.gv-points div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--label-2);
+}
+.gv-points .ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--fill-strong);
+  color: var(--label);
+}
+.gv-points .ic.accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-points .ic.danger {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+}
+.gv-tick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  margin-top: 28px;
+  padding: 0 14px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.gv-tick input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--accent);
+}
+.gv-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 24px;
+}
+.gv-words span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--label-3);
+}
+.gv-words span::after {
+  content: "";
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--fill-strong);
+}
+/* Rows with an icon on the Ready screen */
+.gv-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 0 14px 0 12px;
+  text-align: left;
+}
+.gv-row + .gv-row {
+  border-top: 1px solid var(--separator);
+}
+.gv-row .ic {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--fill-strong);
+  color: var(--label);
+}
+.gv-row .ic.green {
+  background: var(--green-fill);
+  color: var(--green);
+}
+.gv-row .grow {
+  flex: 1;
+  font-weight: 600;
+}
+.gv-row .val {
+  font-size: 14px;
+  color: var(--label-2);
+}
+.gv-row .val.green {
+  color: var(--green);
+}
+/* Hardware: numbered steps */
+.gv-steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.gv-steps .dot {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--label-3);
+  box-shadow: inset 0 0 0 1.5px var(--label-3);
+}
+.gv-steps .dot.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+.gv-steps .dot.done {
+  background: var(--green-fill);
+  color: var(--green);
+  box-shadow: none;
+}
+.gv-steps .bar {
+  flex: 1;
+  height: 2px;
+  background: var(--separator);
+}
+.gv-tags {
+  display: flex;
+  gap: 8px;
+  margin: 22px 0 12px;
+}
+.gv-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--fill-strong);
+  color: var(--label);
+}
+.gv-tag.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.gv-tag.alert {
+  background: #ff5d5d;
+  color: #fff;
+}
+.gv-list {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 2px 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+}
+.gv-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.gv-list li + li {
+  border-top: 1px solid var(--separator);
+}
+.gv-list .n {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-panel {
+  margin-top: 22px;
+  padding: 18px 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+}
+.gv-panel .cap {
+  display: block;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--label-2);
+}
+.gv-panel .addr {
+  display: block;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.6;
+  word-break: break-all;
+}
+.gv-panel .code {
+  display: block;
+  margin-top: 12px;
+  font-family: var(--font-number);
+  font-size: 40px;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+.gv-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 26px;
+  padding: 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-size: 15px;
+  line-height: 1.4;
+}
+.gv-danger.btn {
+  color: var(--red);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--red) 55%, transparent);
+  background: none;
+}
+/* Payments: who has signed */
+.gv-amount {
+  margin-top: 6px;
+  text-align: center;
+}
+.gv-track {
+  margin-top: 24px;
+  padding: 20px 12px 16px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+}
+.gv-track .row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.gv-track .who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.gv-track .st {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--label-2);
+}
+.gv-track .st.signed {
+  color: var(--green);
+}
+.gv-track .st.declined {
+  color: var(--red);
+}
+.gv-track p {
+  margin: 18px 0 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--label-2);
+}
+.gv-said {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 14px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-size: 15px;
+  line-height: 1.4;
+}
+/* The vault screen: people and chat pills, the "needs you" card */
+.acct-pill-row.gv-pills {
+  gap: 8px;
+}
+.acct-pill .gv-count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: #ff5d5d;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+.gv-need {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  margin-top: 12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  text-align: left;
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gv-need .ic {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.gv-need .tx {
+  flex: 1;
+  min-width: 0;
+}
+.gv-need .tx b {
+  display: block;
+}
+.gv-need .tx small {
+  display: block;
+  font-size: 13px;
+  color: var(--label-2);
+}
+.gv-need.quiet {
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.gv-need.quiet .ic {
+  background: var(--fill-strong);
+  color: var(--label);
+}
+/* Chat */
+.gv-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 60vh;
+}
+.gv-chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px 0;
+}
+.gv-chat-list::before {
+  content: "";
+  flex: 1;
+}
+.gv-msg {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: 86%;
+}
+.gv-msg .bubble {
+  padding: 10px 14px;
+  border-radius: 16px 16px 16px 4px;
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+.gv-msg small {
+  display: block;
+  margin: 0 0 4px 4px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+.gv-msg.me {
+  align-self: flex-end;
+}
+.gv-msg.me .bubble {
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.gv-event {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 14px 0 8px;
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 1px var(--separator);
+  font-size: 13px;
+  color: var(--label);
+}
+.gv-event .ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--fill-strong);
+}
+.gv-event .ic.good {
+  background: var(--green-fill);
+  color: var(--green);
+}
+.gv-event .ic.warn {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.gv-event .ic.sent {
+  background: color-mix(in srgb, #5ab8e0 18%, transparent);
+  color: #3d9cc6;
+}
+.gv-event .view {
+  color: var(--accent-ink);
+  font-weight: 800;
+}
+.gv-chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--separator);
+}
+.gv-chat-bar input {
+  flex: 1;
+  height: 48px;
+  padding: 0 18px;
+  border-radius: 24px;
+  border: 1px solid var(--separator);
+  background: var(--card-2);
+  font: inherit;
+  color: var(--label);
+  outline: none;
+}
+.gv-chat-bar button {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.gv-chat-bar button:disabled {
+  opacity: 0.4;
+}
+/* Home: a vault still being set up, and badges */
+.gv-tile-badge {
+  align-self: flex-start;
+  margin-top: 10px;
+}
+.gv-dot {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: #ff5d5d;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 0 0 3px var(--bg);
+}
+/* Vault list: four choices as tiles */
+.gv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.gv-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 104px;
+  padding: 8px;
+  border-radius: var(--r-control);
+  background: var(--card-2);
+  border: 1px solid var(--separator);
+  font-size: 16px;
+  font-weight: 700;
+  text-align: center;
+}
+.gv-opt svg {
+  color: var(--accent);
+}

@@ -14,6 +14,8 @@ import { BitboxProgress, useBitboxProgress } from "../hw/BitboxProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "../hw/JadeProgress";
 import { useWallet } from "../state/store";
 import { VaultSign } from "./VaultSign";
+import { GroupPropose } from "./GroupSpendSheet";
+import { useGroups } from "../state/groups";
 
 /** A signed PSBT from whatever the device showed: UR, base64 or hex. */
 async function signedFrom(r: ScanResult): Promise<string> {
@@ -43,7 +45,11 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
   const isLedger = quoteAccount?.custody.type === "hardware" && deviceFor(quoteAccount.custody.device).connect === "ledger";
   const ledger = useLedgerProgress(talking && isLedger);
   const ns = quote?.needsSignature;
-  if (quote && ns && quoteAccount?.custody.type === "multisig") return <VaultSign account={quote.account} paused={paused} fee={fee} onDone={onDone} />;
+  const inGroup = useGroups((g) => !!quote && g.summary.vaults.some((v) => v.account === quote.account));
+  if (quote && ns && quoteAccount?.custody.type === "multisig") {
+    // A group vault's payment goes to the group; a vault of our own collects its signatures here.
+    return inGroup ? <GroupPropose account={quote.account} paused={paused} fee={fee} onDone={onDone} /> : <VaultSign account={quote.account} paused={paused} fee={fee} onDone={onDone} />;
+  }
   if (!quote || !ns) return null;
 
   const account = accounts.find((a) => a.id === quote.account);

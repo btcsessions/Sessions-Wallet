@@ -1,30 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import type { GroupJoiner, GroupView } from "../api/types";
-import { Icon } from "../components/Icon";
-import { CopyButton, QR, Sheet, useBusy } from "../components/ui";
-import { errorText } from "../format";
-import { KeyPicker } from "../hw/KeyPicker";
-import { useWallet } from "../state/store";
+import type { BackupStatus, GroupJoiner, GroupView, VaultKey } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
-import { QuorumPicker } from "./VaultSheet";
+import { Icon } from "../components/Icon";
+import { QR, Sheet, useBusy } from "../components/ui";
+import { errorText } from "../format";
+import { deviceFor } from "../hw/devices";
+import { KeyPicker } from "../hw/KeyPicker";
+import { useGroups } from "../state/groups";
+import { useWallet } from "../state/store";
+import { Av, BackupGate, KeyDots, Ring, toneOf, useError } from "./GroupParts";
 
-const short = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
-
-function useError() {
-  const [error, setError] = useState<string | null>(null);
-  const line = error && (
-    <p className="field-error" role="alert" style={{ marginTop: 10 }}>
-      <Icon name="warn" size={14} /> {error}
-    </p>
-  );
-  return [setError, line] as const;
+/** Who's in the vault, in a steady order (us first), for names and colours. */
+function people(view: GroupView) {
+  const order = [...view.members].sort((a, b) => Number(b.pubkey === view.me) - Number(a.pubkey === view.me));
+  return order.map((m, i) => ({ ...m, me: m.pubkey === view.me, tone: toneOf(i), shown: m.pubkey === view.me ? "You" : m.name }));
 }
 
-/** Make a group vault: name, quorum, your name. */
+const Done = () => {
+  const close = useWallet((s) => s.close);
+  return (
+    <button className="text-button strong" onClick={close}>
+      Done
+    </button>
+  );
+};
+
+/** Make a group vault: name it, pick how many people and signatures. One key each. */
 function CreateGroup({ onMade }: { onMade: (v: GroupView) => void }) {
   const { open } = useWallet();
-  const [step, setStep] = useState<"quorum" | "name">("quorum");
+  const [gate, setGate] = useState(false);
   const [m, setM] = useState(2);
   const [n, setN] = useState(3);
   const [name, setName] = useState("");
@@ -32,79 +37,83 @@ function CreateGroup({ onMade }: { onMade: (v: GroupView) => void }) {
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
 
-  if (step === "quorum") {
-    return (
-      <Sheet
-        title="Vault with others"
-        left={
-          <button className="text-button" onClick={() => open({ name: "vault" })}>
-            Back
-          </button>
-        }
-      >
-        <p className="group-note" style={{ marginTop: 0 }}>
-          Everyone joins on their own phone and adds their own key. Nobody ever sees anyone else's keys or recovery phrase.
-        </p>
-        <QuorumPicker m={m} n={n} onChange={(a, b) => (setM(a), setN(b))} />
-        <button className="btn primary block" disabled={m < 1} onClick={() => setStep("name")}>
-          Continue
+  const create = () =>
+    run(async () => {
+      setError(null);
+      setGate(false);
+      try {
+        onMade(await (await api()).groupCreate({ name, threshold: m, total: n, myName: me }));
+      } catch (e) {
+        setError(errorText(e));
+      }
+    });
+
+  if (gate) return <BackupGate title={name.trim() || "New vault"} onOk={create} onBack={() => setGate(false)} />;
+
+  const step = (label: string, value: number, down: () => void, up: () => void, min: boolean, max: boolean) => (
+    <div className="cell">
+      <span className="grow">{label}</span>
+      <span className="stepper">
+        <button aria-label={`Fewer: ${label}`} disabled={min} onClick={down}>
+          <Icon name="minus" size={16} />
         </button>
-      </Sheet>
-    );
-  }
+        <b className="num">{value}</b>
+        <button aria-label={`More: ${label}`} disabled={max} onClick={up}>
+          <Icon name="plus" size={16} />
+        </button>
+      </span>
+    </div>
+  );
   return (
     <Sheet
-      title="Name it"
+      title="New vault"
       left={
-        <button className="text-button" onClick={() => setStep("quorum")}>
-          Back
+        <button className="text-button" onClick={() => open({ name: "vault" })}>
+          Cancel
         </button>
       }
     >
-      <p className="group-label">Vault name</p>
-      <div className="group">
-        <label className="cell">
-          <span className="visually-hidden">Vault name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Family savings" maxLength={40} />
+      <div className="gv">
+        <h2 className="fr-heading">Vault with others</h2>
+        <label className="gv-field" style={{ marginTop: 20 }}>
+          <span>Vault name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Family vault" maxLength={40} />
         </label>
-      </div>
-      <p className="group-label">Your name</p>
-      <div className="group">
-        <label className="cell">
-          <span className="visually-hidden">Your name</span>
+        <label className="gv-field">
+          <span>Your name</span>
           <input value={me} onChange={(e) => setMe(e.target.value)} placeholder="Shown to the others" maxLength={40} />
         </label>
+        <div className="group" style={{ marginTop: 8 }}>
+          {step("People", n, () => (setN(n - 1), setM(Math.min(m, n - 1))), () => setN(n + 1), n <= 2, n >= 15)}
+          {step("Signatures to spend", m, () => setM(m - 1), () => setM(m + 1), m <= 1, m >= n)}
+        </div>
+        <div className="gv-quorum">
+          <KeyDots of={n} on={m} />
+          <span>
+            Any {m} of the {n} can spend. One key each.
+          </span>
+        </div>
+        <div className="gv-fill" />
+        <div className="gv-foot">
+          <button className="btn primary block" disabled={busy || !name.trim() || !me.trim()} onClick={() => setGate(true)}>
+            {busy ? "Setting up…" : "Create and invite"}
+          </button>
+        </div>
+        {errorLine}
       </div>
-      <p className="group-note">
-        {m} of {n}. Next you'll get a code to invite the others.
-      </p>
-      <button
-        className="btn primary block"
-        disabled={busy || !name.trim() || !me.trim()}
-        onClick={() =>
-          run(async () => {
-            setError(null);
-            try {
-              onMade(await (await api()).groupCreate({ name, threshold: m, total: n, myName: me }));
-            } catch (e) {
-              setError(errorText(e));
-            }
-          })
-        }
-      >
-        {busy ? "Setting up…" : "Create and invite"}
-      </button>
-      {errorLine}
     </Sheet>
   );
 }
 
-/** Creator: the join QR and code, and requests to approve. */
+/** Creator: the join QR and code, and the people so far (approve the ones asking). */
 function Invite({ view, onChange }: { view: GroupView; onChange: (v: GroupView) => void }) {
   const [requests, setRequests] = useState<GroupJoiner[]>([]);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
+  const notify = useWallet((s) => s.notify);
   const id = view.vault.groupId;
+  const here = people(view);
+  const missing = Math.max(0, view.vault.total - here.length - requests.length);
 
   useEffect(() => {
     let live = true;
@@ -117,388 +126,305 @@ function Invite({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
       }
     };
     void poll();
-    const t = setInterval(poll, 6000);
+    // Asking the relays, so not too often.
+    const t = setInterval(poll, 9000);
     return () => {
       live = false;
       clearInterval(t);
     };
   }, [id]);
 
+  const copy = (text: string, what: string) => void navigator.clipboard.writeText(text).then(() => notify("ok", `${what} copied`));
   const code = view.code;
   return (
     <>
       {code ? (
         <>
-          <p className="group-label">Invite</p>
           <QR value={code.link} />
-          <div className="join-code mono" aria-label="Join code">
-            {code.code}
+          <div className="gv-code">
+            <span aria-label="Join code">{code.code}</span>
+            <button className="gv-sq" aria-label="Copy the code" onClick={() => copy(code.code, "Code")}>
+              <Icon name="copy" size={20} />
+            </button>
+            <button className="gv-sq" aria-label="Copy a link to text them" onClick={() => copy(code.link, "Link")}>
+              <Icon name="link" size={20} />
+            </button>
           </div>
-          <div style={{ display: "flex", gap: 10, justifyContent: "center", alignItems: "center", minHeight: 44, marginBottom: 14 }}>
-            <CopyButton text={code.code} label="Copy code" />
-            <CopyButton text={code.link} label="Copy link" />
-          </div>
-          <p className="group-note">
-            In person, they scan this. Otherwise text them the code. A code only lets someone ask: you approve each person. It works for a day.
-          </p>
         </>
       ) : (
         <button className="btn block" disabled={busy} onClick={() => run(async () => onChange(await (await api()).groupCode(id)))}>
           New invite code
         </button>
       )}
-      {requests.length > 0 && (
-        <>
-          <p className="group-label">Asking to join</p>
-          <div className="group">
-            {requests.map((r) => (
-              <div className="cell" key={r.pubkey}>
-                <span className="grow">
-                  <b>{r.name}</b>
-                </span>
-                <button
-                  className="text-button"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      await (await api()).groupIgnore(id, r.pubkey);
-                      setRequests((x) => x.filter((y) => y.pubkey !== r.pubkey));
-                    })
-                  }
-                >
-                  Ignore
-                </button>
-                <button
-                  className="btn small primary"
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      setError(null);
-                      try {
-                        onChange(await (await api()).groupApprove(id, r));
-                        setRequests((x) => x.filter((y) => y.pubkey !== r.pubkey));
-                      } catch (e) {
-                        setError(errorText(e));
-                      }
-                    })
-                  }
-                >
-                  Let in
-                </button>
-              </div>
-            ))}
+      <p className="group-label" style={{ marginTop: 22 }}>
+        People · {here.length} of {view.vault.total}
+      </p>
+      <div className="group">
+        {here.map((p) => (
+          <div className="gv-person" key={p.pubkey}>
+            <Av name={p.name} tone={p.tone} />
+            <span className="who">
+              <b>{p.name}</b>
+              <small>{p.me ? "You" : "In"}</small>
+            </span>
+            <span className="ok" aria-label="In">
+              <Icon name="check" size={20} stroke={2.6} />
+            </span>
           </div>
-          <p className="group-note">Only let in people you expect. Check the name with them if you're not together.</p>
-        </>
-      )}
+        ))}
+        {requests.map((r, i) => (
+          <div className="gv-person" key={r.pubkey}>
+            <Av name={r.name} tone={toneOf(here.length + i)} />
+            <span className="who">
+              <b>{r.name}</b>
+              <small>Wants to join</small>
+            </span>
+            <button
+              className="text-button"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await (await api()).groupIgnore(id, r.pubkey);
+                  setRequests((x) => x.filter((y) => y.pubkey !== r.pubkey));
+                })
+              }
+            >
+              Ignore
+            </button>
+            <button
+              className="btn small primary"
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  setError(null);
+                  try {
+                    onChange(await (await api()).groupApprove(id, r));
+                    setRequests((x) => x.filter((y) => y.pubkey !== r.pubkey));
+                  } catch (e) {
+                    setError(errorText(e));
+                  }
+                })
+              }
+            >
+              Approve
+            </button>
+          </div>
+        ))}
+        {missing > 0 && (
+          <div className="gv-person">
+            <span className="gv-av empty" aria-hidden>
+              <Icon name="clock" size={18} />
+            </span>
+            <span className="who" style={{ color: "var(--label-3)" }}>
+              Waiting for {missing === 1 ? "one more" : `${missing} more`}
+            </span>
+          </div>
+        )}
+      </div>
       {errorLine}
     </>
   );
 }
 
-/** Creator: who holds which key. */
-function AssignSlots({ view, onDone, onBack }: { view: GroupView; onDone: (v: GroupView) => void; onBack: () => void }) {
-  const total = view.vault.total;
-  const members = view.members;
-  const [holders, setHolders] = useState<string[]>(() =>
-    Array.from({ length: total }, (_, i) => (members[i] ?? members[0]).pubkey),
-  );
-  const [labels, setLabels] = useState<string[]>(() => Array.from({ length: total }, () => ""));
+/** Our key: this phone's, or a hardware wallet's. */
+function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) => void }) {
+  const [hardware, setHardware] = useState(false);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
-  const nameOf = (p: string) => members.find((x) => x.pubkey === p)?.name ?? "Someone";
-  const missing = members.filter((x) => !holders.includes(x.pubkey));
+  const s = view.setup!;
+  const slot = view.mySlots.find((i) => !s.slots[i].key) ?? view.mySlots[0];
+  const who = people(view);
+  const inCount = s.slots.filter((x) => x.key).length;
 
-  return (
-    <Sheet
-      title="Who holds each key"
-      left={
-        <button className="text-button" onClick={onBack}>
-          Back
-        </button>
+  const submit = (k: VaultKey) =>
+    run(async () => {
+      setError(null);
+      setHardware(false);
+      try {
+        const device = k.source.type === "phone" ? "This phone" : k.source.type === "device" ? k.source.device : k.label || null;
+        const source = k.source.type === "phone" ? "phone" : k.source.type === "device" ? "device" : "external";
+        onChange(await (await api()).groupSubmitKey(view.vault.groupId, slot, k.key, device, source));
+      } catch (e) {
+        setError(errorText(e));
       }
-    >
-      <p className="group-note" style={{ marginTop: 0 }}>
-        Each key is added by the person who holds it, on their own phone. Someone can hold more than one (say, a phone and a hardware wallet).
-      </p>
-      <div className="group">
-        {holders.map((h, i) => (
-          <div className="cell" key={i} style={{ flexWrap: "wrap", gap: 8 }}>
-            <span style={{ width: 52 }}>Key {i + 1}</span>
-            <select className="grow" value={h} onChange={(e) => setHolders((x) => x.map((y, j) => (j === i ? e.target.value : y)))}>
-              {members.map((mm) => (
-                <option key={mm.pubkey} value={mm.pubkey}>
-                  {mm.pubkey === view.me ? `${mm.name} (you)` : mm.name}
-                </option>
-              ))}
-            </select>
-            <input
-              value={labels[i]}
-              onChange={(e) => setLabels((x) => x.map((y, j) => (j === i ? e.target.value : y)))}
-              placeholder={`${nameOf(h)}'s key`}
-              maxLength={32}
-              style={{ flexBasis: "100%" }}
-            />
-          </div>
-        ))}
-      </div>
-      {missing.length > 0 && (
-        <p className="group-note">
-          {missing.map((x) => x.name).join(", ")} {missing.length === 1 ? "holds" : "hold"} no key. They'll see the vault but can't sign.
+    });
+
+  if (hardware) {
+    return <KeyPicker index={slot} phoneUsed taken={s.slots.flatMap((x, i) => (i !== slot && x.fingerprint ? [x.fingerprint] : []))} onCancel={() => setHardware(false)} onPick={submit} />;
+  }
+  return (
+    <Sheet title={view.vault.name} left={<span />} right={<Done />}>
+      <div className="gv">
+        <h2 className="fr-heading">Add your key</h2>
+        <p className="gv-sub">One key each. Pick where yours lives.</p>
+        <div style={{ marginTop: 24 }}>
+          <button className="gv-choice" disabled={busy} onClick={() => run(async () => submit(await (await api()).vaultPhoneKey()))}>
+            <span className="ic" aria-hidden>
+              <Icon name="phone" size={26} />
+            </span>
+            <span className="tx">
+              <b>This phone</b>
+              <small>Quickest. Covered by your backup.</small>
+            </span>
+            <Icon name="chevron" size={18} />
+          </button>
+          <button className="gv-choice" disabled={busy} onClick={() => setHardware(true)}>
+            <span className="ic blue" aria-hidden>
+              <Icon name="device" size={26} />
+            </span>
+            <span className="tx">
+              <b>Hardware wallet</b>
+              <small>Jade, BitBox02, Trezor, Passport, SeedSigner</small>
+            </span>
+            <Icon name="chevron" size={18} />
+          </button>
+        </div>
+        <p className="group-label" style={{ marginTop: 30 }}>
+          Keys · {inCount} of {s.slots.length}
         </p>
-      )}
-      <button
-        className="btn primary block"
-        disabled={busy}
-        onClick={() =>
-          run(async () => {
-            setError(null);
-            try {
-              onDone(
-                await (await api()).groupPropose(
-                  view.vault.groupId,
-                  holders.map((h, i) => ({ holder: h, label: labels[i].trim() || `${nameOf(h)}'s key` })),
-                ),
-              );
-            } catch (e) {
-              setError(errorText(e));
-            }
-          })
-        }
-      >
-        Ask everyone for their keys
-      </button>
-      {errorLine}
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "0 4px" }}>
+          {who.map((p) => (
+            <Av key={p.pubkey} name={p.name} tone={p.tone} ring={s.slots.some((x) => x.holder === p.pubkey && x.key) ? "ok" : undefined} />
+          ))}
+        </div>
+        {errorLine}
+      </div>
     </Sheet>
   );
 }
 
-/** One group vault, from invites to a working vault. */
-function GroupVaultView({ initial }: { initial: GroupView }) {
-  const { close, open, refresh, notify } = useWallet();
-  const [view, setView] = useState(initial);
-  const [assigning, setAssigning] = useState(false);
-  const [picking, setPicking] = useState<number | null>(null);
-  const [busy, run] = useBusy();
-  const [setError, errorLine] = useError();
-  const id = view.vault.groupId;
+/** Nothing for us to do right now: people are still joining, or keys are still coming in. */
+function Waiting({ view }: { view: GroupView }) {
+  const open = useWallet((s) => s.open);
+  const s = view.setup;
+  const who = people(view);
+  const keysIn = s ? s.slots.filter((x) => x.key).length : 0;
+  const finishing = !!s && s.slots.every((x) => x.key);
+  return (
+    <Sheet title={view.vault.name} left={<span />} right={<Done />}>
+      <div className="gv">
+        {s ? <Ring done={keysIn} of={s.slots.length} label="keys in" /> : <Ring done={who.length} of={view.vault.total} label="people in" />}
+        <h2 className="fr-heading gv-center" style={{ marginTop: 18 }}>
+          {finishing ? "Finishing up" : s ? "Almost there" : "Waiting for everyone"}
+        </h2>
+        <p className="gv-sub gv-center">{s ? "The vault finishes by itself when the last key arrives." : "You'll add your key once everyone is in."}</p>
+        <div className="group" style={{ marginTop: 24 }}>
+          {who.map((p) => {
+            const slot = s?.slots.find((x) => x.holder === p.pubkey);
+            return (
+              <div className="gv-person" key={p.pubkey}>
+                <Av name={p.name} tone={p.tone} />
+                <span className="who">
+                  <b>{p.shown}</b>
+                  <small>{slot?.key ? (slot.device ?? "Key added") : s ? "Hasn't added a key" : "In"}</small>
+                </span>
+                {slot?.key || !s ? (
+                  <span className="ok" aria-label="Done">
+                    <Icon name="check" size={20} stroke={2.6} />
+                  </span>
+                ) : (
+                  <span className="later">Not yet</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {(s?.problems.length ?? 0) > 0 && <p className="gv-foot-note" style={{ marginTop: 14 }}>{s!.problems[s!.problems.length - 1]}</p>}
+        <div className="gv-fill" />
+        <div className="gv-foot">
+          <button className="btn block" onClick={() => open({ name: "group-chat", groupId: view.vault.groupId })}>
+            <Icon name="chat" size={20} /> Message the group
+          </button>
+        </div>
+        <DeleteGroup groupId={view.vault.groupId} name={view.vault.name} creator={view.vault.creator} />
+      </div>
+    </Sheet>
+  );
+}
 
-  const reload = useCallback(async () => {
-    try {
-      setView(await (await api()).groupView(id));
-    } catch {
-      /* keep what we have */
-    }
-  }, [id]);
+/** The vault exists: it's in the backup, there's a file to keep, and hardware wallets get introduced to it. */
+function Ready({ view }: { view: GroupView }) {
+  const open = useWallet((s) => s.open);
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const account = view.vault.account!;
+  const who = people(view);
+  const s = view.setup;
+  const device = view.vault.myDevice ?? null;
+  const needsIntro = !!device && ["bitbox", "jade", "qr", "trezor", "ledger"].includes(deviceFor(device).connect);
 
   useEffect(() => {
-    const t = setInterval(reload, 6000);
-    return () => clearInterval(t);
-  }, [reload]);
+    let live = true;
+    const load = () =>
+      void api()
+        .then((a) => a.backupStatus())
+        .then((b) => live && setBackup(b))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 4000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, []);
 
-  const s = view.setup;
-  const nameOf = (p: string) => (p === view.me ? "You" : view.members.find((x) => x.pubkey === p)?.name ?? "Someone");
-
-  if (assigning) {
-    return <AssignSlots view={view} onBack={() => setAssigning(false)} onDone={(v) => (setView(v), setAssigning(false))} />;
-  }
-
-  if (picking !== null && s) {
-    return (
-      <KeyPicker
-        index={picking}
-        phoneUsed={s.slots.some((x) => x.holder === view.me && x.device === "This phone")}
-        taken={s.slots.flatMap((x, i) => (i !== picking && x.fingerprint ? [x.fingerprint] : []))}
-        onCancel={() => setPicking(null)}
-        onPick={(k) =>
-          run(async () => {
-            setError(null);
-            try {
-              const device = k.source.type === "phone" ? "This phone" : k.source.type === "device" ? k.source.device : k.label || null;
-              setView(await (await api()).groupSubmitKey(id, picking, k.key, device));
-              setPicking(null);
-            } catch (e) {
-              setPicking(null);
-              setError(errorText(e));
-            }
-          })
-        }
-      />
-    );
-  }
-
-  const members = (
-    <>
-      <p className="group-label">People ({view.members.length})</p>
-      <div className="group">
-        {view.members.map((mm) => (
-          <div className="cell" key={mm.pubkey}>
-            <span className="grow">
-              {mm.name}
-              {mm.pubkey === view.me ? " (you)" : ""}
-            </span>
-            <span className="value mono">{short(mm.npub)}</span>
-          </div>
-        ))}
-      </div>
-    </>
-  );
-
-  const quorum = view.vault.total > 0 ? `${view.vault.threshold} of ${view.vault.total}` : s ? `${s.proposal.threshold} of ${s.slots.length}` : "";
-
-  // Before the keys are asked for.
-  if (!s) {
-    const creator = view.vault.creator;
-    return (
-      <Sheet title={view.vault.name} left={<button className="text-button" onClick={close}>Close</button>}>
-        <p className="notice">
-          {creator
-            ? `A ${quorum} vault. Invite everyone, then choose who holds each key.`
-            : `You're in. Waiting for ${nameOf(view.members.find((x) => x.admin)?.pubkey ?? "")} to set up the keys.`}
-        </p>
-        {creator && <Invite view={view} onChange={setView} />}
-        {members}
-        {creator && (
-          <button className="btn primary block" style={{ marginTop: 16 }} disabled={view.members.length < 1} onClick={() => setAssigning(true)}>
-            Choose who holds each key
-          </button>
-        )}
-        {errorLine}
-        <DeleteGroup groupId={id} name={view.vault.name} creator={creator} />
-      </Sheet>
-    );
-  }
-
-  const allIn = s.slots.every((x) => x.key);
-  const meConfirmed = s.slots.some((x) => x.holder === view.me && x.confirmed) || !!view.vault.account;
+  const saved = backup && !backup.pending && !backup.lastError;
   return (
-    <Sheet title={view.vault.name} left={<button className="text-button" onClick={close}>Close</button>}>
-      <p className="notice">
-        {s.ready
-          ? "Everyone checked the vault. It's ready."
-          : s.finalized
-            ? meConfirmed
-              ? "Waiting for the others to check the vault on their devices."
-              : "Check the vault on your own device, then confirm."
-            : allIn
-              ? view.vault.creator
-                ? "Every key is in. Finalize the vault so everyone can check it."
-                : `Every key is in. Waiting for ${nameOf(s.proposer)} to finalize.`
-              : view.mySlots.some((i) => !s.slots[i].key)
-                ? "Add your key below."
-                : "Waiting for the others to add their keys."}
-      </p>
-
-      <p className="group-label">Keys · {s.proposal.threshold} of {s.slots.length} to spend</p>
-      <div className="group">
-        {s.slots.map((x, i) => {
-          const mine = x.holder === view.me;
-          return (
-            <div className="cell" key={i}>
-              <span className="grow">
-                <b>{x.label}</b>
-                <br />
-                <small className="muted">
-                  {nameOf(x.holder)}
-                  {x.key ? ` · ${x.device ?? "Key"} · ${x.fingerprint}` : ""}
-                </small>
-              </span>
-              {s.finalized ? (
-                x.confirmed ? <Icon name="check" size={18} /> : <small className="muted">Checking</small>
-              ) : mine ? (
-                <button className="btn small primary" disabled={busy} onClick={() => setPicking(i)}>
-                  {x.key ? "Change" : "Add key"}
-                </button>
-              ) : x.key ? (
-                <Icon name="check" size={18} />
-              ) : (
-                <small className="muted">Waiting</small>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {s.problems.length > 0 && (
-        <div className="notice danger" role="alert">
-          {s.problems.slice(-3).map((p, i) => (
-            <p key={i} style={{ margin: 0 }}>
-              {p}
-            </p>
-          ))}
+    <Sheet title={view.vault.name} left={<span />} right={<Done />}>
+      <div className="gv">
+        <div className="gv-hero" aria-hidden>
+          <Icon name="check" size={40} />
         </div>
-      )}
-
-      {allIn && !s.finalized && view.vault.creator && (
-        <button
-          className="btn primary block"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              setError(null);
-              try {
-                setView(await (await api()).groupFinalize(id));
-              } catch (e) {
-                setError(errorText(e));
-              }
-            })
-          }
-        >
-          Finalize vault
-        </button>
-      )}
-
-      {s.finalized && !meConfirmed && (
-        <>
-          <p className="group-label">Check it</p>
-          <div className="group">
-            <div className="cell" style={{ display: "block" }}>
-              <span>Vault check code</span>
-              <p className="num" style={{ fontSize: 22, letterSpacing: 1, margin: "6px 0 0" }}>
-                {view.shortCode}
-              </p>
-            </div>
-            <div className="cell" style={{ display: "block" }}>
-              <span>First receive address</span>
-              <p className="mono" style={{ wordBreak: "break-all", margin: "6px 0 0", fontSize: 13 }}>
-                {s.firstAddress}
-              </p>
-            </div>
+        <h2 className="fr-heading gv-center">Vault ready</h2>
+        <p className="gv-sub gv-center" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
+          <span className="gv-stack">
+            {who.map((p) => (
+              <Av key={p.pubkey} name={p.name} tone={p.tone} size="sm" />
+            ))}
+          </span>
+          Any {s?.proposal.threshold ?? view.vault.threshold} of {s?.slots.length ?? view.vault.total} can spend
+        </p>
+        <div className="group" style={{ marginTop: 28 }}>
+          <div className="gv-row">
+            <span className="ic green" aria-hidden>
+              <Icon name="shield" size={18} />
+            </span>
+            <span className="grow">In your backup</span>
+            <span className={`val${saved ? " green" : ""}`}>{saved ? "Saved" : backup?.lastError ? "Not yet" : "Saving…"}</span>
           </div>
-          <p className="group-note">
-            Read the check code to each other: it must be the same on every phone. If you hold a hardware wallet key, register the vault on it
-            after adding (Vault › Show on device) and make sure it shows this first address.
-          </p>
-          <button
-            className="btn primary block"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                setError(null);
-                try {
-                  const a = await (await api()).groupConfirm(id);
-                  await refresh();
-                  notify("ok", `${a.name} added`);
-                  await reload();
-                } catch (e) {
-                  setError(errorText(e));
-                }
-              })
-            }
-          >
-            It matches · add the vault
+          <button className="gv-row" onClick={() => open({ name: "vault-export", account })}>
+            <span className="ic" aria-hidden>
+              <Icon name="export" size={18} />
+            </span>
+            <span className="grow">Save a copy of the vault file</span>
+            <Icon name="chevron" size={16} />
           </button>
-        </>
-      )}
-
-      {view.vault.account && (
-        <button className="btn block" style={{ marginTop: 12 }} onClick={() => open({ name: "account", id: view.vault.account! })}>
-          Open vault
-        </button>
-      )}
-      {members}
-      {errorLine}
-      {!view.vault.account && <DeleteGroup groupId={id} name={view.vault.name} creator={view.vault.creator} />}
+          <button className="gv-row" onClick={() => open({ name: "group-verify", groupId: view.vault.groupId })}>
+            <span className="ic" aria-hidden>
+              <Icon name="eye" size={18} />
+            </span>
+            <span className="grow">Verify in person</span>
+            <span className="val">Optional</span>
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
+        <div className="gv-fill" />
+        <div className="gv-foot">
+          {needsIntro ? (
+            <>
+              <button className="btn primary block" onClick={() => open({ name: "group-hw", account, device: device! })}>
+                Introduce the vault to my {device}
+              </button>
+              <button className="btn block" onClick={() => open({ name: "account", id: account })}>
+                Open vault
+              </button>
+            </>
+          ) : (
+            <button className="btn primary block" onClick={() => open({ name: "account", id: account })}>
+              Open vault
+            </button>
+          )}
+        </div>
+      </div>
     </Sheet>
   );
 }
@@ -507,54 +433,92 @@ function GroupVaultView({ initial }: { initial: GroupView }) {
 function DeleteGroup({ groupId, name, creator }: { groupId: string; name: string; creator: boolean }) {
   const { open, notify } = useWallet();
   const [busy, run] = useBusy();
-  const [setError, errorLine] = useError();
   const del = () =>
     run(async () => {
-      const what = creator
-        ? `Delete ${name}? Everyone is taken out of it and its invite code stops working. No funds are involved: it isn't set up yet.`
-        : `Leave ${name}? It's removed from this phone. No funds are involved: it isn't set up yet.`;
+      const what = creator ? `Delete ${name}? Everyone is taken out of it and its invite stops working. No funds are involved: it isn't set up yet.` : `Leave ${name}? It's removed from this phone. No funds are involved: it isn't set up yet.`;
       if (!(await confirmDialog(what, { ok: creator ? "Delete" : "Leave", danger: true }))) return;
-      setError(null);
       try {
         await (await api()).groupDelete(groupId);
+        void useGroups.getState().load();
         notify("ok", creator ? `Deleted ${name}` : `Left ${name}`);
         open({ name: "vault" });
       } catch (e) {
-        setError(errorText(e));
+        notify("error", errorText(e));
       }
     });
   return (
-    <>
-      <button className="btn block" style={{ color: "var(--red)", marginTop: 22 }} disabled={busy} onClick={del}>
+    <p style={{ textAlign: "center", margin: "18px 0 0" }}>
+      <button className="text-button" style={{ color: "var(--red)" }} disabled={busy} onClick={del}>
         {creator ? "Delete this vault" : "Leave this vault"}
       </button>
-      {errorLine}
-    </>
+    </p>
   );
 }
 
-/** Group vaults: create one, or open one you're in. */
+/** A group vault being set up: one screen at a time, each with one thing to do. */
 export function GroupSheet({ groupId }: { groupId?: string }) {
+  const { open } = useWallet();
   const [view, setView] = useState<GroupView | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [setError, errorLine] = useError();
+  const id = groupId ?? view?.vault.groupId;
 
+  const reload = useCallback(async () => {
+    if (!id) return;
+    try {
+      setView(await (await api()).groupView(id));
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, [id, setError]);
+
+  // Reads what's already on the phone, so it can keep up closely.
   useEffect(() => {
-    if (!groupId) return;
-    void (async () => {
-      try {
-        setView(await (await api()).groupView(groupId));
-      } catch (e) {
-        setError(errorText(e));
-      }
-    })();
-  }, [groupId]);
+    void reload();
+    const t = setInterval(reload, 4000);
+    return () => clearInterval(t);
+  }, [reload]);
 
-  if (view) return <GroupVaultView initial={view} />;
-  if (!groupId) return <CreateGroup onMade={setView} />;
+  const changed = (v: GroupView) => {
+    setView(v);
+    void useGroups.getState().load();
+  };
+
+  if (!groupId && !view) return <CreateGroup onMade={changed} />;
+  if (!view) {
+    return (
+      <Sheet title="Group vault">
+        {errorLine || <p className="empty">Opening…</p>}
+      </Sheet>
+    );
+  }
+  if (view.vault.account) return <Ready view={view} />;
+
+  const s = view.setup;
+  const mine = s ? view.mySlots.some((i) => !s.slots[i].key) : false;
+  if (s && mine && !s.finalized) return <AddKey view={view} onChange={changed} />;
+  if (s || !view.vault.creator) {
+    return (
+      <>
+        <Waiting view={view} />
+      </>
+    );
+  }
   return (
-    <Sheet title="Group vault">
-      <p className="empty">{error ?? "Loading…"}</p>
-      {error && <DeleteGroup groupId={groupId} name="this vault" creator={false} />}
+    <Sheet
+      title={view.vault.name}
+      left={
+        <button className="text-button" onClick={() => open({ name: "vault" })}>
+          Back
+        </button>
+      }
+      right={<Done />}
+    >
+      <Invite view={view} onChange={changed} />
+      {errorLine}
+      <DeleteGroup groupId={view.vault.groupId} name={view.vault.name} creator={view.vault.creator} />
     </Sheet>
   );
 }
+
+export { DeleteGroup };

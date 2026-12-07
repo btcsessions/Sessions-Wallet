@@ -56,6 +56,87 @@ interface MockGroup {
   waiting: import("./types").GroupJoiner[];
 }
 const groups = new Map<string, MockGroup>();
+const groupSpends = new Map<string, import("./types").GroupSpend[]>();
+const groupChats = new Map<string, { items: import("./types").GroupChatItem[]; unread: number }>();
+const groupListeners = new Set<(s: import("./types").GroupSummary) => void>();
+function groupSummaryNow(): import("./types").GroupSummary {
+  const all = [...groups.values()];
+  return {
+    setups: all
+      .filter((g) => !g.vault.account)
+      .map((g) => ({
+        groupId: g.vault.groupId,
+        name: g.vault.name,
+        creator: g.vault.creator,
+        stage: g.setup ? ("keys" as const) : ("inviting" as const),
+        people: g.members.length,
+        keysIn: g.setup ? g.setup.slots.filter((x) => x.key).length : 0,
+        total: g.vault.total,
+        needsMe: !!g.setup && g.setup.slots.some((x) => x.holder === ME && !x.key),
+      })),
+    vaults: all
+      .filter((g) => g.vault.account)
+      .map((g) => ({
+        account: g.vault.account!,
+        groupId: g.vault.groupId,
+        needsMe: (groupSpends.get(g.vault.account!) ?? []).filter((x) => x.needsMe).length,
+        unread: groupChats.get(g.vault.groupId)?.unread ?? 0,
+      })),
+  };
+}
+function groupChanged() {
+  const s = groupSummaryNow();
+  groupListeners.forEach((cb) => cb(s));
+}
+function mockSpend(account: string, id: string, from: "Mia" | "You", amountSat: number, note: string): import("./types").GroupSpend {
+  const mine = from === "You";
+  return {
+    id,
+    account,
+    mine,
+    proposer: from,
+    note,
+    createdAt: now(),
+    amountSat,
+    feeSat: 564,
+    to: "bc1q7m4k2e0z9xw5c8a3v6n1p0d7s4f2h9j6l3x4k9",
+    psbt: "cHNidP8BAHECAAAAAbmock",
+    signers: [
+      { pubkey: ME, name: "You", me: true, state: mine ? "signed" : "waiting", note: "" },
+      { pubkey: MOM, name: "Mia", me: false, state: mine ? "waiting" : "signed", note: "" },
+      { pubkey: DAN, name: "Dan", me: false, state: "waiting", note: "" },
+    ],
+    signed: 1,
+    needed: 2,
+    ready: false,
+    cancelled: false,
+    txid: null,
+    needsMe: !mine,
+    stuck: false,
+    execution: {
+      payments: [],
+      awaitingSignature: { account, method: "bitcoinAddress", amountSat, feeSat: 564, handle: "psbt", needsSignature: { psbtBase64: "cHNidP8BAHECAAAAAbmock", signaturesNeeded: 1 }, private: false, payjoin: false },
+      remaining: [],
+      amountSat,
+    } as unknown as import("./types").Execution,
+  };
+}
+function mockEvent(text: string, tone: import("./types").GroupChatItem["tone"], spend: string | null = null): import("./types").GroupChatItem {
+  return { id: `e${Math.random()}`, at: now(), kind: "event", from: ME, name: "You", mine: true, text, spend, tone };
+}
+/** Everyone is in: one key slot each, ours first. */
+function mockAutoPropose(g: MockGroup) {
+  if (g.setup || g.members.length !== g.vault.total) return;
+  const slots = g.members.map((p) => ({ holder: p, label: g.vault.names[p] ?? "Someone" }));
+  g.vault.proposal = "p1";
+  g.code = null;
+  g.setup = {
+    proposal: { id: "p1", name: g.vault.name, threshold: g.vault.threshold, slots, network: "bitcoin" },
+    proposer: ME,
+    slots: slots.map((x) => ({ ...x, key: null, fingerprint: null, device: null, confirmed: false })),
+    descriptor: null, hash: null, firstAddress: null, finalized: false, ready: false, problems: [],
+  };
+}
 function group(id: string): MockGroup {
   const g = groups.get(id);
   if (!g) throw "That group vault isn't on this phone";
@@ -70,7 +151,7 @@ function groupView(g: MockGroup): import("./types").GroupView {
     code: g.code,
     setup: g.setup ? JSON.parse(JSON.stringify(g.setup)) : null,
     mySlots: g.setup ? g.setup.slots.flatMap((x, i) => (x.holder === ME ? [i] : [])) : [],
-    shortCode: g.setup?.hash ? "512 334" : null,
+    shortCode: g.setup?.hash ? "4821 0937 5560 1284" : null,
   };
 }
 let nostrId: import("./types").NostrIdentity = {
@@ -1330,6 +1411,21 @@ export const mockApi: WalletApi = {
     await sleep(900);
     return fakeKey("9ade1234", account);
   },
+  async ledgerMultisigKey(account) {
+    ledgerListeners.forEach((l) => l("connecting"));
+    await sleep(900);
+    return fakeKey("1ed6e401", account);
+  },
+  async ledgerRegisterMultisig() {
+    ledgerListeners.forEach((l) => l("confirm"));
+    await sleep(900);
+    return true;
+  },
+  async ledgerShowMultisigAddress() {
+    ledgerListeners.forEach((l) => l("confirm"));
+    await sleep(700);
+    return "bc1qmockvaultaddress0000000000000000000000000000000000000000";
+  },
   async bitboxRegisterMultisig() {
     await sleep(800);
     return true;
@@ -1443,9 +1539,11 @@ export const mockApi: WalletApi = {
       members: [ME],
       code: { code: "K7QM-2XPA-9TRD", link: "sessionswallet://join/K7QM2XPA9TRD", expires: now() + 86400 },
       setup: null,
-      waiting: [{ pubkey: MOM, name: "Mom", at: now() }, { pubkey: DAN, name: "Dan", at: now() }],
+      waiting: [{ pubkey: MOM, name: "Mia", at: now() }, { pubkey: DAN, name: "Dan", at: now() }],
     };
     groups.set(groupId, g);
+    groupChats.set(groupId, { items: [], unread: 0 });
+    groupChanged();
     return groupView(g);
   },
   async groupView(groupId) {
@@ -1464,8 +1562,11 @@ export const mockApi: WalletApi = {
     await sleep(400);
     const g = group(groupId);
     g.waiting = g.waiting.filter((w) => w.pubkey !== joiner.pubkey);
+    if (g.members.length >= g.vault.total) throw `This vault has all ${g.vault.total} of its people`;
     g.members.push(joiner.pubkey);
     g.vault.names[joiner.pubkey] = joiner.name;
+    mockAutoPropose(g);
+    groupChanged();
     return groupView(g);
   },
   async groupIgnore(groupId, pubkey) {
@@ -1473,7 +1574,7 @@ export const mockApi: WalletApi = {
     g.waiting = g.waiting.filter((w) => w.pubkey !== pubkey);
   },
   async groupList() {
-    return { vaults: [...groups.values()].map((g) => ({ ...g.vault })), invites: [] };
+    return { vaults: [...groups.values()].map((g) => ({ ...g.vault })), invites: [], gone: [] };
   },
   async groupRespond() {},
   async groupAccounts() {
@@ -1573,6 +1674,108 @@ export const mockApi: WalletApi = {
   async groupDelete(groupId) {
     await sleep(300);
     groups.delete(groupId);
+    groupChanged();
+  },
+  async groupLeave(account) {
+    await sleep(400);
+    for (const [id, g] of groups) if (g.vault.account === account) groups.delete(id);
+    accounts = accounts.filter((a) => a.id !== account);
+    groupSpends.delete(account);
+    groupChanged();
+  },
+  async groupSummary() {
+    return groupSummaryNow();
+  },
+  async onGroupChanged(cb) {
+    groupListeners.add(cb);
+    return () => groupListeners.delete(cb);
+  },
+  async groupSpends(account) {
+    await sleep(200);
+    return (groupSpends.get(account) ?? []).map((x) => JSON.parse(JSON.stringify(x)));
+  },
+  async groupSpendPropose(account, _psbt, note) {
+    await sleep(500);
+    const sp = mockSpend(account, `s${Date.now().toString(36)}`, "You", 250_000, note ?? "");
+    groupSpends.set(account, [sp, ...(groupSpends.get(account) ?? [])]);
+    const g = [...groups.values()].find((x) => x.vault.account === account);
+    if (g) groupChats.get(g.vault.groupId)?.items.push(mockEvent("You proposed 250,000 sats", "warn", sp.id));
+    // Mia answers a little later: a decline, so that screen can be seen.
+    setTimeout(() => {
+      const m = sp.signers.find((x) => x.name === "Mia")!;
+      if (sp.cancelled || sp.txid) return;
+      m.state = "declined";
+      m.note = "Can we wait for the second quote?";
+      groupChanged();
+    }, 4000);
+    groupChanged();
+    return JSON.parse(JSON.stringify(sp));
+  },
+  async groupSpendSign(account, id) {
+    return this.groupSpendSignPhone(account, id);
+  },
+  async groupSpendSignPhone(account, id) {
+    await sleep(600);
+    const sp = (groupSpends.get(account) ?? []).find((x) => x.id === id);
+    if (!sp) throw "That payment isn't in this vault any more";
+    const me = sp.signers.find((x) => x.me)!;
+    if (me.state !== "signed") {
+      me.state = "signed";
+      me.note = "";
+      sp.signed += 1;
+    }
+    sp.ready = sp.signed >= sp.needed;
+    sp.needsMe = false;
+    const g = [...groups.values()].find((x) => x.vault.account === account);
+    if (g) groupChats.get(g.vault.groupId)?.items.push(mockEvent(`You signed · ${sp.signed} of ${sp.needed}`, "good", sp.id));
+    groupChanged();
+    return JSON.parse(JSON.stringify(sp));
+  },
+  async groupSpendDecline(account, id, note) {
+    await sleep(400);
+    const sp = (groupSpends.get(account) ?? []).find((x) => x.id === id);
+    if (!sp) throw "That payment isn't in this vault any more";
+    const me = sp.signers.find((x) => x.me)!;
+    me.state = "declined";
+    me.note = note ?? "";
+    sp.needsMe = false;
+    groupChanged();
+    return JSON.parse(JSON.stringify(sp));
+  },
+  async groupSpendCancel(account, id) {
+    await sleep(400);
+    const sp = (groupSpends.get(account) ?? []).find((x) => x.id === id);
+    if (sp) sp.cancelled = true;
+    groupChanged();
+  },
+  async groupSpendSent(account, id, txid) {
+    const sp = (groupSpends.get(account) ?? []).find((x) => x.id === id);
+    if (sp) sp.txid = txid;
+    const g = [...groups.values()].find((x) => x.vault.account === account);
+    if (g && sp) groupChats.get(g.vault.groupId)?.items.push(mockEvent(`Sent · ${sp.amountSat.toLocaleString("en-US")} sats`, "sent", sp.id));
+    groupChanged();
+  },
+  async groupChat(groupId) {
+    await sleep(200);
+    const g = group(groupId);
+    return {
+      groupId,
+      name: g.vault.name,
+      account: g.vault.account,
+      people: g.members.map((p) => ({ pubkey: p, name: p === ME ? "You" : (g.vault.names[p] ?? "Someone"), me: p === ME })),
+      items: [...(groupChats.get(groupId)?.items ?? [])],
+    };
+  },
+  async groupChatSend(groupId, text) {
+    await sleep(150);
+    groupChats.get(groupId)?.items.push({ id: `t${Math.random()}`, at: now(), kind: "text", from: ME, name: "You", mine: true, text, spend: null, tone: "plain" });
+  },
+  async groupChatRead(groupId) {
+    const c = groupChats.get(groupId);
+    if (c && c.unread) {
+      c.unread = 0;
+      groupChanged();
+    }
   },
   async groupSetName() {},
   async groupPropose(groupId, slots) {
@@ -1589,22 +1792,31 @@ export const mockApi: WalletApi = {
     };
     return groupView(g);
   },
-  async groupSubmitKey(groupId, slot, key, device) {
+  async groupSubmitKey(groupId, slot, key, device, source) {
     await sleep(400);
     const g = group(groupId);
     const st = g.setup!;
     const fp = key.slice(1, 9);
     if (st.slots.some((x, i) => i !== slot && x.fingerprint === fp)) throw "That key is already in this vault. Each key needs its own device or seed";
     Object.assign(st.slots[slot], { key, fingerprint: fp, device });
-    // The others add theirs.
-    st.slots.forEach((x, i) => {
-      if (!x.key && x.holder !== ME) Object.assign(x, { key: fakeKey(randFp() + i), fingerprint: randFp(), device: "Coldcard Q" });
-    });
-    if (st.slots.every((x) => x.key)) {
-      st.descriptor = `wsh(sortedmulti(${st.proposal.threshold},…))#mock`;
-      st.hash = "4d2c9a7e" + "0".repeat(56);
-      st.firstAddress = "bc1qgroupvault0address0000000000000000000000000000000000000";
-    }
+    g.vault.myDevice = source === "device" ? device : null;
+    groupChanged();
+    // The others add theirs one by one; the last key finishes the vault.
+    const others = st.slots.flatMap((x, i) => (!x.key && x.holder !== ME ? [i] : []));
+    others.forEach((i, n) =>
+      setTimeout(async () => {
+        if (!groups.has(groupId) || st.slots[i].key) return;
+        Object.assign(st.slots[i], { key: fakeKey(randFp() + i), fingerprint: randFp(), device: n ? "This phone" : "Jade" });
+        if (st.slots.every((x) => x.key) && !g.vault.account) {
+          st.descriptor = `wsh(sortedmulti(${st.proposal.threshold},…))#mock`;
+          st.hash = "4d2c9a7e" + "0".repeat(56);
+          st.firstAddress = "bc1q9d4ywgfnd8h43da5tpcxcn6ajv590cg6d3tg6axemvljvjp7xdtq3t3n5w";
+          st.finalized = true;
+          await mockApi.groupConfirm(groupId);
+        }
+        groupChanged();
+      }, 2500 * (n + 1)),
+    );
     return groupView(g);
   },
   async groupFinalize(groupId) {
@@ -1622,6 +1834,18 @@ export const mockApi: WalletApi = {
     st.ready = true;
     const a = await this.vaultCreate({ name: g.vault.name, threshold: st.proposal.threshold, keys: st.slots.map((x) => ({ key: x.key!, label: x.label, source: x.holder === ME && x.device === "This phone" ? { type: "phone", account: 0 } : { type: "external" } })) });
     g.vault.account = a.id;
+    // A received payment waiting for us, and some conversation, to look at.
+    groupSpends.set(a.id, [mockSpend(a.id, "s-roof", "Mia", 250_000, "Roof repair deposit")]);
+    const chat = groupChats.get(groupId) ?? { items: [], unread: 0 };
+    chat.items.push(
+      mockEvent(`Vault ready · ${st.proposal.threshold} of ${st.slots.length}`, "good"),
+      { id: "c1", at: now(), kind: "text", from: DAN, name: "Dan", mine: false, text: "Roofer wants a deposit by Friday.", spend: null, tone: "plain" },
+      { id: "c2", at: now(), kind: "event", from: MOM, name: "Mia", mine: false, text: "Mia proposed 250,000 sats", spend: "s-roof", tone: "warn" },
+      { id: "c3", at: now(), kind: "text", from: MOM, name: "Mia", mine: false, text: "Signed mine. Needs one more.", spend: null, tone: "plain" },
+    );
+    chat.unread = 2;
+    groupChats.set(groupId, chat);
+    groupChanged();
     return a;
   },
   async groupJoinLookup(code) {
@@ -1633,6 +1857,22 @@ export const mockApi: WalletApi = {
   async groupJoinSend(_code, name) {
     await sleep(500);
     if (!name.trim()) throw "Add your name (up to 40 characters) so they know it's you";
+    // They approve a moment later: the vault shows up, waiting for our key.
+    setTimeout(() => {
+      const groupId = `j${Date.now().toString(36)}`;
+      const g: MockGroup = {
+        vault: { groupId, name: "Family vault", threshold: 2, total: 3, creator: false, proposal: null, account: null, names: { [MOM]: "Mia", [DAN]: "Dan", [ME]: name.trim() }, created: now() },
+        members: [MOM, DAN, ME],
+        code: null,
+        setup: null,
+        waiting: [],
+      };
+      mockAutoPropose(g);
+      g.setup!.proposer = MOM;
+      groups.set(groupId, g);
+      groupChats.set(groupId, { items: [], unread: 0 });
+      groupChanged();
+    }, 3000);
   },
   async groupDiagnostics() {
     return "Sessions Wallet preview\nGroup messaging: pretend\nNo requests leave the preview.";

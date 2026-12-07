@@ -1,3 +1,4 @@
+import { groupNeedsMe, useGroups } from "./state/groups";
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useEffect } from "react";
@@ -321,6 +322,7 @@ export function SpendTabs() {
   const setTradeOn = useTrade((s) => s.setEnabled);
   const editing = useWallet((s) => s.editing);
   const notify = useWallet((s) => s.notify);
+  const waiting = useGroups((g) => groupNeedsMe(g.summary));
   return (
     <nav className={`tabs ${editing ? "editing" : ""}`} aria-label="Sections">
       <div className="tab-slot">
@@ -328,6 +330,11 @@ export function SpendTabs() {
           <Icon name="wallet" size={22} />
           Wallet
         </button>
+        {waiting > 0 && tab !== "wallet" && !editing && (
+          <span className="gv-dot" aria-label={`${waiting} waiting for you in a group vault`}>
+            {waiting}
+          </span>
+        )}
       </div>
       {spendOn && (
         <div className="tab-slot">

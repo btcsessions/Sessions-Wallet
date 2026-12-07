@@ -1,3 +1,4 @@
+import { useGroups } from "../state/groups";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
@@ -53,6 +54,7 @@ export function AccountModule({ module }: ModuleProps) {
   const { accounts, unit, price, currency, open, groupAccounts } = useWallet();
   const def = moduleDef(module.id)!;
   const account = resolveAccount(accounts, module.id);
+  const badge = useGroups((g) => g.summary.vaults.find((v) => v.account === account?.id));
 
   if (!account) {
     return (
@@ -122,6 +124,18 @@ export function AccountModule({ module }: ModuleProps) {
             <Icon name="stack" size={13} stroke={2.2} />
             {siblings.length} accounts
           </button>
+        )}
+        {(badge?.needsMe ?? 0) > 0 && (
+          <span className="gv-tag accent">
+            <Icon name="edit" size={12} stroke={2.4} />
+            Sign {badge!.needsMe}
+          </span>
+        )}
+        {(badge?.unread ?? 0) > 0 && (
+          <span className="gv-tag">
+            <Icon name="chat" size={12} stroke={2.4} />
+            {badge!.unread}
+          </span>
         )}
         {account.rail === "spark" && <DepositChip account={account.id} pending={account.balance.pendingIn} />}
         {siblings.some((a) => a.scanning) && (

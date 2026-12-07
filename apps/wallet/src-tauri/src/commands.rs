@@ -1412,7 +1412,15 @@ pub async fn recover_spending(
 /// Its keys still derive from the recovery phrase, so adding it back later
 /// recovers any funds that arrive in the meantime.
 #[tauri::command]
-pub async fn remove_account(state: State<'_, AppState>, id: AccountId) -> Result<()> {
+pub async fn remove_account(app: AppHandle, state: State<'_, AppState>, id: AccountId) -> Result<()> {
+    remove_account_here(&state, &id).await?;
+    // A group vault's account takes its group with it (no leftover row).
+    crate::group::account_removed(&app, &state, &id.0).await;
+    Ok(())
+}
+
+async fn remove_account_here(state: &AppState, id: &AccountId) -> Result<()> {
+    let id = id.clone();
     if id.0 == "spending" {
         return Err(Error::Invalid("Spending can't be removed".into()));
     }
@@ -1421,7 +1429,7 @@ pub async fn remove_account(state: State<'_, AppState>, id: AccountId) -> Result
         state.check_screen()?;
         return state.private_remove(&id).await.map(|_| ());
     }
-    let w = wallet(&state).await?;
+    let w = wallet(state).await?;
     // An ecash wallet goes with all its mints, switched off or not. What a
     // switched-off one holds is read from what this device last knew (no
     // request to the mint).

@@ -29,6 +29,13 @@ export type SheetName =
   | { name: "accounts" }
   | { name: "group-join"; code?: string }
   | { name: "group"; groupId?: string }
+  /** A payment in a group vault: who's signed, sign or decline. */
+  | { name: "group-spend"; account: string; id: string }
+  | { name: "group-chat"; groupId: string }
+  | { name: "group-verify"; groupId: string }
+  | { name: "group-leave"; account: string }
+  /** Introduce the vault to our hardware wallet, device by device. */
+  | { name: "group-hw"; account: string; device: string }
   | { name: "vault" }
   | { name: "vault-export"; account: string }
   | { name: "proposal"; id: string }

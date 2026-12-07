@@ -31,7 +31,7 @@ export function useVault(account: string) {
 }
 
 /** An animated QR of the vault, in the format the scanning wallet reads. */
-function VaultQR({ details, account, initial = "output" }: { details: VaultDetails; account: string; initial?: "output" | "file" }) {
+export function VaultQR({ details, account, initial = "output" }: { details: VaultDetails; account: string; initial?: "output" | "file" }) {
   const [kind, setKind] = useState<"output" | "file">(initial);
   const [file, setFile] = useState<ExportFile | null>(null);
   const [frame, setFrame] = useState<string>("");
@@ -189,14 +189,14 @@ export function VaultExport({ account }: { account: string }) {
   );
 }
 
-/** BitBox02 and Jade must know the vault before they'll sign or show its addresses. */
+/** BitBox02, Jade and Ledger must know the vault before they'll sign or show its addresses. */
 export function VaultRegister({ account }: { account: string }) {
   const { details } = useVault(account);
   const [done, setDone] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const notify = useWallet((s) => s.notify);
   const [showQr, setShowQr] = useState(false);
-  const devices = (details?.keys ?? []).filter((k) => k.source.type === "device" && ["bitbox", "jade"].includes(deviceFor(k.source.device).connect));
+  const devices = (details?.keys ?? []).filter((k) => k.source.type === "device" && ["bitbox", "jade", "ledger"].includes(deviceFor(k.source.device).connect));
   // Passport Prime learns the vault by scanning its setup file.
   const prime = (details?.keys ?? []).filter((k) => k.source.type === "device" && deviceFor(k.source.device).id === "passport-prime");
   if (!devices.length && !prime.length) return null;
@@ -204,7 +204,7 @@ export function VaultRegister({ account }: { account: string }) {
     setBusy(fp);
     try {
       const a = await api();
-      await (connect === "bitbox" ? a.bitboxRegisterMultisig(account) : a.jadeRegisterMultisig(account));
+      await (connect === "bitbox" ? a.bitboxRegisterMultisig(account) : connect === "ledger" ? a.ledgerRegisterMultisig(account) : a.jadeRegisterMultisig(account));
       setDone((d) => ({ ...d, [fp]: true }));
     } catch (e) {
       notify("error", errorText(e));
@@ -314,6 +314,7 @@ export function VaultKeys({ account }: { account: string }) {
       let addr: string;
       if (connect === "bitbox") addr = await a.bitboxShowMultisigAddress(account, 0);
       else if (connect === "jade") addr = await a.jadeShowMultisigAddress(account, 0);
+      else if (connect === "ledger") addr = await a.ledgerShowMultisigAddress(account, 0);
       else {
         const { trezorShowMultisigAddress } = await import("../hw/trezor");
         addr = await trezorShowMultisigAddress(account, 0);

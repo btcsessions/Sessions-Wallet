@@ -23,6 +23,7 @@ mod freedomia;
 mod hodlhodl;
 mod group;
 mod group_join;
+mod group_spend;
 mod hidden;
 mod node;
 mod nostr_id;
@@ -131,6 +132,10 @@ pub fn run() {
                     });
                 }));
             app.manage(state);
+
+            // Group vaults: take up invites, move setups along, raise badges.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(group::run(handle));
 
             // Keep the encrypted state backup up to date.
             let handle = app.handle().clone();
@@ -288,6 +293,9 @@ pub fn run() {
             ledger::ledger_descriptors,
             ledger::ledger_sign,
             ledger::ledger_show_address,
+            ledger::ledger_multisig_key,
+            ledger::ledger_register_multisig,
+            ledger::ledger_show_multisig_address,
             commands::tx_details,
             commands::sync_account,
             commands::check_incoming,
@@ -375,6 +383,18 @@ pub fn run() {
             group_join::group_join_lookup,
             group_join::group_join_send,
             group::group_diagnostics,
+            group::group_leave,
+            group::group_summary,
+            group_spend::group_spends,
+            group_spend::group_spend_propose,
+            group_spend::group_spend_sign,
+            group_spend::group_spend_sign_phone,
+            group_spend::group_spend_decline,
+            group_spend::group_spend_cancel,
+            group_spend::group_spend_sent,
+            group_spend::group_chat,
+            group_spend::group_chat_send,
+            group_spend::group_chat_read,
             nostr_id::nostr_identity,
             nostr_id::nostr_update,
             nwc::nwc_list,

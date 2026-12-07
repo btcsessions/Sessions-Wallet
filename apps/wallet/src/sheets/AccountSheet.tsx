@@ -1,3 +1,4 @@
+import { GroupLeaveOption, GroupNeeds, GroupOptions, GroupPills, useGroupOf } from "./GroupAccount";
 import { ActivityRow } from "../modules/ActivityModule";
 import { walletAccounts } from "../modules/AccountModule";
 import { DiscoverHot } from "../components/Discover";
@@ -170,6 +171,7 @@ function AccountView({ a }: { a: AccountInfo }) {
       close();
     });
 
+  const grp = useGroupOf(id);
   const pill = (() => {
     const no = switchable ? <span className="soft">Account {accountNo}</span> : null;
     const chevron = (
@@ -219,6 +221,7 @@ function AccountView({ a }: { a: AccountInfo }) {
           </span>
         );
       case "multisig":
+        if (grp) return <GroupPills account={id} groupId={grp.groupId} threshold={a.custody.threshold} total={a.custody.total} onKeys={() => setPanel({ view: "keys", viaMenu: false })} />;
         return (
           <button className="acct-pill" aria-label={`${a.custody.threshold} of ${a.custody.total} keys. Show the keys`} onClick={() => setPanel({ view: "keys", viaMenu: false })}>
             <span className="acct-pill-icon" style={{ color: "var(--rail-vault)" }}>
@@ -263,6 +266,7 @@ function AccountView({ a }: { a: AccountInfo }) {
           <>
             <OptionRow icon="shield" tone="accent" label="Keys" value={`${a.custody.threshold} of ${a.custody.total}`} onClick={() => show("keys")} />
             <OptionRow icon="export" tone="violet" label="Export vault" onClick={() => go({ name: "vault-export", account: id })} />
+            {grp && <GroupOptions account={id} groupId={grp.groupId} go={go} />}
           </>
         )}
         {a.rail === "ecash" && (
@@ -293,7 +297,8 @@ function AccountView({ a }: { a: AccountInfo }) {
         {!privateOpen && home && <OptionSwitch icon="home" tone="electro" label="Show on home screen" checked={home.shown} onChange={() => void home.toggle()} />}
         <OptionRow icon="key" label="Wallet details" onClick={() => show("details")} />
       </OptionGroup>
-      {removable && (
+      {grp && <GroupLeaveOption account={id} go={go} />}
+      {removable && !grp && (
         <OptionGroup>
           <OptionRow icon="trash" tone="danger" label={`Remove ${a.name}`} chevron={false} disabled={busy} onClick={() => void remove()} />
         </OptionGroup>
@@ -316,7 +321,7 @@ function AccountView({ a }: { a: AccountInfo }) {
         </button>
       }
     >
-      {pill && <div className="acct-pill-row">{pill}</div>}
+      {pill && <div className={`acct-pill-row${grp ? " gv-pills" : ""}`}>{pill}</div>}
       <div className="amount-entry acct-balance">
         <div className="big-stat num" style={{ "--len": value.length + (suffix ? 3 : 0) } as CSSProperties}>
           {value}
@@ -359,7 +364,7 @@ function AccountView({ a }: { a: AccountInfo }) {
       {spark && <SpendingRecovery account={id} />}
       {spark && <SpendingDeposits account={id} />}
       {a.rail === "ecash" && <EcashContactNotice account={id} />}
-      {a.custody.type === "multisig" && <VaultProposals account={id} />}
+      {a.custody.type === "multisig" && (grp ? <GroupNeeds account={id} /> : <VaultProposals account={id} />)}
       {spark && <LightningAddressRow address={lnAddress} onClaim={() => setPanel({ view: "address", viaMenu: false })} />}
 
       <p className="group-label acct-activity-label">Activity</p>

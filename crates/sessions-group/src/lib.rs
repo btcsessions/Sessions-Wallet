@@ -11,13 +11,17 @@
 //!   which slot, the keys submitted, the finalized descriptor, confirmations.
 //!
 //! The group (the MLS layer) authenticates senders; this crate decides which
-//! messages count (only a slot's holder can fill it, only the proposer can
-//! finalize, a finalize must match the submitted keys).
+//! messages count (only a slot's holder can fill it, only someone with a key
+//! can finalize, a finalize must match the submitted keys).
+//!
+//! * [`spend`]: payments from a finished vault: who proposed, who signed or
+//!   declined, whether it was cancelled or sent.
 
 pub mod join;
 pub mod link;
 pub mod msg;
 pub mod setup;
+pub mod spend;
 
 pub use msg::{Msg, WalletMsg};
 pub use setup::{SetupState, SlotState};

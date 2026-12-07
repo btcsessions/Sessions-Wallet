@@ -56,6 +56,9 @@ import type {
   GroupView,
   GroupJoiner,
   GroupList,
+  GroupSummary,
+  GroupSpend,
+  GroupChat,
   InviteFilter,
   NwcConnection,
   NwcNew,
@@ -320,12 +323,17 @@ export interface WalletApi {
   /** Recent wallet log lines for support (no keys; addresses and amounts taken out). */
   diagnosticLog(): Promise<string>;
   jadeMultisigKey(account: number): Promise<string>;
+  /** This Ledger's key for a vault (BIP48). */
+  ledgerMultisigKey(account: number): Promise<string>;
   /** Register the vault on the device if it isn't yet (the user confirms there). True when it registered now. */
   bitboxRegisterMultisig(account: string): Promise<boolean>;
   jadeRegisterMultisig(account: string): Promise<boolean>;
+  /** Register the vault on the Ledger (once per phone or computer). `again` asks even if it's known. */
+  ledgerRegisterMultisig(account: string, again?: boolean): Promise<boolean>;
   /** Show vault receive address `index` on the device (checked against ours). */
   bitboxShowMultisigAddress(account: string, index: number): Promise<string>;
   jadeShowMultisigAddress(account: string, index: number): Promise<string>;
+  ledgerShowMultisigAddress(account: string, index: number): Promise<string>;
   vaultCreate(vault: NewVault): Promise<AccountInfo>;
   /** Read a multisig wallet file or QR (descriptor, Coldcard text, BSMS, Caravan / Specter JSON) for review. */
   vaultImportPreview(text: string): Promise<VaultImportPreview>;
@@ -392,7 +400,8 @@ export interface WalletApi {
   groupRespond(groupId: string, accept: boolean): Promise<void>;
   groupSetName(name: string): Promise<void>;
   groupPropose(groupId: string, slots: { holder: string; label: string }[]): Promise<GroupView>;
-  groupSubmitKey(groupId: string, slot: number, key: string, device: string | null): Promise<GroupView>;
+  /** `source`: "phone", "device" (a hardware wallet of ours) or "external". */
+  groupSubmitKey(groupId: string, slot: number, key: string, device: string | null, source?: "phone" | "device" | "external"): Promise<GroupView>;
   groupFinalize(groupId: string): Promise<GroupView>;
   /** Checked address #0 on my device: adds the vault here and tells the group. */
   groupConfirm(groupId: string): Promise<AccountInfo>;
@@ -402,6 +411,27 @@ export interface WalletApi {
   groupJoinSend(code: string, name: string): Promise<void>;
   /** Group vaults in outline and the last failure, with no keys, codes or names in it. */
   groupDiagnostics(): Promise<string>;
+  /** Leave a finished group vault: it comes off this device, funds or not. */
+  groupLeave(account: string): Promise<void>;
+  /** Vaults being set up and what finished ones are waiting on (cards and badges). */
+  groupSummary(): Promise<GroupSummary>;
+  /** `group://changed`: the summary changed. Returns an unsubscribe. */
+  onGroupChanged(cb: (s: GroupSummary) => void): Promise<() => void>;
+  /** A group vault's payments, newest first. */
+  groupSpends(account: string): Promise<GroupSpend[]>;
+  /** Ask the group to sign a payment (the vault's PSBT, with our signature when the key is on this phone). */
+  groupSpendPropose(account: string, psbt: string, note: string | null): Promise<GroupSpend>;
+  /** Add a signature made on a hardware wallet (or anywhere else). */
+  groupSpendSign(account: string, id: string, psbt: string): Promise<GroupSpend>;
+  /** Sign with this phone's own key. */
+  groupSpendSignPhone(account: string, id: string): Promise<GroupSpend>;
+  groupSpendDecline(account: string, id: string, note: string | null): Promise<GroupSpend>;
+  /** The proposer withdraws it: every phone drops it. */
+  groupSpendCancel(account: string, id: string): Promise<void>;
+  groupSpendSent(account: string, id: string, txid: string): Promise<void>;
+  groupChat(groupId: string): Promise<GroupChat>;
+  groupChatSend(groupId: string, text: string): Promise<void>;
+  groupChatRead(groupId: string): Promise<void>;
   /** The wallet's Nostr identity for group vaults. */
   nostrIdentity(): Promise<NostrIdentity>;
   /** `socialNpub: ""` unlinks. */

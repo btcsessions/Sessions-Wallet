@@ -7,6 +7,7 @@ import { Sheet, useBusy } from "../components/ui";
 import { errorText } from "../format";
 import { BitboxProgress, useBitboxProgress } from "./BitboxProgress";
 import { DEVICES, DeviceIcon, jadeLiveHint, viaFor, type DeviceDef } from "./devices";
+import { LedgerProgress, useLedgerProgress } from "./LedgerProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "./JadeProgress";
 import { isMobile } from "./trezor";
 
@@ -54,6 +55,7 @@ export function KeyPicker({
   const def = source?.kind === "device" ? source.def : null;
   const bitbox = useBitboxProgress(talking && def?.connect === "bitbox");
   const jade = useJadeProgress(talking && def?.connect === "jade");
+  const ledger = useLedgerProgress(talking && def?.connect === "ledger");
   const [jadeMode, setJadeMode] = useState<JadeMode>("ble");
   const [paste, setPaste] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -95,6 +97,7 @@ export function KeyPicker({
         let key: string;
         if (d.connect === "bitbox") key = await a.bitboxMultisigKey(0);
         else if (d.connect === "jade") key = await a.jadeMultisigKey(0);
+        else if (d.connect === "ledger") key = await a.ledgerMultisigKey(0);
         else {
           const { trezorMultisigKey } = await import("./trezor");
           key = await trezorMultisigKey(0);
@@ -138,8 +141,7 @@ export function KeyPicker({
             <strong>This phone</strong>
             <span>{phoneUsed ? "Already in this vault" : "A key from your recovery phrase"}</span>
           </button>
-          {/* Ledger can't sign for vaults here yet. */}
-          {DEVICES.filter((d) => d.connect !== "ledger").map((d) => (
+          {DEVICES.map((d) => (
             <button key={d.id} className="device-card featured" onClick={() => setSource({ kind: "device", def: d })}>
               <DeviceIcon device={d.name} size={40} />
               <strong>{d.name}</strong>
@@ -205,7 +207,7 @@ export function KeyPicker({
   }
 
   const d = source.def;
-  const direct = d.connect === "trezor" || d.connect === "bitbox" || (d.connect === "jade" && jadeMode === "ble");
+  const direct = d.connect === "trezor" || d.connect === "bitbox" || d.connect === "ledger" || (d.connect === "jade" && jadeMode === "ble");
   return (
     <Sheet title={d.name} left={back}>
       <div className="hw-hero">
@@ -219,13 +221,16 @@ export function KeyPicker({
               ? `Plug in your BitBox02${isMobile() ? " and allow access when asked" : ""}. You'll unlock it with your password on the device.`
               : d.connect === "jade"
                 ? `${jadeLiveHint()} Enter your PIN on Jade if asked.`
-                : isMobile()
+                : d.connect === "ledger"
+                  ? `Plug in your Ledger${isMobile() ? " (USB-C)" : ""}, or turn it on with Bluetooth and keep it close. Unlock it with your PIN; the wallet opens the Bitcoin app for you.`
+                  : isMobile()
                   ? "This opens Trezor Suite. Unlock your Trezor and approve sharing the key, and you'll come back here."
                   : "Open Trezor Suite on this computer and unlock your Trezor."}{" "}
             The wallet reads its multisig key (m/48'/0'/0'/2'). Nothing is signed.
           </p>
           {d.connect === "bitbox" && <BitboxProgress step={bitbox} />}
           {d.connect === "jade" && <JadeProgress state={jade} />}
+          {d.connect === "ledger" && <LedgerProgress step={ledger} />}
           <button className="btn primary block" disabled={busy} onClick={() => fromDevice(d)}>
             {busy ? `Waiting for ${d.name}…` : `Get key from ${d.name}`}
           </button>

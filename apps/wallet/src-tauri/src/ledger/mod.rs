@@ -28,10 +28,11 @@ use bitcoin::Psbt;
 use ledger_bitcoin_client::apdu::{APDUCommand, StatusWord};
 use ledger_bitcoin_client::async_client::{BitcoinClient, Transport};
 use ledger_bitcoin_client::error::BitcoinClientError;
-use ledger_bitcoin_client::wallet::Version;
+use ledger_bitcoin_client::wallet::{AddressType, Version};
 use ledger_bitcoin_client::{PartialSignature, SignPsbtYieldedObject, WalletPolicy, WalletPubKey};
 use rail_onchain::bitbox::{self as helpers, ScriptKind};
 use rail_onchain::descriptors;
+use rail_onchain::multisig::{MultisigConfig, Policy, ScriptType};
 use serde::Serialize;
 use sessions_core::{AccountId, Error, Network, Result};
 use tauri::{AppHandle, Emitter, State};
@@ -443,8 +444,8 @@ pub async fn ledger_sign(
     let unsigned = Psbt::from_str(psbt.trim())
         .map_err(|_| Error::Invalid("That isn't a transaction the Ledger can sign".into()))?;
     if let Some(id) = &account {
-        if crate::bitbox::find_vault(&state, id).await?.is_some() {
-            return Err(Error::Unsupported("sign for a multisig vault on a Ledger yet".into()));
+        if let Some(vault) = crate::bitbox::find_vault(&state, id).await? {
+            return sign_vault(&app, &state, &ledger, vault, unsigned).await;
         }
     }
     let network = network(&state).await;
@@ -531,6 +532,256 @@ pub async fn ledger_show_address(
     .await
 }
 
+// --- multisig vaults --------------------------------------------------------------
+//
+// A vault is a wallet policy the Ledger has to be shown once ("registered"):
+// the person checks the vault's name and every key on the device, and the
+// Ledger answers with a proof (an HMAC) that it agreed. Signing and showing
+// addresses need that proof each time. It's only useful to the Ledger that
+// made it, so it's kept on this device alone (never in backups or synced):
+// on another phone the vault is simply registered again.
+
+/// What the Ledger agreed to: the name it was shown and its proof.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Registered {
+    name: String,
+    hmac: String,
+}
+
+type Registry = std::collections::BTreeMap<String, Registered>;
+
+fn registry_path(state: &AppState) -> std::path::PathBuf {
+    state.paths.root.join("ledger-vaults.json")
+}
+
+fn registry(state: &AppState) -> Registry {
+    std::fs::read(registry_path(state))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn remember(state: &AppState, key: &str, entry: Registered) -> Result<()> {
+    let mut all = registry(state);
+    all.insert(key.to_string(), entry);
+    let bytes = serde_json::to_vec(&all).map_err(|e| Error::Storage(e.to_string()))?;
+    std::fs::write(registry_path(state), bytes).map_err(|e| Error::Storage(e.to_string()))
+}
+
+/// Which registration: this Ledger, this vault.
+fn registry_key(fp: Fingerprint, external: &str) -> String {
+    use bitcoin::hashes::{sha256, Hash};
+    format!("{fp}:{}", sha256::Hash::hash(external.as_bytes()))
+}
+
+/// A name the Ledger can show: plain letters, at most 32 of them.
+fn policy_name(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .collect();
+    let clean: String = clean.trim().chars().take(32).collect();
+    let clean = clean.trim().to_string();
+    if clean.is_empty() {
+        "Vault".into()
+    } else {
+        clean
+    }
+}
+
+/// The vault as a Ledger wallet policy, keys in the vault's own order.
+fn vault_policy(name: &str, config: &MultisigConfig) -> Result<WalletPolicy> {
+    let Policy::Multi { threshold, sorted } = config.policy;
+    let kind = match config.script {
+        ScriptType::P2wsh => AddressType::NativeSegwit,
+        ScriptType::P2shP2wsh => AddressType::NestedSegwit,
+        ScriptType::P2sh => AddressType::Legacy,
+    };
+    let bad = || Error::Invalid("This vault has a key the Ledger can't read".into());
+    let mut keys = Vec::with_capacity(config.cosigners.len());
+    for c in &config.cosigners {
+        let fp = Fingerprint::from_str(&c.fingerprint).map_err(|_| bad())?;
+        let at = DerivationPath::from_str(&c.path).map_err(|_| bad())?;
+        let xpub = bitcoin::bip32::Xpub::from_str(&c.xpub).map_err(|_| bad())?;
+        keys.push(WalletPubKey::from(((fp, at), xpub)));
+    }
+    WalletPolicy::new_multisig(name.to_string(), Version::V2, kind, threshold as usize, keys, sorted)
+        .map_err(|_| Error::Unsupported("use this kind of vault on a Ledger".into()))
+}
+
+fn holds_key(config: &MultisigConfig, fp: Fingerprint) -> bool {
+    config.cosigners.iter().any(|c| c.fingerprint.eq_ignore_ascii_case(&fp.to_string()))
+}
+
+fn not_this_ledger() -> Fail {
+    Fail::App(Error::Invalid(
+        "This Ledger doesn't hold a key in this vault. Connect the Ledger you added it with".into(),
+    ))
+}
+
+fn hmac_of(entry: &Registered) -> Option<[u8; 32]> {
+    use bitcoin::hex::FromHex;
+    <[u8; 32]>::from_hex(&entry.hmac).ok()
+}
+
+/// The vault's policy and the Ledger's proof for it, registering the vault on
+/// the Ledger first when this device has no proof yet (`again` asks anyway).
+/// Returns whether the person just registered it.
+async fn ensure_registered(
+    client: &BitcoinClient<Apdu>,
+    state: &AppState,
+    ui: &AppHandle,
+    vault: &crate::bitbox::Vault,
+    again: bool,
+) -> std::result::Result<(WalletPolicy, [u8; 32], bool), Fail> {
+    let fp = client.get_master_fingerprint().await.map_err(client_error)?;
+    if !holds_key(&vault.config, fp) {
+        return Err(not_this_ledger());
+    }
+    let key = registry_key(fp, &vault.descriptors.external);
+    if !again {
+        if let Some(entry) = registry(state).get(&key) {
+            if let Some(hmac) = hmac_of(entry) {
+                let policy = vault_policy(&entry.name, &vault.config).map_err(Fail::App)?;
+                return Ok((policy, hmac, false));
+            }
+        }
+    }
+    let name = policy_name(&vault.name);
+    let policy = vault_policy(&name, &vault.config).map_err(Fail::App)?;
+    status(ui, "confirm");
+    let (_, hmac) = client.register_wallet(&policy).await.map_err(client_error)?;
+    remember(state, &key, Registered { name, hmac: { use bitcoin::hex::DisplayHex; hmac.to_lower_hex_string() } }).map_err(Fail::App)?;
+    Ok((policy, hmac, true))
+}
+
+async fn sign_vault(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    ledger: &State<'_, LedgerState>,
+    vault: crate::bitbox::Vault,
+    unsigned: Psbt,
+) -> Result<String> {
+    let network = vault.network;
+    let vault = Arc::new(vault);
+    let unsigned = Arc::new(unsigned);
+    let ui = app.clone();
+    let st: &AppState = state;
+    with_client(app, ledger, network, CONFIRM_WAIT, |client| {
+        let (vault, unsigned, ui) = (vault.clone(), unsigned.clone(), ui.clone());
+        async move {
+            let fp = client.get_master_fingerprint().await.map_err(client_error)?;
+            helpers::check_multisig_psbt(&helpers::LEDGER, &unsigned, fp).map_err(Fail::App)?;
+            let (policy, hmac, _) = ensure_registered(&client, st, &ui, &vault, false).await?;
+            status(&ui, "confirm");
+            let sigs = client.sign_psbt(&unsigned, &policy, Some(&hmac)).await.map_err(client_error)?;
+            let mut psbt = (*unsigned).clone();
+            apply(&mut psbt, sigs).map_err(Fail::App)?;
+            if !helpers::signed_own_inputs(&psbt, fp) {
+                return Err(Fail::App(Error::Invalid("The Ledger didn't sign this vault's inputs".into())));
+            }
+            Ok(psbt.to_string())
+        }
+    })
+    .await
+}
+
+/// This Ledger's key for a multisig vault (BIP48 native SegWit):
+/// `[fingerprint/48h/0h/{account}h/2h]xpub…`.
+#[tauri::command]
+pub async fn ledger_multisig_key(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ledger: State<'_, LedgerState>,
+    account: u32,
+) -> Result<String> {
+    let network = network(&state).await;
+    let at = path(&helpers::multisig_account_keypath(network, account)?);
+    with_client(&app, &ledger, network, QUICK, |client| {
+        let at = at.clone();
+        async move {
+            let fp = client.get_master_fingerprint().await.map_err(client_error)?;
+            let xpub = client.get_extended_pubkey(&at, false).await.map_err(client_error)?;
+            helpers::multisig_key_on(&helpers::LEDGER, network, &fp.to_string(), account, &xpub.to_string())
+                .map_err(Fail::App)
+        }
+    })
+    .await
+}
+
+/// Register multisig vault `account` on the Ledger, unless this device
+/// already has its proof (`again` registers regardless). Returns whether the
+/// person registered it now.
+#[tauri::command]
+pub async fn ledger_register_multisig(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ledger: State<'_, LedgerState>,
+    account: AccountId,
+    again: Option<bool>,
+) -> Result<bool> {
+    let vault = crate::bitbox::find_vault(&state, &account)
+        .await?
+        .ok_or_else(|| Error::Invalid("That account isn't a vault".into()))?;
+    let network = vault.network;
+    let vault = Arc::new(vault);
+    let ui = app.clone();
+    let st: &AppState = &state;
+    let again = again.unwrap_or(false);
+    with_client(&app, &ledger, network, CONFIRM_WAIT, |client| {
+        let (vault, ui) = (vault.clone(), ui.clone());
+        async move {
+            let (_, _, now) = ensure_registered(&client, st, &ui, &vault, again).await?;
+            Ok(now)
+        }
+    })
+    .await
+}
+
+/// Show receive address `index` of multisig vault `account` on the Ledger
+/// (registering the vault first if needed), after checking it matches the
+/// address this wallet derives. Returns the address.
+#[tauri::command]
+pub async fn ledger_show_multisig_address(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ledger: State<'_, LedgerState>,
+    account: AccountId,
+    index: u32,
+) -> Result<String> {
+    if index >= HARDENED {
+        return Err(Error::Invalid("That address number is too large".into()));
+    }
+    let vault = crate::bitbox::find_vault(&state, &account)
+        .await?
+        .ok_or_else(|| Error::Invalid("That account isn't a vault".into()))?;
+    let network = vault.network;
+    let expected = descriptors::address_at(&vault.descriptors, network, index)?;
+    let vault = Arc::new(vault);
+    let ui = app.clone();
+    let st: &AppState = &state;
+    with_client(&app, &ledger, network, CONFIRM_WAIT, |client| {
+        let (vault, ui, expected) = (vault.clone(), ui.clone(), expected.clone());
+        async move {
+            let (policy, hmac, _) = ensure_registered(&client, st, &ui, &vault, false).await?;
+            status(&ui, "confirm");
+            let shown = client
+                .get_wallet_address(&policy, Some(&hmac), false, index, true)
+                .await
+                .map_err(client_error)?
+                .assume_checked()
+                .to_string();
+            if shown != expected {
+                return Err(Fail::App(Error::Invalid(
+                    "The Ledger showed a different address than this wallet. Don't use it".into(),
+                )));
+            }
+            Ok(shown)
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,5 +800,49 @@ mod tests {
         assert!(status_error(0x5515).to_string().contains("Unlock"));
         assert!(status_error(0x6807).to_string().contains("isn't installed"));
         assert!(status_error(0x6e01).to_string().contains("Open the Bitcoin app"));
+    }
+
+    #[test]
+    fn vault_policy_matches_the_wallets_addresses() {
+        use rail_onchain::multisig::Cosigner;
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let cosigners: Vec<Cosigner> = (1u8..=3)
+            .map(|i| {
+                let master = bitcoin::bip32::Xpriv::new_master(bitcoin::Network::Bitcoin, &[i; 32]).unwrap();
+                let at = DerivationPath::from_str("m/48'/0'/0'/2'").unwrap();
+                let xpub = bitcoin::bip32::Xpub::from_priv(&secp, &master.derive_priv(&secp, &at).unwrap());
+                Cosigner {
+                    fingerprint: master.fingerprint(&secp).to_string(),
+                    path: "m/48'/0'/0'/2'".into(),
+                    xpub: xpub.to_string(),
+                    label: None,
+                }
+            })
+            .collect();
+        let config = MultisigConfig::sorted_p2wsh(2, cosigners.clone());
+        let policy = vault_policy("Family", &config).unwrap();
+        assert_eq!(policy.descriptor_template, "wsh(sortedmulti(2,@0/**,@1/**,@2/**))");
+        assert_eq!(policy.keys.len(), 3);
+        // What the Ledger will derive is what this wallet derives.
+        let ledger = policy.get_descriptor(false).unwrap();
+        let ours = config.descriptors().unwrap();
+        let strip = |d: &str| d.split('#').next().unwrap().replace('\'', "h");
+        assert_eq!(strip(&ledger), strip(&ours.external));
+        let fp = Fingerprint::from_str(&cosigners[1].fingerprint).unwrap();
+        assert!(holds_key(&config, fp));
+        assert!(!holds_key(&config, Fingerprint::from_str("00000000").unwrap()));
+    }
+
+    #[test]
+    fn names_the_ledger_can_show() {
+        assert_eq!(policy_name("  Family vault 🔐 "), "Family vault");
+        assert_eq!(policy_name("🔐"), "Vault");
+        assert_eq!(policy_name(&"a".repeat(80)).len(), 32);
+        let a = registry_key(Fingerprint::from_str("aabbccdd").unwrap(), "wsh(x)");
+        let b = registry_key(Fingerprint::from_str("aabbccdd").unwrap(), "wsh(y)");
+        assert_ne!(a, b);
+        let e = Registered { name: "V".into(), hmac: "07".repeat(32) };
+        assert_eq!(hmac_of(&e), Some([7u8; 32]));
+        assert_eq!(hmac_of(&Registered { name: "V".into(), hmac: "zz".into() }), None);
     }
 }

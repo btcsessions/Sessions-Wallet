@@ -502,7 +502,7 @@ pub struct VaultDetails {
     pub sorted: bool,
 }
 
-fn find<'a>(config: &'a Config, id: &AccountId) -> Result<&'a AccountSpec> {
+pub(crate) fn find<'a>(config: &'a Config, id: &AccountId) -> Result<&'a AccountSpec> {
     config
         .accounts
         .iter()
@@ -510,7 +510,7 @@ fn find<'a>(config: &'a Config, id: &AccountId) -> Result<&'a AccountSpec> {
         .ok_or_else(|| Error::Invalid("That vault is gone".into()))
 }
 
-fn our_fingerprint(u: &crate::state::Unlocked) -> Result<String> {
+pub(crate) fn our_fingerprint(u: &crate::state::Unlocked) -> Result<String> {
     let master = u.seed.master_xpriv(u.config.network)?;
     Ok(master
         .fingerprint(&bitcoin::secp256k1::Secp256k1::new())

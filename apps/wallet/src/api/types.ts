@@ -768,6 +768,8 @@ export interface GroupVault {
   account: string | null;
   names: Record<string, string>;
   created: number;
+  /** The hardware wallet our own key is on, when it isn't this phone's. */
+  myDevice?: string | null;
 }
 
 export interface GroupSlotState {
@@ -825,6 +827,91 @@ export interface GroupJoiner {
 export interface GroupList {
   vaults: GroupVault[];
   invites: { groupId: string; name: string; fromNpub: string | null }[];
+  /** Group ids whose account is no longer on this device: leftovers to clear. */
+  gone: string[];
+}
+
+/** A vault still being set up, for its card on the home screen. */
+export interface GroupSetupTile {
+  groupId: string;
+  name: string;
+  creator: boolean;
+  stage: "inviting" | "keys";
+  people: number;
+  keysIn: number;
+  total: number;
+  /** Our key isn't in yet. */
+  needsMe: boolean;
+}
+
+/** What a finished group vault is waiting on, for its badges. */
+export interface GroupVaultBadge {
+  account: string;
+  groupId: string;
+  /** Payments waiting for our signature. */
+  needsMe: number;
+  /** Chat messages not read here yet. */
+  unread: number;
+}
+
+export interface GroupSummary {
+  setups: GroupSetupTile[];
+  vaults: GroupVaultBadge[];
+}
+
+export interface GroupSigner {
+  pubkey: string;
+  name: string;
+  me: boolean;
+  state: "signed" | "declined" | "waiting";
+  /** What they said when declining. */
+  note: string;
+}
+
+/** A payment from a group vault, as this phone sees it. */
+export interface GroupSpend {
+  id: string;
+  account: string;
+  mine: boolean;
+  proposer: string;
+  note: string;
+  createdAt: number;
+  amountSat: number;
+  feeSat: number;
+  to: string;
+  /** Every verified signature so far, combined. */
+  psbt: string;
+  signers: GroupSigner[];
+  signed: number;
+  needed: number;
+  ready: boolean;
+  cancelled: boolean;
+  txid: string | null;
+  needsMe: boolean;
+  /** Enough people declined that it can't reach its quorum. */
+  stuck: boolean;
+  /** The payment as a paused plan, for sending once it's signed. */
+  execution: Execution;
+}
+
+export interface GroupChatItem {
+  id: string;
+  at: number;
+  kind: "text" | "event";
+  from: string;
+  name: string;
+  mine: boolean;
+  text: string;
+  spend: string | null;
+  tone: "plain" | "good" | "warn" | "sent";
+}
+
+export interface GroupChat {
+  groupId: string;
+  name: string;
+  account: string | null;
+  people: { pubkey: string; name: string; me: boolean }[];
+  items: GroupChatItem[];
 }
 
 /** Linking a new device: the QR it shows. */

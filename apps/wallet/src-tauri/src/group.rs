@@ -48,6 +48,12 @@ pub struct GroupVault {
     #[serde(default)]
     pub names: BTreeMap<String, String>,
     pub created: u64,
+    /// The finished vault's descriptor hash: its id in spend messages.
+    #[serde(default)]
+    pub hash: Option<String>,
+    /// The hardware wallet our own key is on, when it isn't this phone's.
+    #[serde(default)]
+    pub my_device: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -60,10 +66,49 @@ struct Store {
     /// Groups deleted here: not picked up again from the runtime.
     #[serde(default)]
     removed: Vec<String>,
+    /// When each group's chat was last read here (Unix seconds).
+    #[serde(default)]
+    read: BTreeMap<String, u64>,
+    /// Things already announced with a notification (newest last).
+    #[serde(default)]
+    notified: Vec<String>,
 }
 
 fn path(state: &AppState) -> std::path::PathBuf {
     state.paths.root.join("group-vaults.json")
+}
+
+pub(crate) fn vault_for_account(state: &AppState, account: &str) -> Option<GroupVault> {
+    load(state).vaults.into_iter().find(|v| v.account.as_deref() == Some(account))
+}
+
+pub(crate) fn vault_for_group(state: &AppState, group: &str) -> Option<GroupVault> {
+    load(state).vaults.into_iter().find(|v| v.group_id == group)
+}
+
+pub(crate) fn chat_read_at(state: &AppState, group: &str) -> u64 {
+    load(state).read.get(group).copied().unwrap_or(0)
+}
+
+pub(crate) fn set_chat_read(state: &AppState, group: &str, at: u64) -> Result<()> {
+    let mut s = load(state);
+    if s.read.get(group).copied().unwrap_or(0) >= at {
+        return Ok(());
+    }
+    s.read.insert(group.to_string(), at);
+    save(state, &s)
+}
+
+/// True the first time `key` is seen: the caller then announces it.
+pub(crate) fn first_notice(state: &AppState, key: &str) -> bool {
+    let mut s = load(state);
+    if s.notified.iter().any(|k| k == key) {
+        return false;
+    }
+    s.notified.push(key.to_string());
+    let extra = s.notified.len().saturating_sub(300);
+    s.notified.drain(..extra);
+    save(state, &s).is_ok()
 }
 
 fn load(state: &AppState) -> Store {
@@ -115,7 +160,7 @@ fn reason(e: &str) -> String {
     }
 }
 
-fn net(e: String) -> Error {
+pub(crate) fn net(e: String) -> Error {
     let e = scrub(e.trim());
     Error::Invalid(if e.is_empty() {
         "Group messaging failed without giving a reason".into()
@@ -140,7 +185,7 @@ pub(crate) fn noted<T>(doing: &str, r: Result<T>) -> Result<T> {
     r
 }
 
-fn marmot(app: &AppHandle) -> tauri::State<'_, Marmot<Wry>> {
+pub(crate) fn marmot(app: &AppHandle) -> tauri::State<'_, Marmot<Wry>> {
     app.state::<Marmot<Wry>>()
 }
 
@@ -200,14 +245,14 @@ pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
     Ok(out)
 }
 
-async fn send(app: &AppHandle, group: &str, m: &WalletMsg) -> Result<()> {
+pub(crate) async fn send(app: &AppHandle, group: &str, m: &WalletMsg) -> Result<()> {
     marmot(app)
         .send(group, m.kind(), &m.content())
         .await
         .map_err(net)
 }
 
-async fn wallet_msgs(app: &AppHandle, group: &str) -> Result<Vec<msg::Msg>> {
+pub(crate) async fn wallet_msgs(app: &AppHandle, group: &str) -> Result<Vec<msg::Msg>> {
     let list = marmot(app)
         .messages(group, &msg::WALLET_KINDS, 2000)
         .await
@@ -270,6 +315,8 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
         account: None,
         names: BTreeMap::from([(me, my_name.clone())]),
         created: group_join::now(),
+        hash: None,
+        my_device: None,
     });
     save(&state, &s)?;
     send(&app, &group_id, &WalletMsg::Hello(Hello { name: my_name })).await?;
@@ -301,7 +348,7 @@ pub struct MemberView {
     pub admin: bool,
 }
 
-async fn view(app: &AppHandle, state: &AppState, group: &str) -> Result<GroupView> {
+pub(crate) async fn view(app: &AppHandle, state: &AppState, group: &str) -> Result<GroupView> {
     let me = ready(app, state).await?;
     let s = load(state);
     let vault = s
@@ -430,12 +477,20 @@ pub async fn group_approve(
     if v.proposal.is_some() {
         return Err(Error::Invalid("The vault is already set up; make a new one to add people".into()));
     }
+    // One key each: no more people than keys.
+    let total = v.total as usize;
     v.names.insert(joiner.pubkey.clone(), joiner.name.clone());
     save(&state, &s)?;
+    let here = marmot(&app).members(&group_id).await.map_err(net)?;
+    if here.members.len() >= total && !here.members.contains(&joiner.pubkey) {
+        return Err(Error::Invalid(format!("This vault has all {total} of its people")));
+    }
     marmot(&app)
         .invite(&group_id, std::slice::from_ref(&joiner.pubkey))
         .await
         .map_err(net)?;
+    // The last person in: the keys are set up straight away.
+    let _ = noted("setting up the keys", advance(&app, &state, &group_id).await);
     view(&app, &state, &group_id).await
 }
 
@@ -459,6 +514,8 @@ pub struct InviteView {
 pub struct GroupList {
     pub vaults: Vec<GroupVault>,
     pub invites: Vec<InviteView>,
+    /// Group ids whose account is no longer on this device.
+    pub gone: Vec<String>,
 }
 
 /// Our group vaults. Invites we asked for (with a code) are accepted here;
@@ -466,13 +523,30 @@ pub struct GroupList {
 #[tauri::command]
 pub async fn group_list(app: AppHandle, state: State<'_, AppState>) -> Result<GroupList> {
     state.check_screen()?;
-    if !marmot(&app).available() {
-        return Ok(GroupList { vaults: load(&state).vaults, invites: Vec::new() });
+    list(&app, &state).await
+}
+
+/// Group vaults whose wallet account is gone from this device (removed
+/// here, or on a linked device): leftovers the person can clear.
+async fn gone(state: &AppState, vaults: &[GroupVault]) -> Vec<String> {
+    let guard = state.inner.lock().await;
+    let Some(u) = guard.as_ref() else { return Vec::new() };
+    vaults
+        .iter()
+        .filter(|v| v.account.as_ref().is_some_and(|a| !u.config.accounts.iter().any(|x| x.id().0 == *a)))
+        .map(|v| v.group_id.clone())
+        .collect()
+}
+
+pub(crate) async fn list(app: &AppHandle, state: &AppState) -> Result<GroupList> {
+    if !marmot(app).available() {
+        let vaults = load(state).vaults;
+        return Ok(GroupList { gone: gone(state, &vaults).await, vaults, invites: Vec::new() });
     }
-    ready(&app, &state).await?;
-    let rows = marmot(&app).groups().await.map_err(net)?;
-    let mut s = load(&state);
-    let mut js = group_join::load(&state);
+    ready(app, state).await?;
+    let rows = marmot(app).groups().await.map_err(net)?;
+    let mut s = load(state);
+    let mut js = group_join::load(state);
     let cosigners: Vec<String> = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
@@ -498,9 +572,9 @@ pub async fn group_list(app: AppHandle, state: State<'_, AppState>) -> Result<Gr
             let from = r.welcomer.clone().unwrap_or_default();
             if let Some(i) = js.requested.iter().position(|q| q.host == from) {
                 // We asked to join this one.
-                marmot(&app).accept(&r.group_id).await.map_err(net)?;
+                marmot(app).accept(&r.group_id).await.map_err(net)?;
                 let name = js.requested.remove(i).name;
-                group_join::store(&state, &js)?;
+                group_join::store(state, &js)?;
                 if !s.vaults.iter().any(|v| v.group_id == r.group_id) {
                     s.vaults.push(GroupVault {
                         group_id: r.group_id.clone(),
@@ -512,11 +586,13 @@ pub async fn group_list(app: AppHandle, state: State<'_, AppState>) -> Result<Gr
                         account: None,
                         names: BTreeMap::new(),
                         created: group_join::now(),
+                        hash: None,
+                        my_device: None,
                     });
                     changed = true;
                 }
                 if !s.my_name.is_empty() {
-                    let _ = send(&app, &r.group_id, &WalletMsg::Hello(Hello { name: s.my_name.clone() })).await;
+                    let _ = send(app, &r.group_id, &WalletMsg::Hello(Hello { name: s.my_name.clone() })).await;
                 }
             } else if cosigners.contains(&from) {
                 invites.push(InviteView {
@@ -525,7 +601,7 @@ pub async fn group_list(app: AppHandle, state: State<'_, AppState>) -> Result<Gr
                     from_npub: crate::nostr_id::npub(&from).ok(),
                 });
             } else {
-                let _ = marmot(&app).decline(&r.group_id).await;
+                let _ = marmot(app).decline(&r.group_id).await;
             }
         } else if !s.vaults.iter().any(|v| v.group_id == r.group_id) {
             // A group we're in but didn't record (accepted elsewhere): track it.
@@ -539,14 +615,16 @@ pub async fn group_list(app: AppHandle, state: State<'_, AppState>) -> Result<Gr
                 account: None,
                 names: BTreeMap::new(),
                 created: group_join::now(),
+                hash: None,
+                my_device: None,
             });
             changed = true;
         }
     }
     if changed {
-        save(&state, &s)?;
+        save(state, &s)?;
     }
-    Ok(GroupList { vaults: s.vaults, invites })
+    Ok(GroupList { gone: gone(state, &s.vaults).await, vaults: s.vaults, invites })
 }
 
 #[tauri::command]
@@ -565,37 +643,89 @@ pub async fn group_respond(app: AppHandle, state: State<'_, AppState>, group_id:
     Ok(())
 }
 
-/// Abandon a group vault that isn't set up yet: stop the join code, take
-/// everyone out (when we made it), leave, and forget it on this device.
-/// A finished vault is a wallet account; that's removed like any account.
+/// Take a group off this device: stop its join code, leave the group and
+/// drop its row. Leaving is best effort (we may already be out of it, or
+/// offline): the row goes either way, so nothing is left stranded.
+/// `kick`: the creator of an unfinished vault takes everyone else out first.
+pub(crate) async fn forget(app: &AppHandle, state: &AppState, group_id: &str, kick: bool) -> Result<()> {
+    let _ = group_join::close_code(state, group_id);
+    if marmot(app).available() {
+        match ready(app, state).await {
+            Ok(me) => {
+                if kick {
+                    if let Ok(m) = marmot(app).members(group_id).await {
+                        let others: Vec<String> = m.members.into_iter().filter(|x| *x != me).collect();
+                        if !others.is_empty() {
+                            let _ = marmot(app).remove(group_id, &others).await;
+                        }
+                    }
+                }
+                let _ = noted("leaving the group", marmot(app).leave(group_id).await.map_err(net));
+            }
+            Err(e) => {
+                let _ = noted::<()>("leaving the group", Err(e));
+            }
+        }
+    }
+    let mut s = load(state);
+    s.vaults.retain(|v| v.group_id != group_id);
+    s.read.remove(group_id);
+    if !s.removed.iter().any(|g| g == group_id) {
+        s.removed.push(group_id.to_string());
+    }
+    save(state, &s)
+}
+
+/// Abandon a group vault that isn't set up yet (everyone is taken out when
+/// we made it), or clear one whose account is no longer on this device.
+/// A finished vault that's still here is left from its own options.
 #[tauri::command]
 pub async fn group_delete(app: AppHandle, state: State<'_, AppState>, group_id: String) -> Result<()> {
     state.check_screen()?;
-    let mut s = load(&state);
-    let v = s.vaults.iter().find(|v| v.group_id == group_id).cloned();
-    if v.as_ref().is_some_and(|v| v.account.is_some()) {
+    let v = vault_for_group(&state, &group_id);
+    let finished = v.as_ref().is_some_and(|v| v.account.is_some());
+    if finished && !gone(&state, v.as_slice()).await.contains(&group_id) {
         return Err(Error::Invalid(
-            "This vault is set up: it's a wallet account now. Remove it from the account's settings.".into(),
+            "This vault is set up: it's a wallet account now. Leave it from the vault's options.".into(),
         ));
     }
-    let _ = group_join::close_code(&state, &group_id);
-    if marmot(&app).available() {
-        let me = ready(&app, &state).await?;
-        if v.as_ref().is_some_and(|v| v.creator) {
-            if let Ok(m) = marmot(&app).members(&group_id).await {
-                let others: Vec<String> = m.members.into_iter().filter(|x| *x != me).collect();
-                if !others.is_empty() {
-                    let _ = marmot(&app).remove(&group_id, &others).await;
-                }
-            }
+    let kick = !finished && v.as_ref().is_some_and(|v| v.creator);
+    forget(&app, &state, &group_id, kick).await
+}
+
+/// A vault's account was removed here: its group goes with it.
+pub(crate) async fn account_removed(app: &AppHandle, state: &AppState, account: &str) {
+    if let Some(v) = vault_for_account(state, account) {
+        let _ = noted("clearing the group", forget(app, state, &v.group_id, false).await);
+    }
+}
+
+/// Leave a finished group vault: it comes off this device (the account and
+/// the group), funds or not. The key stays part of the vault on-chain, so
+/// the screen makes the person confirm their backup first.
+#[tauri::command]
+pub async fn group_leave(app: AppHandle, state: State<'_, AppState>, account: String) -> Result<()> {
+    state.check_screen()?;
+    let v = vault_for_account(&state, &account)
+        .ok_or_else(|| Error::Invalid("That isn't a group vault on this phone".into()))?;
+    let id = sessions_core::AccountId(account.clone());
+    {
+        let wallet = {
+            let guard = state.inner.lock().await;
+            guard.as_ref().ok_or(Error::Locked)?.wallet.clone()
+        };
+        wallet.remove_account(&id).await;
+        let mut guard = state.inner.lock().await;
+        let u = guard.as_mut().ok_or(Error::Locked)?;
+        u.config.accounts.retain(|a| a.id() != &id);
+        if u.onchain.remove(&id).is_some() {
+            u.refresh_monitor();
         }
-        marmot(&app).leave(&group_id).await.map_err(net)?;
+        u.config.layout.modules.retain(|m| !m.id.ends_with(&format!(":{}", id.0)));
+        state.save_config(&u.config)?;
     }
-    s.vaults.retain(|v| v.group_id != group_id);
-    if !s.removed.contains(&group_id) {
-        s.removed.push(group_id);
-    }
-    save(&state, &s)
+    state.backup.touch();
+    forget(&app, &state, &v.group_id, false).await
 }
 
 pub(crate) fn remember_name(state: &AppState, name: &str) -> Result<()> {
@@ -619,7 +749,9 @@ pub struct NewSlot {
     pub label: String,
 }
 
-/// Creator: who fills which slot. Closes the join code.
+/// Creator: who fills which slot. Closes the join code. (Kept for vaults
+/// where one person holds several keys; the usual path is [`advance`],
+/// which gives everyone one key as soon as all are in.)
 #[tauri::command]
 pub async fn group_propose(
     app: AppHandle,
@@ -629,11 +761,16 @@ pub async fn group_propose(
 ) -> Result<GroupView> {
     state.check_screen()?;
     ready(&app, &state).await?;
+    propose(&app, &state, &group_id, slots).await?;
+    view(&app, &state, &group_id).await
+}
+
+async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<NewSlot>) -> Result<()> {
     let network = {
         let guard = state.inner.lock().await;
         guard.as_ref().ok_or(Error::Locked)?.config.network
     };
-    let mut s = load(&state);
+    let mut s = load(state);
     let v = s
         .vaults
         .iter_mut()
@@ -642,7 +779,7 @@ pub async fn group_propose(
     if v.proposal.is_some() {
         return Err(Error::Invalid("This vault is already set up".into()));
     }
-    let members = marmot(&app).members(&group_id).await.map_err(net)?;
+    let members = marmot(app).members(group_id).await.map_err(net)?;
     if slots.len() != v.total as usize {
         return Err(Error::Invalid(format!("Assign all {} keys", v.total)));
     }
@@ -668,10 +805,74 @@ pub async fn group_propose(
     };
     setup::check_proposal(&p).map_err(Error::Invalid)?;
     v.proposal = Some(p.id.clone());
-    save(&state, &s)?;
-    send(&app, &group_id, &WalletMsg::Proposal(p)).await?;
-    group_join::close_code(&state, &group_id)?;
-    view(&app, &state, &group_id).await
+    save(state, &s)?;
+    send(app, group_id, &WalletMsg::Proposal(p)).await?;
+    group_join::close_code(state, group_id)
+}
+
+/// Finalizes we've sent, so a slow echo doesn't make us send another.
+static FINALIZED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Move a vault's setup along without anyone tapping:
+/// * everyone is in → the creator's app gives each person one key slot;
+/// * every key is in → any key holder's app locks the vault in;
+/// * locked in → each key holder's app adds the vault and says so.
+///
+/// Returns whether it did something.
+pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -> Result<bool> {
+    let v = view(app, state, group_id).await?;
+    if v.vault.account.is_some() {
+        return Ok(false);
+    }
+    match &v.setup {
+        None => {
+            if !v.vault.creator || v.vault.proposal.is_some() || v.members.len() != v.vault.total as usize {
+                return Ok(false);
+            }
+            // Us first, then the others in the order they joined.
+            let mut people: Vec<&MemberView> = v.members.iter().collect();
+            people.sort_by_key(|m| m.pubkey != v.me);
+            let slots = people
+                .into_iter()
+                .map(|m| NewSlot { holder: m.pubkey.clone(), label: m.name.clone() })
+                .collect();
+            propose(app, state, group_id, slots).await?;
+            Ok(true)
+        }
+        Some(s) if !s.finalized => {
+            let holds = !v.my_slots.is_empty() || s.proposer == v.me;
+            let (Some(descriptor), Some(hash)) = (s.descriptor.clone(), s.hash.clone()) else {
+                return Ok(false);
+            };
+            if !holds || !s.all_keys_in() {
+                return Ok(false);
+            }
+            {
+                let mut sent = FINALIZED.lock().unwrap_or_else(|e| e.into_inner());
+                if sent.contains(&s.proposal.id) {
+                    return Ok(false);
+                }
+                sent.push(s.proposal.id.clone());
+            }
+            let r = send(
+                app,
+                group_id,
+                &WalletMsg::Finalize(Finalize { proposal: s.proposal.id.clone(), descriptor, hash }),
+            )
+            .await;
+            if r.is_err() {
+                FINALIZED.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != s.proposal.id);
+            }
+            r.map(|_| true)
+        }
+        Some(_) => {
+            if v.my_slots.is_empty() {
+                return Ok(false);
+            }
+            confirm(app, state, group_id).await?;
+            Ok(true)
+        }
+    }
 }
 
 /// Fill one of our slots with a key (from the key picker).
@@ -683,6 +884,8 @@ pub async fn group_submit_key(
     slot: usize,
     key: String,
     device: Option<String>,
+    // "phone", "device" (a hardware wallet of ours) or "external".
+    source: Option<String>,
 ) -> Result<GroupView> {
     state.check_screen()?;
     let current = view(&app, &state, &group_id).await?;
@@ -716,20 +919,34 @@ pub async fn group_submit_key(
             proposal: setup.proposal.id.clone(),
             slot,
             key: c.key_expression(),
-            device,
+            device: device.clone(),
         }),
     )
     .await?;
+    {
+        let mut st = load(&state);
+        if let Some(v) = st.vaults.iter_mut().find(|v| v.group_id == group_id) {
+            v.my_device = device.filter(|_| source.as_deref() == Some("device"));
+            save(&state, &st)?;
+        }
+    }
+    // The last key in: lock the vault in and add it here.
+    for _ in 0..2 {
+        if !noted("finishing the vault", advance(&app, &state, &group_id).await).unwrap_or(false) {
+            break;
+        }
+    }
     view(&app, &state, &group_id).await
 }
 
-/// Creator: lock in the vault once every key is in.
+/// Lock in the vault once every key is in (anyone with a key; it normally
+/// happens by itself, see [`advance`]).
 #[tauri::command]
 pub async fn group_finalize(app: AppHandle, state: State<'_, AppState>, group_id: String) -> Result<GroupView> {
     state.check_screen()?;
     let current = view(&app, &state, &group_id).await?;
-    if !current.vault.creator {
-        return Err(Error::Invalid("Only the vault's creator can finalize".into()));
+    if current.my_slots.is_empty() && !current.vault.creator {
+        return Err(Error::Invalid("Only someone with a key in the vault can finalize".into()));
     }
     let setup = current
         .setup
@@ -754,12 +971,16 @@ pub async fn group_finalize(app: AppHandle, state: State<'_, AppState>, group_id
     view(&app, &state, &group_id).await
 }
 
-/// "I checked address #0 on my device": add the vault to this wallet and
-/// tell the group.
+/// Add the finished vault to this wallet and tell the group (the app does
+/// this by itself once the vault is locked in; see [`advance`]).
 #[tauri::command]
 pub async fn group_confirm(app: AppHandle, state: State<'_, AppState>, group_id: String) -> Result<AccountInfo> {
     state.check_screen()?;
-    let current = view(&app, &state, &group_id).await?;
+    confirm(&app, &state, &group_id).await
+}
+
+async fn confirm(app: &AppHandle, state: &AppState, group_id: &str) -> Result<AccountInfo> {
+    let current = view(app, state, group_id).await?;
     let setup = current
         .setup
         .clone()
@@ -771,7 +992,8 @@ pub async fn group_confirm(app: AppHandle, state: State<'_, AppState>, group_id:
         .map(|m| (m.pubkey.clone(), m.name.clone()))
         .collect();
 
-    let mut s = load(&state);
+    let mut s = load(state);
+    let mine_device = s.vaults.iter().find(|v| v.group_id == group_id).and_then(|v| v.my_device.clone());
     let existing = s
         .vaults
         .iter()
@@ -794,13 +1016,19 @@ pub async fn group_confirm(app: AppHandle, state: State<'_, AppState>, group_id:
                             .map(|x| crate::vault::NewKey {
                                 key: x.key.clone().unwrap_or_default(),
                                 label: x.label.clone(),
-                                source: KeySource::External,
+                                // Our own key on a hardware wallet signs through
+                                // that device; the phone's own is recognised
+                                // by `vault::build`.
+                                source: match (&mine_device, x.holder == current.me) {
+                                    (Some(d), true) => KeySource::Device { device: d.clone() },
+                                    _ => KeySource::External,
+                                },
                             })
                             .collect(),
                     },
                 )?;
                 if let AccountSpec::Multisig { keys, coordination, .. } = &mut spec {
-                    *coordination = Coordination::Group { group_id: group_id.clone() };
+                    *coordination = Coordination::Group { group_id: group_id.to_string() };
                     for (k, slot) in keys.iter_mut().zip(&setup.slots) {
                         k.holder = Some(KeyHolder {
                             npub: crate::nostr_id::npub(&slot.holder)?,
@@ -811,19 +1039,22 @@ pub async fn group_confirm(app: AppHandle, state: State<'_, AppState>, group_id:
                 spec
             };
             let id = state.add_account(spec).await?;
+            // A finished vault goes into the backup straight away.
+            state.backup.touch();
             if let Some(v) = s.vaults.iter_mut().find(|v| v.group_id == group_id) {
                 v.account = Some(id.to_string());
                 v.proposal = Some(setup.proposal.id.clone());
                 v.threshold = setup.proposal.threshold;
                 v.total = setup.slots.len() as u8;
+                v.hash = setup.hash.clone();
             }
-            save(&state, &s)?;
+            save(state, &s)?;
             id
         }
     };
     send(
-        &app,
-        &group_id,
+        app,
+        group_id,
         &WalletMsg::Confirm(Confirm {
             proposal: setup.proposal.id.clone(),
             hash: setup.hash.clone().unwrap_or_default(),
@@ -859,6 +1090,138 @@ pub async fn group_accounts(state: State<'_, AppState>) -> Result<Vec<String>> {
             _ => None,
         })
         .collect())
+}
+
+// ---- The background pump --------------------------------------------------
+
+/// A vault still being set up, for its card on the home screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupTile {
+    pub group_id: String,
+    pub name: String,
+    pub creator: bool,
+    /// "inviting" (people still joining), "keys" (keys being added).
+    pub stage: String,
+    pub people: u8,
+    pub keys_in: u8,
+    pub total: u8,
+    /// Our key isn't in yet (or, for the creator, someone is asking to join).
+    pub needs_me: bool,
+}
+
+/// What a finished group vault is waiting on, for its badges.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultBadge {
+    pub account: String,
+    pub group_id: String,
+    /// Payments waiting for our signature.
+    pub needs_me: u32,
+    /// Chat messages not read here yet.
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub setups: Vec<SetupTile>,
+    pub vaults: Vec<VaultBadge>,
+}
+
+/// Whether this wallet has anything to do with group vaults. When it
+/// doesn't, group messaging is never started (no relay connections).
+pub(crate) fn in_use(state: &AppState) -> bool {
+    !load(state).vaults.is_empty() || !group_join::load(state).requested.is_empty()
+}
+
+/// One round: take up invites we asked for, move setups along, and work out
+/// the cards and badges. Reads what group messaging already holds on the
+/// device; it sends nothing to a relay unless a setup step is due.
+pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
+    if !marmot(app).available() || !in_use(state) {
+        return Ok(Summary::default());
+    }
+    let listed = list(app, state).await?;
+    let mut out = Summary::default();
+    for v in &listed.vaults {
+        if listed.gone.contains(&v.group_id) {
+            continue;
+        }
+        if let Some(account) = &v.account {
+            let (needs_me, unread) = crate::group_spend::badges(app, state, v, account).await.unwrap_or((0, 0));
+            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me, unread });
+            continue;
+        }
+        let _ = noted("moving the setup along", advance(app, state, &v.group_id).await);
+        let Ok(now) = view(app, state, &v.group_id).await else { continue };
+        if let Some(account) = &now.vault.account {
+            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me: 0, unread: 0 });
+            continue;
+        }
+        let (stage, keys_in, needs_me) = match &now.setup {
+            None => ("inviting", 0, false),
+            Some(s) => (
+                "keys",
+                s.slots.iter().filter(|x| x.key.is_some()).count() as u8,
+                now.my_slots.iter().any(|i| s.slots[*i].key.is_none()),
+            ),
+        };
+        if needs_me && first_notice(state, &format!("key:{}", v.group_id)) && state.alerts.settings().notify {
+            let title = format!("{}: add your key", now.vault.name);
+            tauri_plugin_alerts::post(&tauri_plugin_alerts::Notice {
+                key: &format!("key:{}", v.group_id),
+                title: &title,
+                body: "Everyone is in. Open the vault to add your key.",
+                public_title: "A vault needs you",
+            });
+        }
+        out.setups.push(SetupTile {
+            group_id: v.group_id.clone(),
+            name: now.vault.name.clone(),
+            creator: now.vault.creator,
+            stage: stage.into(),
+            people: now.members.len() as u8,
+            keys_in,
+            total: now.vault.total.max(now.setup.as_ref().map(|s| s.slots.len() as u8).unwrap_or(0)),
+            needs_me,
+        });
+    }
+    Ok(out)
+}
+
+/// The cards and badges right now (also what `group://changed` carries).
+#[tauri::command]
+pub async fn group_summary(app: AppHandle, state: State<'_, AppState>) -> Result<Summary> {
+    state.check_screen()?;
+    pump(&app, &state).await
+}
+
+/// Runs for the life of the app: while the wallet is open and has a group
+/// vault, pump every few seconds and tell the screen when something changed.
+pub async fn run(app: AppHandle) {
+    use tauri::Emitter;
+    let mut last: Option<Summary> = None;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        let state = app.state::<AppState>();
+        if state.inner.lock().await.is_none() {
+            last = None;
+            continue;
+        }
+        match pump(&app, &state).await {
+            Ok(now) => {
+                if last.as_ref() != Some(&now) {
+                    let _ = app.emit("group://changed", &now);
+                    last = Some(now);
+                }
+            }
+            Err(Error::Locked) => {}
+            Err(e) => {
+                let _ = noted::<()>("checking the group vaults", Err(e));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

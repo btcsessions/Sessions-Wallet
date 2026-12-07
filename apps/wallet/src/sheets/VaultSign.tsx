@@ -9,6 +9,7 @@ import { errorText, formatSats } from "../format";
 import { BitboxProgress, useBitboxProgress } from "../hw/BitboxProgress";
 import { deviceFor } from "../hw/devices";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "../hw/JadeProgress";
+import { LedgerProgress, useLedgerProgress } from "../hw/LedgerProgress";
 import { isMobile } from "../hw/trezor";
 import { useWallet } from "../state/store";
 import { KeyIcon, sourceText } from "./VaultSheet";
@@ -25,17 +26,18 @@ async function psbtFromScan(r: ScanResult): Promise<string> {
 type Signer = VaultSignatures["keys"][number];
 
 /** Sign with one key: its device directly, by QR, or by file / copy-paste. */
-function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: Signer; account: string; psbt: string; onSigned: (signed: string) => Promise<void>; onBack: () => void }) {
+export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: Signer; account: string; psbt: string; onSigned: (signed: string) => Promise<void>; onBack: () => void }) {
   const def = signer.source.type === "device" ? deviceFor(signer.source.device) : null;
   const [mode, setMode] = useState<JadeMode>("ble");
   const [talking, setTalking] = useState(false);
   const bitbox = useBitboxProgress(talking && def?.connect === "bitbox");
   const jade = useJadeProgress(talking && def?.connect === "jade");
+  const ledger = useLedgerProgress(talking && def?.connect === "ledger");
   const [pasted, setPasted] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, run] = useBusy();
   const notify = useWallet((s) => s.notify);
-  const direct = def && (def.connect === "bitbox" || def.connect === "trezor" || (def.connect === "jade" && mode === "ble"));
+  const direct = def && (def.connect === "bitbox" || def.connect === "trezor" || def.connect === "ledger" || (def.connect === "jade" && mode === "ble"));
 
   const take = (signed: string) =>
     run(async () => {
@@ -56,6 +58,7 @@ function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: Signer;
         let signed: string;
         if (def?.connect === "bitbox") signed = await a.bitboxSign(psbt, account);
         else if (def?.connect === "jade") signed = await a.jadeSign(psbt, account);
+        else if (def?.connect === "ledger") signed = await a.ledgerSign(psbt, account);
         else {
           const { trezorMultisigSign } = await import("../hw/trezor");
           signed = await trezorMultisigSign(account, psbt);
@@ -94,12 +97,15 @@ function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: Signer;
               ? "Plug in the BitBox02 and unlock it. The first time, it asks you to confirm the vault; then check the amount and address and confirm."
               : def.connect === "jade"
                 ? "Turn on Jade and choose Bluetooth. Enter your PIN if asked. The first time, confirm the vault on Jade; then check the amount and address."
-                : isMobile()
+                : def.connect === "ledger"
+                  ? "Plug in your Ledger, or turn on its Bluetooth, and unlock it. The first time on this phone or computer, it asks you to approve the vault and its keys; then check the amount and address and approve."
+                  : isMobile()
                   ? "This opens Trezor Suite. Check the amount and address on the Trezor and confirm."
                   : "Keep Trezor Suite open with the Trezor unlocked. Check the amount and address on its screen and confirm."}
           </p>
           {def.connect === "bitbox" && <BitboxProgress step={bitbox} signing />}
           {def.connect === "jade" && <JadeProgress state={jade} signing />}
+          {def.connect === "ledger" && <LedgerProgress step={ledger} signing />}
           <button className="btn primary block" disabled={busy} onClick={sign}>
             {busy ? `Waiting for ${def.name}…` : `Sign with ${def.name}`}
           </button>

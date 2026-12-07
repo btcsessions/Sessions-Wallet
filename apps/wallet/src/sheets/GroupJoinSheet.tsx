@@ -5,9 +5,11 @@ import { Icon } from "../components/Icon";
 import { ScanButton } from "../components/Scanner";
 import { Sheet, useBusy } from "../components/ui";
 import { errorText } from "../format";
+import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
+import { BackupGate } from "./GroupParts";
 
-const short = (npub: string) => `${npub.slice(0, 12)}…${npub.slice(-6)}`;
+const short = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
 
 /** Join someone's group vault with the code (or link, or QR) they gave you. */
 export function GroupJoinSheet({ code: initial }: { code?: string }) {
@@ -15,6 +17,7 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
   const [code, setCode] = useState(initial ?? "");
   const [found, setFound] = useState<GroupJoinFound | null>(null);
   const [name, setName] = useState("");
+  const [gate, setGate] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, run] = useBusy();
@@ -33,19 +36,16 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
   const send = () =>
     run(async () => {
       setError(null);
+      setGate(false);
       try {
         await (await api()).groupJoinSend(code, name);
         setSent(true);
+        void useGroups.getState().load();
       } catch (e) {
         setError(errorText(e));
       }
     });
 
-  const back = (
-    <button className="text-button" onClick={() => (found && !sent ? (setFound(null), setError(null)) : open({ name: "vault" }))}>
-      {found && !sent ? "Back" : "Cancel"}
-    </button>
-  );
   const copyDetails = () =>
     run(async () => {
       const text = await (await api()).groupDiagnostics();
@@ -54,110 +54,114 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
     });
   const errorLine = error && (
     <>
-      <p className="field-error" role="alert" style={{ marginTop: 10, marginBottom: 0 }}>
+      <p className="field-error" role="alert" style={{ margin: "14px 4px 0" }}>
         <Icon name="warn" size={14} /> {error}
       </p>
-      <button className="text-button" style={{ margin: "0 8px 8px" }} disabled={busy} onClick={copyDetails}>
+      <button className="text-button" style={{ margin: "0 0 4px", alignSelf: "flex-start" }} disabled={busy} onClick={copyDetails}>
         Copy details for support
       </button>
     </>
   );
 
-  // Once they let us in, the group shows up: open it.
+  // Once they let us in, the vault gets its card on the home screen; if this
+  // screen is still open, go straight to it.
+  const joined = useGroups((g) => (found ? g.summary.setups.find((s) => !s.creator && s.name === found.name) : undefined));
   useEffect(() => {
-    if (!sent || !found) return;
-    const t = setInterval(async () => {
-      try {
-        const l = await (await api()).groupList();
-        const g = l.vaults.find((v) => !v.creator && v.name === found.name);
-        if (g) open({ name: "group", groupId: g.groupId });
-      } catch {
-        /* keep waiting */
-      }
-    }, 6000);
-    return () => clearInterval(t);
-  }, [sent, found, open]);
+    if (sent && joined) open({ name: "group", groupId: joined.groupId });
+  }, [sent, joined, open]);
+
+  if (gate && found) return <BackupGate title={found.name} onOk={send} onBack={() => setGate(false)} />;
 
   if (sent && found) {
     return (
-      <Sheet title="Request sent" left={<span />}>
-        <div className="hw-hero">
-          <Icon name="people" size={48} />
+      <Sheet title={found.name} left={<span />}>
+        <div className="gv">
+          <div className="gv-hero accent" aria-hidden>
+            <Icon name="clock" size={40} />
+          </div>
+          <h2 className="fr-heading gv-center">Request sent</h2>
+          <p className="gv-sub gv-center">When they approve you, the vault appears on your home screen.</p>
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" onClick={close}>
+              Done
+            </button>
+          </div>
         </div>
-        <p className="notice">
-          You asked to join <strong>{found.name}</strong>. When they let you in, it shows up under Group vaults and you'll add your key.
-        </p>
-        <p className="group-note">Nothing joins without your say: you'll see the invite first.</p>
-        <button className="btn primary block" onClick={close}>
-          Done
-        </button>
       </Sheet>
     );
   }
 
   if (found) {
     return (
-      <Sheet title="Join a vault" left={back}>
-        <div className="group">
-          <div className="cell">
-            <span className="grow">Vault</span>
-            <span className="value">{found.name}</span>
+      <Sheet
+        title="Join a vault"
+        left={
+          <button className="text-button" onClick={() => (setFound(null), setError(null))}>
+            Back
+          </button>
+        }
+      >
+        <div className="gv">
+          <div className="gv-hero accent" aria-hidden>
+            <Icon name="groupVault" size={40} />
           </div>
-          <div className="cell">
-            <span className="grow">Created by</span>
-            <span className="value mono">{short(found.hostNpub)}</span>
-          </div>
-        </div>
-        <p className="group-note" style={{ marginTop: 0 }}>
-          Check with them that this is their vault. They'll see your name and approve you.
-        </p>
-        <p className="group-label">Your name</p>
-        <div className="group">
-          <label className="cell">
-            <span className="visually-hidden">Your name</span>
+          <h2 className="fr-heading gv-center">{found.name}</h2>
+          <p className="gv-sub gv-center">
+            Made by <span className="mono">{short(found.hostNpub)}</span>
+          </p>
+          <label className="gv-field" style={{ marginTop: 28 }}>
+            <span>Your name</span>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="So they know it's you" maxLength={40} />
           </label>
+          {errorLine}
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" disabled={busy || !name.trim()} onClick={() => setGate(true)}>
+              {busy ? "Sending…" : "Ask to join"}
+            </button>
+            <p className="gv-foot-note">They approve you, then you add your key.</p>
+          </div>
         </div>
-        <button className="btn primary block" disabled={busy || !name.trim()} onClick={send}>
-          {busy ? "Sending…" : "Ask to join"}
-        </button>
-        {errorLine}
       </Sheet>
     );
   }
 
   return (
-    <Sheet title="Join a vault" left={back}>
-      <p className="notice">Scan the QR on their phone, or enter the code they sent you.</p>
-      <ScanButton
-        className="btn primary block"
-        label="Scan join QR"
-        title="Scan join QR"
-        hint="Scan the QR on the vault creator's phone."
-        onResult={(r) => {
-          if (r.kind === "text") lookup(r.text);
-          else setError("That QR isn't a join code");
-        }}
-      />
-      <div style={{ height: 12 }} />
-      <div className="group">
-        <label className="cell">
-          <span className="visually-hidden">Join code</span>
-          <input
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="K7QM-2XPA-9TRD"
-            spellCheck={false}
-            autoCapitalize="characters"
-            autoCorrect="off"
-            className="mono"
-          />
+    <Sheet
+      title="Join a vault"
+      left={
+        <button className="text-button" onClick={() => open({ name: "vault" })}>
+          Cancel
+        </button>
+      }
+    >
+      <div className="gv">
+        <h2 className="fr-heading">Scan their code</h2>
+        <p className="gv-sub">It's the QR on the vault creator's phone. Or type the code they sent.</p>
+        <div style={{ height: 20 }} />
+        <ScanButton
+          className="btn primary block"
+          label="Scan join QR"
+          title="Scan join QR"
+          hint="Scan the QR on the vault creator's phone."
+          onResult={(r) => {
+            if (r.kind === "text") lookup(r.text);
+            else setError("That QR isn't a join code");
+          }}
+        />
+        <label className="gv-field" style={{ marginTop: 14 }}>
+          <span>Join code</span>
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="K7QM-2XPA-9TRD" spellCheck={false} autoCapitalize="characters" autoCorrect="off" className="mono" />
         </label>
+        {errorLine}
+        <div className="gv-fill" />
+        <div className="gv-foot">
+          <button className="btn block" disabled={busy || !code.trim()} onClick={() => lookup(code)}>
+            {busy ? "Looking it up…" : "Continue"}
+          </button>
+        </div>
       </div>
-      <button className="btn block" disabled={busy || !code.trim()} onClick={() => lookup(code)}>
-        {busy ? "Looking it up…" : "Continue"}
-      </button>
-      {errorLine}
     </Sheet>
   );
 }
