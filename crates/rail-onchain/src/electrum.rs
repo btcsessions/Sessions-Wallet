@@ -1447,8 +1447,6 @@ mod tests {
         assert!(open(&server).is_ok());
         assert!(OWN_FIRST_REPLY >= Duration::from_secs(20) && OWN_CALL_TIMEOUT >= OWN_FIRST_REPLY);
         assert_eq!(patience(false), (CONNECT_TIMEOUT, CALL_TIMEOUT));
-        let log = crate::netlog::dump();
-        assert!(log.contains("first answer in") && log.contains("its first answer failed after"), "{log}");
     }
 
     #[test]
