@@ -520,17 +520,19 @@ pub async fn sync(state: State<'_, AppState>, full: Option<bool>) -> Result<()> 
 }
 
 #[tauri::command]
-pub async fn activity(state: State<'_, AppState>, limit: usize) -> Result<Vec<Payment>> {
+pub async fn activity(state: State<'_, AppState>, limit: usize) -> Result<Vec<crate::paylabels::Labelled>> {
     let hidden = state.private_ids().await;
     let limit = limit.min(500);
-    if hidden.is_empty() {
-        return wallet(&state).await?.activity(limit).await;
-    }
-    // Private accounts' payments stay out, even while they're open.
-    let mut all = wallet(&state).await?.activity(500).await?;
-    all.retain(|p| !hidden.contains(&p.account));
-    all.truncate(limit);
-    Ok(all)
+    let all = if hidden.is_empty() {
+        wallet(&state).await?.activity(limit).await?
+    } else {
+        // Private accounts' payments stay out, even while they're open.
+        let mut all = wallet(&state).await?.activity(500).await?;
+        all.retain(|p| !hidden.contains(&p.account));
+        all.truncate(limit);
+        all
+    };
+    Ok(crate::paylabels::labelled(&state, all).await)
 }
 
 // --- private accounts (see `hidden`) ------------------------------------------
@@ -867,9 +869,12 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Re
         // Saved in its full form, e.g. "ssl://host:50002".
         Some(Some(s)) => Some(rail_onchain::electrum::ServerUrl::parse(&s)?.to_string()),
     };
-    let server_changed = u.config.esplora_url != esplora_url || u.config.electrum_url != electrum_url;
+    let mut server_changed = u.config.esplora_url != esplora_url;
     u.config.esplora_url = esplora_url;
-    u.config.electrum_url = electrum_url;
+    if u.config.electrum_url != electrum_url {
+        // This device's choice, saved to the list under its host's name.
+        server_changed |= u.config.use_node(electrum_url);
+    }
     let mut key_changed = false;
     if let Some(key) = settings
         .breez_api_key
@@ -1836,12 +1841,57 @@ pub async fn set_label(
         "output" => sessions_core::LabelKind::Output,
         other => return Err(Error::Invalid(format!("Unknown label type: {other}"))),
     };
+    // A payment of an account that isn't on-chain (Spending, ecash): the
+    // label is kept by the app, by the payment's id (see `paylabels`).
+    let by_id = {
+        let guard = state.inner.lock().await;
+        let u = guard.as_ref().ok_or(Error::Locked)?;
+        u.config.accounts.iter().any(|a| {
+            a.id() == &account && matches!(a, AccountSpec::Spending { .. } | AccountSpec::Ecash { .. })
+        })
+    };
+    if by_id {
+        if kind != sessions_core::LabelKind::Tx {
+            return Err(Error::Unsupported("label that on this kind of account".into()));
+        }
+        crate::paylabels::PayLabels::load(state.paths.labels(&account))?.set(&reference, label)?;
+        state.backup.touch();
+        return Ok(());
+    }
     wallet(&state)
         .await?
         .set_label(&account, kind, &reference, label)
         .await?;
     state.backup.touch();
     Ok(())
+}
+
+/// Label the next payment into `account`: typed on the Receive screen
+/// beside a request that isn't an on-chain address (those label the
+/// address itself). Only this device ever sees it; nothing is added to the
+/// request. `null` or empty clears the one waiting. `amount_sat`: the
+/// amount the request asks for, if it names one.
+#[tauri::command]
+pub async fn label_next(
+    state: State<'_, AppState>,
+    account: AccountId,
+    label: Option<String>,
+    amount_sat: Option<u64>,
+) -> Result<()> {
+    {
+        let guard = state.inner.lock().await;
+        let u = guard.as_ref().ok_or(Error::Locked)?;
+        if !u.config.accounts.iter().any(|a| a.id() == &account) {
+            return Err(Error::Invalid("That account isn't in this wallet".into()));
+        }
+    }
+    crate::paylabels::wait_for(
+        &state.paths.pending_labels(),
+        &account,
+        label,
+        amount_sat,
+        crate::backup::now_secs(),
+    )
 }
 
 /// Freeze (never spend automatically) or unfreeze an on-chain coin.

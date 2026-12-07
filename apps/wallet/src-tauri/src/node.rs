@@ -35,60 +35,55 @@ pub struct ConnectionTest {
     pub error: Option<String>,
 }
 
-/// Try an Electrum server (as typed in Settings) without saving it.
+/// Try an Electrum server (as typed or pasted in Settings) without saving
+/// it. Every sensible reading of the address is tried at the same time
+/// (see `Typed::candidates`); `url` in the answer is the one that worked.
 #[tauri::command]
 pub async fn test_connection(app: AppHandle, url: String) -> Result<ConnectionTest> {
-    let first = ServerUrl::parse(&url)?;
-    if first.is_local() && !local_network(&app, true).await {
-        return Ok(ConnectionTest {
-            ok: false,
-            url: None,
-            height: None,
-            encrypted: false,
-            millis: 0,
-            error: Some(NEEDS_LOCAL_NETWORK.into()),
-        });
+    let typed = ServerUrl::typed(&url)?;
+    let failed = |error: String| ConnectionTest {
+        ok: false,
+        url: None,
+        height: None,
+        encrypted: false,
+        millis: 0,
+        error: Some(error),
+    };
+    if typed.server.is_local() && !local_network(&app, true).await {
+        return Ok(failed(NEEDS_LOCAL_NETWORK.into()));
     }
-    // A scheme (or Electrum's :s / :t) says which transport; otherwise the
-    // other one is worth a try too.
-    let t = url.trim();
-    let explicit = t.contains("://") || t.ends_with(":s") || t.ends_with(":t");
-    let mut tries = vec![first.clone()];
-    // On your own network, try both whatever was typed: it's the same box.
-    if !explicit || first.is_local() {
-        tries.push(first.other_transport());
-    }
-    tokio::task::spawn_blocking(move || {
-        let mut first_error = None;
-        for server in tries {
-            let started = std::time::Instant::now();
-            match electrum::probe(&server) {
-                Ok(height) => {
-                    return ConnectionTest {
-                        ok: true,
-                        url: Some(server.to_string()),
-                        height: Some(height),
-                        encrypted: server.tls,
-                        millis: started.elapsed().as_millis() as u64,
-                        error: None,
-                    }
-                }
-                Err(e) => {
-                    first_error.get_or_insert_with(|| electrum::explain(&server, &e));
-                }
-            }
-        }
-        ConnectionTest {
-            ok: false,
-            url: None,
-            height: None,
-            encrypted: false,
-            millis: 0,
-            error: first_error,
-        }
+    let tries = typed.candidates();
+    rail_onchain::netlog::note(format!(
+        "test: trying {}",
+        tries.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(", ")
+    ));
+    let found = tokio::task::spawn_blocking(move || electrum::probe_first(&tries))
+        .await
+        .map_err(|e| Error::Network(e.to_string()))?;
+    Ok(match found {
+        Ok(f) => ConnectionTest {
+            ok: true,
+            url: Some(f.server.to_string()),
+            height: Some(f.height),
+            encrypted: f.server.tls,
+            millis: f.millis,
+            error: None,
+        },
+        Err(e) => failed(e),
     })
-    .await
-    .map_err(|e| Error::Network(e.to_string()))
+}
+
+/// How connecting to the node has gone lately, for support: the app's
+/// version, then `rail_onchain::netlog`. Server addresses and timings only.
+#[tauri::command]
+pub async fn node_log(app: AppHandle) -> Result<String> {
+    let log = rail_onchain::netlog::dump();
+    Ok(format!(
+        "Sessions Wallet {} ({})\n{}",
+        app.package_info().version,
+        std::env::consts::OS,
+        if log.is_empty() { "No connection attempts yet.".to_string() } else { log }
+    ))
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +93,8 @@ pub struct ChainStatus {
     pub custom: bool,
     /// What's being used: your server, or "public servers".
     pub server: String,
+    /// The name your server is saved under, if any.
+    pub name: Option<String>,
     pub connected: bool,
     pub height: Option<usize>,
     pub error: Option<String>,
@@ -120,6 +117,13 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
         guard.as_ref().ok_or(Error::Locked)?.config.clone()
     };
     let custom = config.electrum_url.is_some() || config.esplora_url.is_some();
+    let name = config.electrum_url.as_ref().and_then(|url| {
+        config
+            .nodes
+            .iter()
+            .find(|n| &n.url == url)
+            .map(|n| n.name.clone())
+    });
     match config.chain_server()? {
         ChainServer::Electrum(servers) => {
             let label = match (custom, servers.first()) {
@@ -128,6 +132,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
             };
             if custom && servers.iter().any(|s| s.is_local()) && !local_network(&app, false).await {
                 return Ok(ChainStatus {
+                    name: name.clone(),
                     custom,
                     server: label,
                     connected: false,
@@ -143,6 +148,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
                 .map_err(|e| Error::Network(e.to_string()))?;
             Ok(match r {
                 Ok(h) => ChainStatus {
+                    name: name.clone(),
                     custom,
                     server: label,
                     connected: true,
@@ -151,6 +157,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
                     needs_permission: false,
                 },
                 Err(e) => ChainStatus {
+                    name: name.clone(),
                     needs_permission: false,
                     custom,
                     server: label,
@@ -178,6 +185,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
             .await;
             Ok(match r.map(|t| t.trim().parse::<usize>().ok()) {
                 Ok(Some(h)) => ChainStatus {
+                    name: name.clone(),
                     custom,
                     server: url,
                     connected: true,
@@ -186,6 +194,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
                     needs_permission: false,
                 },
                 Ok(None) => ChainStatus {
+                    name: name.clone(),
                     custom,
                     server: url.clone(),
                     connected: false,
@@ -194,6 +203,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
                     needs_permission: false,
                 },
                 Err(e) => ChainStatus {
+                    name: name.clone(),
                     custom,
                     server: url.clone(),
                     connected: false,
@@ -204,4 +214,97 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
             })
         }
     }
+}
+
+/// The saved nodes, and the one this device uses.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeList {
+    pub saved: Vec<crate::config::SavedNode>,
+    /// The address in use here; `None`: the public servers.
+    pub current: Option<String>,
+}
+
+impl NodeList {
+    fn of(config: &crate::config::Config) -> Self {
+        NodeList {
+            saved: config.nodes.clone(),
+            current: config.electrum_url.clone(),
+        }
+    }
+}
+
+/// A node's name: trimmed, at most 32 characters; blank means its host.
+fn node_name(name: &str, url: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Ok(crate::config::node_host(url));
+    }
+    crate::config::check_name(name)
+}
+
+/// Save the config, and when the server in use changed, reopen every
+/// account on it (as saving settings does).
+async fn apply_nodes(
+    state: &AppState,
+    mut guard: tokio::sync::MutexGuard<'_, Option<crate::state::Unlocked>>,
+    server_changed: bool,
+) -> Result<NodeList> {
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    state.save_config(&u.config)?;
+    let list = NodeList::of(&u.config);
+    if server_changed {
+        let seed = guard.take().map(|u| u.seed).ok_or(Error::Locked)?;
+        drop(guard);
+        state.unlock_with(seed).await?;
+    } else {
+        drop(guard);
+    }
+    state.backup.touch();
+    Ok(list)
+}
+
+#[tauri::command]
+pub async fn nodes(state: State<'_, AppState>) -> Result<NodeList> {
+    let guard = state.inner.lock().await;
+    Ok(NodeList::of(&guard.as_ref().ok_or(Error::Locked)?.config))
+}
+
+/// Save a node under a name (or rename one already saved). `url` is in
+/// any form the address box takes; it's kept in full. With `select`, this
+/// device starts using it.
+#[tauri::command]
+pub async fn save_node(state: State<'_, AppState>, url: String, name: String, select: bool) -> Result<NodeList> {
+    let url = ServerUrl::parse(&url)?.to_string();
+    let name = node_name(&name, &url)?;
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    u.config.save_node(&url, &name);
+    let changed = select && u.config.use_node(Some(url));
+    apply_nodes(&state, guard, changed).await
+}
+
+/// Use a saved node on this device, or the public servers (`null`).
+#[tauri::command]
+pub async fn use_node(state: State<'_, AppState>, url: Option<String>) -> Result<NodeList> {
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    if let Some(url) = &url {
+        if !u.config.nodes.iter().any(|n| &n.url == url) {
+            return Err(Error::Invalid("That node isn't saved any more".into()));
+        }
+    }
+    let changed = u.config.use_node(url);
+    apply_nodes(&state, guard, changed).await
+}
+
+/// Remove a saved node, on every linked device. A device using it goes
+/// back to the public servers: this one now, the others when they hear.
+#[tauri::command]
+pub async fn forget_node(state: State<'_, AppState>, url: String) -> Result<NodeList> {
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    let changed = u.config.electrum_url.as_deref() == Some(url.as_str()) && u.config.use_node(None);
+    u.config.nodes.retain(|n| n.url != url);
+    apply_nodes(&state, guard, changed).await
 }

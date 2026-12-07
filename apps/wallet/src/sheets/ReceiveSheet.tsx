@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AccountInfo, Arrival, LightningAddress, Method, ReceiveQuote, ReceiveTarget } from "../api/types";
 import { AccountPicker } from "../components/Dropdown";
@@ -53,6 +53,7 @@ const EXPLAIN: Partial<Record<Method, string>> = {
 };
 
 export function ReceiveSheet({ account: initial }: { account?: string }) {
+  const [labelText, setLabelText] = useState("");
   const { accounts, activity, open, notify, layout } = useWallet();
   const verified = useWallet((s) => s.synced.verified);
   const [skipVerify, setSkipVerify] = useState(false);
@@ -355,7 +356,17 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
             )}
           </div>
           {account?.custody.type === "hardware" && method === "bitcoinAddress" && <VerifyOnDevice account={account} request={target.request} />}
-          {advanced && account?.rail === "onchain" && method === "bitcoinAddress" && <AddressLabel account={account.id} request={target.request} />}
+          {account && (
+            <ReceiveLabel
+              account={account.id}
+              landing={hubId ?? (swap ? spendingId : undefined) ?? account.id}
+              request={target.request}
+              amountSat={target.amountSat ?? null}
+              byAddress={account.rail === "onchain" && method === "bitcoinAddress" && !swap && !hubId}
+              text={labelText}
+              onText={setLabelText}
+            />
+          )}
           <p className="group-note" style={{ margin: "0 0 8px", textAlign: "center" }}>
             {hubId
               ? `Paid to your ecash mint (${hub?.name}), then moved to ${account?.name} automatically, less a few sats of fees. If the wallet is closed, it moves the next time you open it.`
@@ -452,28 +463,70 @@ function SwapTerms({
   );
 }
 
-/** Advanced: name the address before sharing it; the label follows the coins it receives. */
-function AddressLabel({ account, request }: { account: string; request: string }) {
+/**
+ * An optional label for what's about to arrive, in any account: only the
+ * user sees it, and nothing is added to the request. For an on-chain
+ * address it names the address (the label follows the coins it receives);
+ * for anything else it waits for the next payment into the account. The
+ * text is the sheet's, so it stays when the request is made again (a new
+ * amount) and is saved against the new one.
+ */
+function ReceiveLabel({
+  account,
+  landing,
+  request,
+  amountSat,
+  byAddress,
+  text,
+  onText,
+}: {
+  account: string;
+  /** Where the payment first arrives (Spending or the mint, when it comes through one). */
+  landing: string;
+  request: string;
+  amountSat: number | null;
+  byAddress: boolean;
+  text: string;
+  onText: (v: string) => void;
+}) {
   const notify = useWallet((s) => s.notify);
-  const [label, setLabel] = useState("");
-  const [saved, setSaved] = useState("");
-  const address = request.replace(/^bitcoin:/i, "").split("?")[0];
-  const save = async () => {
-    const v = label.trim();
-    if (v === saved) return;
+  // What was last saved, and for which request.
+  const saved = useRef({ key: "", label: "" });
+  const key = `${account}|${request}`;
+  const save = async (quiet = false) => {
+    const v = text.trim();
+    if (saved.current.key === key && saved.current.label === v) return;
+    if (!v && saved.current.key !== key) return;
     try {
-      await (await api()).setLabel(account, "address", address, v || null);
-      setSaved(v);
-      if (v) notify("ok", "Label saved");
+      const a = await api();
+      if (byAddress) await a.setLabel(account, "address", request.replace(/^bitcoin:/i, "").split("?")[0], v || null);
+      else await a.labelNext(landing, v || null, amountSat);
+      saved.current = { key, label: v };
+      if (v && !quiet) notify("ok", "Label saved");
     } catch (e) {
       notify("error", errorText(e));
     }
   };
+  // A new request while a label is typed: it belongs to the new one.
+  useEffect(() => {
+    if (text.trim()) void save(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return (
     <div className="group">
-      <label className="cell">
-        <span className="grow">Label</span>
-        <input value={label} placeholder="Who's paying? Only you see this" maxLength={80} style={{ textAlign: "right" }} onChange={(e) => setLabel(e.target.value)} onBlur={() => void save()} onKeyDown={(e) => e.key === "Enter" && void save()} />
+      <label className="cell label-cell">
+        <Icon name="edit" size={17} />
+        <span className="visually-hidden">Label, optional</span>
+        <input
+          className="grow"
+          value={text}
+          placeholder="Label (optional): who's paying?"
+          maxLength={80}
+          enterKeyHint="done"
+          onChange={(e) => onText(e.target.value)}
+          onBlur={() => void save()}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
       </label>
     </div>
   );

@@ -5,6 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
+import type { NodeList } from "./types";
 import type { HodlOffer, HodlTrade, HodlTrader, HodlView } from "./types";
 import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
@@ -316,6 +317,8 @@ const mockElectrumDefaults = [
   "ssl://electrum2.bluewallet.io:443",
   "ssl://electrum.acinq.co:50002",
 ];
+let mockNodes: NodeList = { saved: [], current: null };
+
 let mockSettings: Settings = {
   esploraUrl: null,
   electrumUrl: null,
@@ -874,9 +877,19 @@ export const mockApi: WalletApi = {
   },
   async setLabel(account, kind, reference, label) {
     mockBackupSoon();
+    if (kind === "tx") {
+      const p = activity.find((x) => x.id === reference || x.account === account && x.id === reference);
+      const onchain = accounts.find((x) => x.id === account)?.rail === "onchain";
+      if (p && onchain) p.description = label;
+      else if (p) p.label = label;
+      return;
+    }
     if (kind !== "output") return;
     const u = mockUtxos.get(account)?.find((x) => x.outpoint === reference);
     if (u) u.label = label;
+  },
+  async labelNext() {
+    await sleep(100);
   },
   async setFrozen(account, outpoint, frozen) {
     mockBackupSoon();
@@ -1619,6 +1632,7 @@ export const mockApi: WalletApi = {
   },
   async testConnection(url) {
     await sleep(700);
+    if (/slow/i.test(url)) return { ok: false, encrypted: false, millis: 0, error: "umbrel.local is there, but took too long to answer. A home node can be slow while it's busy or still syncing: give it a moment and try again." };
     const t = url.trim();
     if (!t) throw "That Electrum server address is empty";
     if (/umbrel/i.test(t)) {
@@ -1631,7 +1645,37 @@ export const mockApi: WalletApi = {
     return true;
   },
   async chainStatus() {
-    return { custom: false, server: "public servers", connected: true, height: 921345 };
+    const n = mockNodes.saved.find((x) => x.id === mockNodes.current);
+    return n
+      ? { custom: true, server: n.id, name: n.name, connected: true, height: 921345 }
+      : { custom: false, server: "public servers", connected: true, height: 921345 };
+  },
+  async nodes() {
+    return structuredClone(mockNodes);
+  },
+  async saveNode(url, name, select) {
+    await sleep(300);
+    const t = url.trim();
+    const id = t.includes("://") ? t : `tcp://${t}`;
+    const label = name.trim() || id.replace(/^\w+:\/\//, "").replace(/:\d+$/, "");
+    const had = mockNodes.saved.find((n) => n.id === id);
+    if (had) had.name = label;
+    else mockNodes.saved.push({ id, name: label });
+    if (select) mockNodes.current = id;
+    return structuredClone(mockNodes);
+  },
+  async useNode(url) {
+    await sleep(400);
+    mockNodes.current = url;
+    return structuredClone(mockNodes);
+  },
+  async forgetNode(url) {
+    mockNodes.saved = mockNodes.saved.filter((n) => n.id !== url);
+    if (mockNodes.current === url) mockNodes.current = null;
+    return structuredClone(mockNodes);
+  },
+  async nodeLog() {
+    return "Sessions Wallet (preview)\n12:00:00 test: trying tcp://umbrel.local:50001\n12:00:00 umbrel.local: found at 192.168.1.20 (12 ms)";
   },
   async privatePayPrepare(input, amountSat, from, hub) {
     await sleep(700);

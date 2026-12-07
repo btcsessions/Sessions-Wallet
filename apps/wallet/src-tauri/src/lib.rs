@@ -29,6 +29,7 @@ mod node;
 mod nostr_id;
 mod nwc;
 mod passkey;
+mod paylabels;
 mod spend;
 mod state;
 mod vault;
@@ -304,6 +305,7 @@ pub fn run() {
             commands::confirm_quote,
             commands::list_utxos,
             commands::set_label,
+            commands::label_next,
             commands::set_frozen,
             commands::backup_status,
             commands::backup_now,
@@ -362,6 +364,11 @@ pub fn run() {
             commands::remove_linked_device,
             commands::sync_now,
             node::test_connection,
+            node::node_log,
+            node::nodes,
+            node::save_node,
+            node::use_node,
+            node::forget_node,
             node::chain_status,
             node::allow_local_network,
             private::private_pay_prepare,

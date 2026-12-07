@@ -62,6 +62,11 @@ impl Paths {
     pub fn labels(&self, id: &AccountId) -> PathBuf {
         self.onchain(id).with_extension("labels.json")
     }
+    /// Labels typed on the Receive screen that are waiting for their
+    /// payment (see `paylabels`). This device's own.
+    pub fn pending_labels(&self) -> PathBuf {
+        self.root.join("pending-labels.json")
+    }
     fn spark(&self, id: &AccountId) -> PathBuf {
         self.root.join("spark").join(&id.0)
     }

@@ -92,10 +92,25 @@ export interface ConnectionTest {
   error?: string | null;
 }
 
+/** A node saved under a name. `id` is its address in full (tcp://umbrel.local:50001). */
+export interface SavedNode {
+  id: string;
+  name: string;
+}
+
+/** The saved nodes (shared with linked devices) and the one this device uses. */
+export interface NodeList {
+  saved: SavedNode[];
+  /** null: the public servers. */
+  current: string | null;
+}
+
 export interface ChainStatus {
   /** Your own server, not the public defaults. */
   custom: boolean;
   server: string;
+  /** The name your server is saved under. */
+  name?: string | null;
   connected: boolean;
   height?: number | null;
   error?: string | null;
@@ -161,6 +176,8 @@ export interface Payment {
   timestamp: number;
   description?: string | null;
   token?: string | null;
+  /** The user's own label (accounts that aren't on-chain; on-chain ones keep it in `description`). */
+  label?: string | null;
 }
 
 export interface Execution {

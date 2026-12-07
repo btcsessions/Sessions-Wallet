@@ -493,6 +493,15 @@ pub async fn gather(state: &AppState) -> Result<Value> {
     if let Some(o) = cfg.as_object_mut() {
         // Personal API key: not part of the backup.
         o.remove("breezApiKey");
+        // Which node is in use is each device's own choice: the backup
+        // names one for all (see `Config::shared_node`), and the saved
+        // list travels among `layouts` (see `NODES`).
+        o.insert(
+            "electrumUrl".into(),
+            serde_json::to_value(config.node_for_backup()).unwrap_or(Value::Null),
+        );
+        o.remove("sharedNode");
+        o.remove("nodes");
         // When this device last tested the backup: local, and testing must
         // not count as a change to back up.
         if let Some(b) = o.get_mut("backup").and_then(Value::as_object_mut) {
@@ -834,6 +843,24 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
     }
     // Local only.
     restored.breez_api_key = u.config.breez_api_key.clone();
+    // The node. The backup names one; this device keeps the one it's on,
+    // unless it's a restored wallet reading its backup for the first time,
+    // which starts where the backup says (as every restore did before
+    // 0.1.78).
+    let first_restore = state.backup.lock().saved.restore_pending;
+    restored.shared_node = Some(crate::config::SharedNode {
+        url: restored.electrum_url.clone(),
+    });
+    if !first_restore {
+        restored.electrum_url = u.config.electrum_url.clone();
+    }
+    // The saved nodes; a snapshot from a version without them leaves ours.
+    restored.nodes = snap
+        .data
+        .pointer(&format!("/layouts/{NODES}/saved"))
+        .and_then(|l| serde_json::from_value(l.clone()).ok())
+        .unwrap_or_else(|| u.config.nodes.clone());
+    restored.tidy_nodes();
     // What this device knows adds to what the backup says.
     let (local, saved) = (&u.config.backup, &restored.backup);
     restored.backup = BackupFlags {
@@ -930,6 +957,8 @@ pub const DEVICE_KIND: &str = if cfg!(any(target_os = "android", target_os = "io
 };
 /// Where the saved gift cards sit among `layouts` (not a kind of device).
 const SPEND: &str = "spend";
+/// Where the saved, named nodes sit among `layouts` (not a kind of device).
+const NODES: &str = "nodes";
 /// How often to look for the other devices' changes, once linked.
 const PULL_LINKED: Duration = Duration::from_secs(2 * 60);
 /// … and when this is the only device (picks up a new link).
@@ -1018,6 +1047,11 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     // backup without it, and the two would trade uploads forever.
     if let Some(cards) = crate::spend::cards_for_backup(&state.paths) {
         layouts.insert(SPEND.into(), serde_json::json!({ "cards": cards }));
+    }
+    // The saved nodes, for the same reason. A device that has none of its
+    // own to say passes along what the others saved.
+    if !config.nodes.is_empty() || layouts.contains_key(NODES) {
+        layouts.insert(NODES.into(), serde_json::json!({ "saved": config.nodes }));
     }
     let mut devices = from_base("devices");
     let today = now_secs() / 86_400 * 86_400;
@@ -1592,6 +1626,83 @@ mod tests {
         // The label is back on the reopened account.
         let restored = std::fs::read_to_string(b.paths.labels(&savings)).unwrap();
         assert!(restored.contains("rent") && restored.contains(TXID));
+    }
+
+    /// From 0.1.78 each device uses the node it picked, while the nodes
+    /// saved under a name are shared. A restored wallet starts on the node
+    /// the backup names (as before). Nothing about a device's own choice
+    /// goes into the backup, or two devices on different nodes would trade
+    /// uploads forever.
+    #[tokio::test]
+    async fn each_device_keeps_its_node_and_saved_nodes_travel() {
+        const HOME: &str = "tcp://umbrelhome.local:50001";
+        const AWAY: &str = "tcp://100.118.162.66:50001";
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let node = |s: &AppState| {
+            let s = s.inner.try_lock().unwrap();
+            let c = &s.as_ref().unwrap().config;
+            (c.electrum_url.clone(), c.nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>())
+        };
+
+        // The phone saves its Umbrel under a name and uses it.
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        {
+            let mut g = a.inner.lock().await;
+            let u = g.as_mut().unwrap();
+            u.config.save_node(HOME, "Home Umbrel");
+            assert!(u.config.use_node(Some(HOME.into())));
+            a.save_config(&u.config).unwrap();
+        }
+        let from_a = gather(&a).await.unwrap();
+        assert_eq!(from_a["config"]["electrumUrl"], HOME);
+        assert!(from_a["config"].get("nodes").is_none() && from_a["config"].get("sharedNode").is_none());
+        assert_eq!(from_a["layouts"]["nodes"]["saved"], serde_json::json!([{ "id": HOME, "name": "Home Umbrel" }]));
+
+        // A restored wallet starts where the backup says, with the list.
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true)
+            .await
+            .unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        assert_eq!(node(&b), (Some(HOME.to_string()), vec!["Home Umbrel".to_string()]));
+
+        // The computer saves a second node and goes back to the public servers.
+        {
+            let mut g = b.inner.lock().await;
+            let u = g.as_mut().unwrap();
+            u.config.save_node(AWAY, "Umbrel away from home");
+            assert!(u.config.use_node(None));
+            b.save_config(&u.config).unwrap();
+        }
+        let from_b = gather(&b).await.unwrap();
+        assert_eq!(from_b["config"]["electrumUrl"], Value::Null);
+        assert_eq!(from_b["layouts"]["nodes"]["saved"].as_array().unwrap().len(), 2);
+
+        // The phone hears of it: the new node is in its list, and it stays
+        // on its own. What it would upload names the same node as the
+        // computer's upload, so neither has anything to send back.
+        a.backup.set_base(&from_a);
+        let merged = sessions_backup::merge::merge(Some(&from_a), &gather(&a).await.unwrap(), &from_b);
+        apply(&a, &snap_of(merged, 2)).await.unwrap();
+        assert_eq!(
+            node(&a),
+            (Some(HOME.to_string()), vec!["Home Umbrel".to_string(), "Umbrel away from home".to_string()])
+        );
+        let again = gather(&a).await.unwrap();
+        assert_eq!(again["config"]["electrumUrl"], from_b["config"]["electrumUrl"]);
+        assert_eq!(again["layouts"]["nodes"], from_b["layouts"]["nodes"]);
+
+        // A linked device on an older version passes the list along
+        // untouched (it copies `layouts` whole); a snapshot without the
+        // list at all leaves this device's list alone.
+        let mut old = from_b.clone();
+        old["layouts"].as_object_mut().unwrap().remove("nodes");
+        apply(&a, &snap_of(old, 3)).await.unwrap();
+        assert_eq!(node(&a).1.len(), 2);
+        assert_eq!(node(&a).0.as_deref(), Some(HOME));
     }
 
     /// A gone device comes off the list here, and the removal travels with

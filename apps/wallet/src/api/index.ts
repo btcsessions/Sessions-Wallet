@@ -7,6 +7,7 @@ import type {
   PrivateQuote,
   LedgerState,
   ConnectionTest,
+  NodeList,
   ChainStatus,
   SyncDirection,
   AccountInfo,
@@ -189,6 +190,8 @@ export interface WalletApi {
   listUtxos(account: string): Promise<Utxo[]>;
   /** Label an address, transaction or coin; null removes it. */
   setLabel(account: string, kind: LabelKind, reference: string, label: string | null): Promise<void>;
+  /** Label the next payment into an account (typed beside a request that isn't an on-chain address). Only this device sees it; null clears it. */
+  labelNext(account: string, label: string | null, amountSat: number | null): Promise<void>;
   /** Frozen coins are never picked automatically. */
   setFrozen(account: string, outpoint: string, frozen: boolean): Promise<void>;
   /** Rename (label) an account. */
@@ -388,6 +391,16 @@ export interface WalletApi {
   testConnection(url: string): Promise<ConnectionTest>;
   /** Can the wallet reach its chain server right now? */
   chainStatus(): Promise<ChainStatus>;
+  /** The saved nodes and the one this device uses. */
+  nodes(): Promise<NodeList>;
+  /** Save a node under a name, or rename a saved one. `url` in any form the address box takes. `select`: use it on this device. */
+  saveNode(url: string, name: string, select: boolean): Promise<NodeList>;
+  /** Use a saved node on this device; null for the public servers. */
+  useNode(url: string | null): Promise<NodeList>;
+  /** Remove a saved node (on every linked device). */
+  forgetNode(url: string): Promise<NodeList>;
+  /** How connecting to the node went lately, for support: addresses and timings only. */
+  nodeLog(): Promise<string>;
   /** Android 17+: ask to reach the home network ("Nearby devices"). */
   allowLocalNetwork(): Promise<boolean>;
   /** Private Lightning (Advanced): price paying `input` from `from` through the ecash account `hub`. */

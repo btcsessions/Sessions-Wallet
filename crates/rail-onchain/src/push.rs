@@ -139,6 +139,16 @@ impl PushConn {
     pub async fn open(
         server: &ServerUrl,
     ) -> Result<(PushConn, mpsc::UnboundedReceiver<Notification>), String> {
+        Self::open_with(server, server.is_local()).await
+    }
+
+    /// [`PushConn::open`]; `patient` gives your own node longer for its
+    /// first answer (see `electrum::OWN_FIRST_REPLY`).
+    pub async fn open_with(
+        server: &ServerUrl,
+        patient: bool,
+    ) -> Result<(PushConn, mpsc::UnboundedReceiver<Notification>), String> {
+        let (first_reply, _) = crate::electrum::patience(patient);
         let io = tokio::time::timeout(CONNECT_TIMEOUT, connect_stream(server))
             .await
             .map_err(|_| "timed out connecting".to_string())?
@@ -155,7 +165,7 @@ impl PushConn {
             reader,
         };
         tokio::time::timeout(
-            CONNECT_TIMEOUT,
+            first_reply,
             conn.call(
                 "server.version",
                 json!([
@@ -177,7 +187,8 @@ impl PushConn {
         let mut last = String::from("no servers");
         for index in servers.order().collect::<Vec<_>>() {
             let server = &servers.list()[index];
-            match Self::open(server).await {
+            let patient = server.is_local() || servers.list().len() == 1;
+            match Self::open_with(server, patient).await {
                 Ok(c) => {
                     servers.worked(index);
                     return Ok(c);

@@ -97,8 +97,13 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
 
   const txid = details?.txid ?? (TXID.test(p.id) ? p.id : null);
   const amount = p.direction === "outgoing" ? p.amountSat + p.feeSat : p.amountSat;
+  // On-chain accounts keep the label as the payment's description; the
+  // others have a description of their own (an invoice's memo) and a label.
+  const onchain = account?.rail === "onchain";
+  const label = (onchain ? p.description : p.label) ?? "";
+  const labelRef = onchain ? txid : p.id;
   const title =
-    p.description ||
+    (onchain ? null : p.description) ||
     (p.direction === "incoming" ? `Received via ${METHOD_LABEL[p.method]}` : p.direction === "internal" ? "Transfer between accounts" : `Sent via ${METHOD_LABEL[p.method]}`);
   const pending = p.status === "pending";
   const status = p.status === "failed" ? "Failed" : pending ? "Waiting for confirmation" : details && details.confirmations > 0 ? `Confirmed · ${details.confirmations.toLocaleString()} confirmation${details.confirmations === 1 ? "" : "s"}` : "Complete";
@@ -148,6 +153,8 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
         </span>
       </div>
 
+      {account && labelRef && <TxLabel key={labelRef} account={account.id} txid={labelRef} initial={label} />}
+
       <div className="group">
         <Row label="What" value={title} />
         <Row label="Account" value={account?.name ?? p.account} />
@@ -176,8 +183,6 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
           </button>
         </>
       )}
-
-      {advanced && account?.rail === "onchain" && txid && <TxLabel account={account.id} txid={txid} initial={p.description ?? ""} />}
 
       {pending && details && (details.canSpeedUp || details.canCancel) && (
         <div style={{ display: "grid", gap: 10, gridTemplateColumns: details.canSpeedUp && details.canCancel ? "1fr 1fr" : "1fr" }}>
@@ -214,16 +219,21 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Advanced: label the transaction; its change and coins inherit it. */
+/**
+ * A label for the payment, in any account: only the user sees it. On an
+ * on-chain account the transaction's change and coins inherit it.
+ */
 function TxLabel({ account, txid, initial }: { account: string; txid: string; initial: string }) {
   const { notify, refresh } = useWallet();
   const [label, setLabel] = useState(initial);
+  const [saved, setSaved] = useState(initial.trim());
   const save = async () => {
     const v = label.trim();
-    if (v === initial.trim()) return;
+    if (v === saved) return;
     try {
       await (await api()).setLabel(account, "tx", txid, v || null);
-      notify("ok", "Label saved");
+      setSaved(v);
+      notify("ok", v ? "Label saved" : "Label removed");
       void refresh();
     } catch (e) {
       notify("error", errorText(e));
@@ -231,9 +241,34 @@ function TxLabel({ account, txid, initial }: { account: string; txid: string; in
   };
   return (
     <div className="group">
-      <label className="cell">
-        <span className="grow">Label</span>
-        <input value={label} placeholder="Only you see this" maxLength={80} style={{ textAlign: "right" }} onChange={(e) => setLabel(e.target.value)} onBlur={() => void save()} onKeyDown={(e) => e.key === "Enter" && void save()} />
+      <label className="cell label-cell">
+        <Icon name="edit" size={17} />
+        <span className="visually-hidden">Label</span>
+        <input
+          className="grow"
+          value={label}
+          placeholder="Add a label"
+          maxLength={80}
+          enterKeyHint="done"
+          onChange={(e) => setLabel(e.target.value)}
+          onBlur={() => void save()}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+        />
+        {label && (
+          <button className="icon-button" aria-label="Clear label" onMouseDown={(e) => e.preventDefault()} onClick={() => (setLabel(""), void (async () => {
+            if (!saved) return;
+            try {
+              await (await api()).setLabel(account, "tx", txid, null);
+              setSaved("");
+              notify("ok", "Label removed");
+              void refresh();
+            } catch (e) {
+              notify("error", errorText(e));
+            }
+          })())}>
+            <Icon name="close" size={15} />
+          </button>
+        )}
       </label>
     </div>
   );

@@ -10,6 +10,7 @@ export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: str
   const open = useWallet((s) => s.open);
   const account = accounts.find((a) => a.id === p.account);
   const title =
+    p.label ||
     p.description ||
     (plain
       ? p.direction === "incoming"

@@ -61,6 +61,13 @@ pub const MAINNET_SERVERS: &[&str] = &[
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 /// Per call: no answer within this long and the connection is dropped.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Your own node's first answer (handshake and `server.version`). A home
+/// node on a small computer can take many seconds when it's busy, and
+/// there's no other server to move on to, so giving up early only turns a
+/// slow answer into "can't connect".
+pub const OWN_FIRST_REPLY: Duration = Duration::from_secs(30);
+/// Per call on your own node (see [`OWN_FIRST_REPLY`]).
+pub const OWN_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 /// Tries per call (each on a fresh connection after a failure).
 const ATTEMPTS: usize = 3;
 /// Failed calls in a row on one server before moving to the next.
@@ -99,20 +106,93 @@ impl std::fmt::Display for ServerUrl {
     }
 }
 
+/// An address as someone typed or pasted it (see [`ServerUrl::typed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    /// The best reading of it.
+    pub server: ServerUrl,
+    /// It said which transport (`ssl://`, `tcp://`, or Electrum's `:s`/`:t`).
+    pub explicit: bool,
+    /// It named a port.
+    pub port_given: bool,
+}
+
+impl Typed {
+    /// Servers worth trying for this address, best guess first, at most
+    /// four. An address that says its transport, off your own network, is
+    /// tried only as written.
+    pub fn candidates(&self) -> Vec<ServerUrl> {
+        let first = self.server.clone();
+        let local = first.is_local();
+        let mut out = vec![first.clone()];
+        if self.explicit && !local {
+            return out;
+        }
+        // The same port the other way: on your own network it's the same
+        // box, and without a scheme the first reading was a guess.
+        out.push(first.other_transport());
+        if !self.explicit {
+            // The standard ports, for an address copied from a browser
+            // (`http://umbrel.local`, or an app's own page and port).
+            let standard = [
+                ServerUrl { host: first.host.clone(), port: 50001, tls: false },
+                ServerUrl { host: first.host.clone(), port: 50002, tls: true },
+            ];
+            let standard = if local { standard } else { [standard[1].clone(), standard[0].clone()] };
+            for s in standard {
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        out.truncate(4);
+        out
+    }
+}
+
+/// Clean up a pasted address: spaces, a web scheme, a path, a trailing
+/// dot or comma. Returns the scheme (lowercase, if any) and the rest.
+fn tidy(s: &str) -> (Option<String>, String) {
+    let s = s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | ',' | ';'));
+    let (scheme, rest) = match s.split_once("://") {
+        Some((scheme, rest)) => (Some(scheme.trim().to_ascii_lowercase()), rest),
+        None => (None, s),
+    };
+    // Anything after the host and port (a path, a query) isn't ours.
+    let rest = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // "host 50001" and "host, 50001" mean host:50001.
+    let parts: Vec<&str> = rest.split(|c: char| c.is_whitespace() || c == ',').filter(|p| !p.is_empty()).collect();
+    let rest = match parts.as_slice() {
+        [host, port] if port.parse::<u16>().is_ok() && !host.ends_with(':') => format!("{host}:{port}"),
+        _ => parts.concat(),
+    };
+    let rest = rest.trim_end_matches(['.', ',', ';', ':']).to_string();
+    (scheme, rest)
+}
+
 impl ServerUrl {
     /// Accepts `ssl://host:port`, `tcp://host:port`, `host:port` (TLS),
     /// Electrum's own `host:port:s` / `host:port:t`, and a bare host
     /// (TLS on 50002). IPv6 hosts go in brackets. Onion addresses are
-    /// refused for now (no Tor yet).
+    /// refused for now (no Tor yet). Also what people paste from a
+    /// browser: `http://host`, `https://host:port/path`, stray spaces.
     pub fn parse(s: &str) -> Result<Self> {
+        Self::typed(s).map(|t| t.server)
+    }
+
+    /// [`ServerUrl::parse`], with how much of it was spelled out.
+    pub fn typed(s: &str) -> Result<Typed> {
         let bad = |why: &str| Error::Invalid(format!("That Electrum server address {why}"));
-        let s = s.trim().trim_end_matches('/');
-        if s.is_empty() {
+        let (scheme, rest) = tidy(s);
+        if rest.is_empty() {
             return Err(bad("is empty"));
         }
-        let (scheme, rest) = match s.split_once("://") {
-            Some((scheme, rest)) => (Some(scheme.to_ascii_lowercase()), rest),
-            None => (None, s),
+        // A web scheme says nothing about Electrum's transport: `http` is
+        // read as no scheme at all, `https` as a wish for encryption.
+        let (scheme, wants_tls) = match scheme.as_deref() {
+            Some("http" | "ws" | "electrum") => (None, false),
+            Some("https" | "wss") => (None, true),
+            other => (other.map(String::from), false),
         };
         let mut tls = match scheme.as_deref() {
             None | Some("ssl") | Some("tls") => true,
@@ -120,15 +200,17 @@ impl ServerUrl {
             Some(_) => return Err(bad("should start with ssl:// or tcp://")),
         };
         // Electrum's "host:port:s" / "host:port:t" (only without a scheme).
-        let mut rest = rest.to_string();
+        let mut rest = rest;
+        let mut suffix = None;
         if scheme.is_none() {
-            for (suffix, t) in [(":s", true), (":t", false)] {
-                if let Some(r) = rest.strip_suffix(suffix) {
+            for (end, t) in [(":s", true), (":t", false)] {
+                if let Some(r) = rest.strip_suffix(end) {
                     if r.rsplit_once(':')
                         .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
                     {
                         rest = r.to_string();
                         tls = t;
+                        suffix = Some(t);
                     }
                 }
             }
@@ -147,10 +229,12 @@ impl ServerUrl {
                 None => (rest.clone(), None),
             }
         };
-        let host = host.trim().to_ascii_lowercase();
-        if scheme.is_none() && !s.ends_with(":s") && port.is_none() && is_local_host(&host) {
+        let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+        let guessing = scheme.is_none() && suffix != Some(true) && !wants_tls;
+        if guessing && port.is_none() && is_local_host(&host) {
             tls = false;
         }
+        let port_given = port.is_some();
         let port = match port {
             Some(p) => p.parse::<u16>().map_err(|_| bad("has an invalid port"))?,
             None if tls => 50002,
@@ -160,7 +244,7 @@ impl ServerUrl {
         // is plain TCP, as Umbrel and Start9 show it; so is port 50001 (and
         // testnet's 60001) anywhere. Electrum's ":s" still asks for SSL.
         let local = is_local_host(&host);
-        if scheme.is_none() && !s.ends_with(":s") && (local || matches!(port, 50001 | 60001)) {
+        if guessing && (local || matches!(port, 50001 | 60001)) {
             tls = false;
         }
         if port == 0 {
@@ -178,7 +262,11 @@ impl ServerUrl {
                 "Onion (Tor) Electrum servers aren't supported yet".into(),
             ));
         }
-        Ok(ServerUrl { host, port, tls })
+        Ok(Typed {
+            server: ServerUrl { host, port, tls },
+            explicit: scheme.is_some() || suffix.is_some(),
+            port_given,
+        })
     }
 
     /// On your own network (see [`is_local_host`]).
@@ -443,6 +531,12 @@ fn tcp_connect(server: &ServerUrl, timeout: Duration) -> std::io::Result<TcpStre
         }
     }
     ipv4_first(&mut addrs);
+    crate::netlog::note(format!(
+        "{}: found at {} ({} ms)",
+        server.host,
+        addrs.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", "),
+        (timeout - left()).as_millis()
+    ));
     let mut tried: Vec<SocketAddr> = Vec::new();
     let mut last = timed_out("couldn't connect in time");
     let mut asked_mdns = false;
@@ -455,9 +549,14 @@ fn tcp_connect(server: &ServerUrl, timeout: Duration) -> std::io::Result<TcpStre
             tried.push(addr);
             // Leave time for the other addresses on your own network.
             let budget = if mdns_name { budget.min(Duration::from_secs(3)) } else { budget };
+            let dialled = Instant::now();
             match TcpStream::connect_timeout(&addr, budget) {
-                Ok(s) => return Ok(s),
+                Ok(s) => {
+                    crate::netlog::note(format!("{addr}: connected in {} ms", dialled.elapsed().as_millis()));
+                    return Ok(s);
+                }
                 Err(e) => {
+                    crate::netlog::note(format!("{addr}: no connection after {} ms: {e}", dialled.elapsed().as_millis()));
                     last = std::io::Error::new(e.kind(), format!("{e} (connecting to {addr})"));
                 }
             }
@@ -483,15 +582,43 @@ pub struct Opened {
     pub socket: TcpStream,
 }
 
-/// Open a connection to `server` and agree on the protocol version.
+/// Open a connection to `server` and agree on the protocol version. A
+/// server on your own network gets longer to answer (see [`open_with`]).
 pub fn open(server: &ServerUrl) -> std::result::Result<Opened, EError> {
-    let tcp = tcp_connect(server, CONNECT_TIMEOUT)?;
+    open_with(server, server.is_local())
+}
+
+/// How long `server` gets for its first answer, and for each call after.
+pub fn patience(patient: bool) -> (Duration, Duration) {
+    if patient {
+        (OWN_FIRST_REPLY, OWN_CALL_TIMEOUT)
+    } else {
+        (CONNECT_TIMEOUT, CALL_TIMEOUT)
+    }
+}
+
+/// [`open`], saying whether to be `patient`: your own node (on your
+/// network, or the only server there is) gets [`OWN_FIRST_REPLY`] for its
+/// first answer instead of [`CONNECT_TIMEOUT`]. Reaching it at all (TCP)
+/// is quick either way.
+pub fn open_with(server: &ServerUrl, patient: bool) -> std::result::Result<Opened, EError> {
+    let (first_reply, call) = patience(patient);
+    open_within(server, first_reply, call)
+}
+
+fn open_within(server: &ServerUrl, first_reply: Duration, call: Duration) -> std::result::Result<Opened, EError> {
+    let noted = |what: &str, started: Instant, e: &dyn std::fmt::Display| {
+        crate::netlog::note(format!("{server}: {what} failed after {} ms: {e}", started.elapsed().as_millis()));
+    };
+    let started = Instant::now();
+    let tcp = tcp_connect(server, CONNECT_TIMEOUT).inspect_err(|e| noted("reaching it", started, e))?;
     tcp.set_nodelay(true)?;
-    // The handshake and `server.version` have to fit the connect budget too.
-    tcp.set_read_timeout(Some(CONNECT_TIMEOUT))?;
-    tcp.set_write_timeout(Some(CONNECT_TIMEOUT))?;
+    // The handshake and `server.version` each get this long.
+    tcp.set_read_timeout(Some(first_reply))?;
+    tcp.set_write_timeout(Some(first_reply))?;
     let socket = tcp.try_clone()?;
     let stream = if server.tls {
+        let shake = Instant::now();
         let name = rustls::pki_types::ServerName::try_from(server.host.clone())
             .map_err(|e| EError::InvalidDNSNameError(e.to_string()))?;
         let conn = rustls::ClientConnection::new(tls_config(), name)
@@ -499,26 +626,126 @@ pub fn open(server: &ServerUrl) -> std::result::Result<Opened, EError> {
         let mut tls = rustls::StreamOwned::new(conn, tcp);
         // Handshake now, so a bad certificate is a connect error.
         while tls.conn.is_handshaking() {
-            tls.conn.complete_io(&mut tls.sock)?;
+            tls.conn
+                .complete_io(&mut tls.sock)
+                .inspect_err(|e| noted("the encrypted handshake", shake, e))?;
         }
+        crate::netlog::note(format!("{server}: encrypted in {} ms", shake.elapsed().as_millis()));
         Stream::Tls(Box::new(tls))
     } else {
         Stream::Plain(tcp)
     };
     let client = RawClient::from(stream);
-    client.protocol_version()?;
-    socket.set_read_timeout(Some(CALL_TIMEOUT))?;
-    socket.set_write_timeout(Some(CALL_TIMEOUT))?;
+    let asked = Instant::now();
+    client
+        .protocol_version()
+        .inspect_err(|e| noted("its first answer", asked, e))?;
+    crate::netlog::note(format!("{server}: first answer in {} ms", asked.elapsed().as_millis()));
+    socket.set_read_timeout(Some(call))?;
+    socket.set_write_timeout(Some(call))?;
     Ok(Opened { client, socket })
 }
 
 /// Connect to `server` on its own (not the shared pool) and read the chain
-/// tip: the "Test connection" check. Returns the block height.
+/// tip: the "Test connection" check. Returns the block height. Patient:
+/// someone typed this address and is waiting to hear about it.
 pub fn probe(server: &ServerUrl) -> std::result::Result<usize, EError> {
-    let opened = open(server)?;
-    let tip = opened.client.block_headers_subscribe()?;
+    let opened = open_with(server, true)?;
+    let asked = Instant::now();
+    let tip = opened.client.block_headers_subscribe().inspect_err(|e| {
+        crate::netlog::note(format!("{server}: no block height after {} ms: {e}", asked.elapsed().as_millis()));
+    })?;
+    crate::netlog::note(format!("{server}: block {} in {} ms", tip.height, asked.elapsed().as_millis()));
     let _ = opened.socket.shutdown(std::net::Shutdown::Both);
     Ok(tip.height)
+}
+
+/// A server that passed [`probe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub server: ServerUrl,
+    pub height: usize,
+    pub millis: u64,
+}
+
+/// Once one server has answered, how long a better guess still gets.
+const BETTER_GUESS_GRACE: Duration = Duration::from_secs(2);
+
+/// [`probe`] every one of `servers` at the same time (they are different
+/// readings of one typed address, best first) and return the best that
+/// answers. A wrong reading can sit silent for a long while, so the answer
+/// doesn't wait for it: after the first success, earlier (better) readings
+/// get [`BETTER_GUESS_GRACE`] more. When none answers, the error is the
+/// best reading's, in plain words.
+pub fn probe_first(servers: &[ServerUrl]) -> std::result::Result<Found, String> {
+    type Outcome = std::result::Result<Found, String>;
+    let (tx, rx) = std::sync::mpsc::channel::<(usize, Outcome)>();
+    for (i, server) in servers.iter().cloned().enumerate() {
+        let tx = tx.clone();
+        let run = move || {
+            let started = Instant::now();
+            let r = probe(&server)
+                .map(|height| Found {
+                    server: server.clone(),
+                    height,
+                    millis: started.elapsed().as_millis() as u64,
+                })
+                .map_err(|e| explain(&server, &e));
+            let _ = tx.send((i, r));
+        };
+        if std::thread::Builder::new().name("electrum-probe".into()).spawn(run).is_err() {
+            return Err("Couldn't start the connection test".into());
+        }
+    }
+    drop(tx);
+    let mut done: Vec<Option<Outcome>> = vec![None; servers.len()];
+    let mut grace_ends: Option<Instant> = None;
+    let best = |done: &[Option<Outcome>]| done.iter().flatten().find_map(|r| r.clone().ok());
+    loop {
+        // The best reading so far, with every better one already failed?
+        let first_ok = done.iter().position(|r| matches!(r, Some(Ok(_))));
+        if let Some(i) = first_ok {
+            if done[..i].iter().all(Option::is_some) {
+                break;
+            }
+        }
+        let wait = match grace_ends {
+            Some(end) => end.saturating_duration_since(Instant::now()),
+            None => OWN_FIRST_REPLY + OWN_CALL_TIMEOUT + CONNECT_TIMEOUT,
+        };
+        match rx.recv_timeout(wait) {
+            Ok((i, r)) => {
+                if r.is_ok() && grace_ends.is_none() {
+                    grace_ends = Some(Instant::now() + BETTER_GUESS_GRACE);
+                }
+                done[i] = Some(r);
+            }
+            Err(_) => break, // grace over, or everything has reported
+        }
+    }
+    match best(&done) {
+        Some(found) => {
+            crate::netlog::note(format!("test: using {} (block {}, {} ms)", found.server, found.height, found.millis));
+            Ok(found)
+        }
+        None => Err(done
+            .into_iter()
+            .flatten()
+            .find_map(|r| r.err())
+            .unwrap_or_else(|| "No answer from that server. Check the address and try again.".into())),
+    }
+}
+
+/// The connection gave no answer in time (as opposed to refusing, or not
+/// being there). On Linux and Android a read that times out is reported as
+/// "try again" (error 11), on macOS as error 35, on Windows as "timed out".
+pub fn timed_out_waiting(e: &EError) -> bool {
+    let kind = match e {
+        EError::IOError(io) => Some(io.kind()),
+        EError::SharedIOError(io) => Some(io.kind()),
+        _ => None,
+    };
+    matches!(kind, Some(std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
 }
 
 /// What went wrong connecting to `server`, in plain words.
@@ -527,6 +754,14 @@ pub fn explain(server: &ServerUrl, e: &EError) -> String {
     let port = server.port;
     let text = e.to_string();
     let lower = text.to_ascii_lowercase();
+    if timed_out_waiting(e) && !lower.contains("connecting to") && !lower.contains("connect in time") {
+        // It picked up, then went quiet.
+        return if server.is_local() {
+            format!("{host} is there, but took too long to answer. A home node can be slow while it's busy or still syncing: give it a moment and try again.")
+        } else {
+            format!("{host}:{port} is there, but took too long to answer. Try again in a moment.")
+        };
+    }
     if lower.contains("lookup") || lower.contains("look up") || lower.contains("resolve") || lower.contains("name or service") || lower.contains("nodename") {
         if host.ends_with(".local") {
             format!("Couldn't find {host} on this network. Check the name and that you're on the same Wi-Fi, or use its IP address (like 192.168.1.20).")
@@ -619,7 +854,9 @@ impl Conn {
         for index in self.servers.order() {
             let server = &self.servers.list[index];
             let started = Instant::now();
-            match open(server) {
+            // The only server there is (your own node): wait for it.
+            let patient = server.is_local() || self.servers.list.len() == 1;
+            match open_with(server, patient) {
                 Ok(o) => {
                     tracing::info!(
                         "connected to Electrum server {server} in {} ms",
@@ -1164,6 +1401,132 @@ mod tests {
         assert!(explain(&closed, &e).contains("nothing answered"), "{}", explain(&closed, &e));
     }
 
+    /// A server that answers each request only after `delay`.
+    fn slow_server(delay: Duration) -> ServerUrl {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for sock in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut w = sock.try_clone().unwrap();
+                    for line in BufReader::new(sock).lines().map_while(|l| l.ok()) {
+                        let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                        std::thread::sleep(delay);
+                        let result = match req["method"].as_str().unwrap() {
+                            "server.version" => serde_json::json!(["Slow 1.0", "1.4"]),
+                            _ => serde_json::json!({"height": 7, "hex": crate::push::tests::GENESIS_HEADER}),
+                        };
+                        let resp = serde_json::json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+                        if w.write_all(format!("{resp}\n").as_bytes()).is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        ServerUrl { host: "127.0.0.1".into(), port, tls: false }
+    }
+
+    /// Ben's Umbrel (2026-12-07): the node answered, but slower than the
+    /// six seconds it was given, and the wallet said "Couldn't connect …
+    /// Try again (os error 11)".
+    #[test]
+    fn a_slow_node_is_waited_for_and_a_timeout_is_explained() {
+        let server = slow_server(Duration::from_millis(400));
+        // Not enough time: the error is a timeout, said in plain words.
+        let e = open_within(&server, Duration::from_millis(100), Duration::from_millis(100))
+            .map(|_| ())
+            .unwrap_err();
+        assert!(timed_out_waiting(&e), "{e}");
+        let said = explain(&server, &e);
+        assert!(said.contains("took too long to answer"), "{said}");
+        assert!(!said.contains("os error"), "{said}");
+        // The test button, and a node on your own network, wait for it.
+        assert_eq!(probe(&server).unwrap(), 7);
+        assert!(open(&server).is_ok());
+        assert!(OWN_FIRST_REPLY >= Duration::from_secs(20) && OWN_CALL_TIMEOUT >= OWN_FIRST_REPLY);
+        assert_eq!(patience(false), (CONNECT_TIMEOUT, CALL_TIMEOUT));
+        let log = crate::netlog::dump();
+        assert!(log.contains("first answer in") && log.contains("its first answer failed after"), "{log}");
+    }
+
+    #[test]
+    fn the_test_finds_the_reading_that_answers() {
+        let good = slow_server(Duration::from_millis(50));
+        let nothing = ServerUrl { host: "127.0.0.1".into(), port: 1, tls: false };
+        // The best reading fails, a later one answers.
+        let found = probe_first(&[nothing.clone(), good.other_transport(), good.clone()]).unwrap();
+        assert_eq!((found.server, found.height), (good.clone(), 7));
+        // A slower, better reading wins over a quicker, worse one.
+        let slower = slow_server(Duration::from_millis(250));
+        let found = probe_first(&[slower.clone(), good.clone()]).unwrap();
+        assert_eq!(found.server, slower);
+        // Nothing answers: the best reading's error, in words.
+        let e = probe_first(&[nothing.clone(), good.other_transport()]).unwrap_err();
+        assert!(e.contains("nothing answered on port 1"), "{e}");
+        assert!(probe_first(&[]).is_err());
+    }
+
+    #[test]
+    fn reads_what_people_paste() {
+        let tcp = |h: &str, p| ServerUrl { host: h.into(), port: p, tls: false };
+        let ssl = |h: &str, p| ServerUrl { host: h.into(), port: p, tls: true };
+        // From Ben's screenshots: all of these are his node on port 50001.
+        for s in [
+            "192.168.50.163:50001",
+            "http://192.168.50.163:50001",
+            "http://192.168.50.163:50001/",
+            "tcp://192.168.50.163:50001",
+            " 192.168.50.163 : 50001 ",
+            "192.168.50.163 50001",
+            "192.168.50.163",
+            "http://192.168.50.163",
+            "HTTP://192.168.50.163/",
+        ] {
+            assert_eq!(url(s), tcp("192.168.50.163", 50001), "{s}");
+        }
+        assert_eq!(url("http://100.118.162.66"), tcp("100.118.162.66", 50001));
+        assert_eq!(url("http://UmbrelHome.local:50001/"), tcp("umbrelhome.local", 50001));
+        assert_eq!(url("umbrelhome.local."), tcp("umbrelhome.local", 50001));
+        assert_eq!(url("\"umbrelhome.local:50001\","), tcp("umbrelhome.local", 50001));
+        assert_eq!(url("https://node.example.com"), ssl("node.example.com", 50002));
+        assert_eq!(url("https://node.example.com:50002/electrum?x=1"), ssl("node.example.com", 50002));
+        assert_eq!(url("https://umbrel.local:50002"), ssl("umbrel.local", 50002));
+        assert_eq!(url("http://node.example.com:50002"), ssl("node.example.com", 50002));
+        // Still refused.
+        for s in ["", "http://", "ftp://example.com", "abc.onion:50001", "host:notaport"] {
+            assert!(ServerUrl::parse(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn lists_the_servers_worth_trying() {
+        let t = |s: &str| ServerUrl::typed(s).unwrap().candidates().iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        // On your own network: both ways, whatever was typed.
+        assert_eq!(t("tcp://192.168.1.5:50001"), ["tcp://192.168.1.5:50001", "ssl://192.168.1.5:50001"]);
+        assert_eq!(
+            t("umbrel.local:50001"),
+            ["tcp://umbrel.local:50001", "ssl://umbrel.local:50001", "ssl://umbrel.local:50002"]
+        );
+        // A page copied from the browser (Umbrel's Electrs app): the
+        // standard ports are tried as well.
+        assert_eq!(
+            t("http://umbrel.local:3006/"),
+            ["tcp://umbrel.local:3006", "ssl://umbrel.local:3006", "tcp://umbrel.local:50001", "ssl://umbrel.local:50002"]
+        );
+        assert_eq!(t("http://umbrel.local")[0], "tcp://umbrel.local:50001");
+        // Elsewhere, an address that says how is tried only as written.
+        assert_eq!(t("ssl://electrum.example.com:50002"), ["ssl://electrum.example.com:50002"]);
+        assert_eq!(t("electrum.example.com:50002:s"), ["ssl://electrum.example.com:50002"]);
+        // … and a bare one tries encrypted first.
+        assert_eq!(
+            t("electrum.example.com"),
+            ["ssl://electrum.example.com:50002", "tcp://electrum.example.com:50002", "tcp://electrum.example.com:50001"]
+        );
+        assert!(ServerUrl::typed("a.example.com:1234").unwrap().candidates().len() <= 4);
+    }
+
     #[test]
     fn parses_server_addresses() {
         let ssl = |h: &str, p| ServerUrl {
@@ -1216,12 +1579,11 @@ mod tests {
         for bad in [
             "",
             "   ",
-            "https://example.com:50002",
+            "gopher://example.com:50002",
             "example.com:port",
             "example.com:0",
             "example.com:70000",
             "ssl://user@example.com:50002",
-            "ssl://example.com/path:50002",
             "[2001:db8::1",
         ] {
             assert!(ServerUrl::parse(bad).is_err(), "{bad:?} should be refused");

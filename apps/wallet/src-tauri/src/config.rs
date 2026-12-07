@@ -343,6 +343,43 @@ pub struct Config {
     /// The wallet's Nostr identity for group vaults (see `nostr_id`).
     #[serde(default)]
     pub nostr: crate::nostr_id::NostrSettings,
+    /// Nodes saved under a name, to pick from (Settings › Connection).
+    /// Shared by linked devices, but not through the backup's `config`
+    /// (see `backup::NODES`). Which one is in use is `electrum_url`, and
+    /// that is each device's own choice.
+    #[serde(default)]
+    pub nodes: Vec<SavedNode>,
+    /// Local: what the backup says about the node (its `electrumUrl`),
+    /// which is where a restored wallet starts and what linked devices on
+    /// older versions follow. `None`: the same as `electrum_url` (nothing
+    /// has differed yet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_node: Option<SharedNode>,
+}
+
+/// A node saved under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedNode {
+    /// Its address in full (`tcp://umbrel.local:50001`). Named `id` so
+    /// linked devices merge the list entry by entry.
+    #[serde(rename = "id")]
+    pub url: String,
+    pub name: String,
+}
+
+/// See [`Config::shared_node`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedNode {
+    pub url: Option<String>,
+}
+
+/// A name for a node nobody has named: its host (`umbrel.local`).
+pub fn node_host(url: &str) -> String {
+    match rail_onchain::electrum::ServerUrl::parse(url) {
+        Ok(s) => s.host,
+        Err(_) => url.to_string(),
+    }
 }
 
 /// Where the wallet's seed came from.
@@ -427,6 +464,8 @@ impl Config {
             prefs: serde_json::Value::Null,
             nwc: Vec::new(),
             nostr: Default::default(),
+            nodes: Vec::new(),
+            shared_node: None,
         }
     }
 
@@ -527,7 +566,58 @@ impl Config {
                 }
             }
         }
+        self.tidy_nodes();
         self
+    }
+
+    /// The node the backup should name (see [`Config::shared_node`]).
+    pub fn node_for_backup(&self) -> Option<String> {
+        match &self.shared_node {
+            Some(shared) => shared.url.clone(),
+            None => self.electrum_url.clone(),
+        }
+    }
+
+    /// Keep the saved nodes in order: one entry per address, every one
+    /// named, and the node in use always among them (so a node set before
+    /// 0.1.78 shows up in the list, under its host's name).
+    pub fn tidy_nodes(&mut self) {
+        let mut seen = std::collections::BTreeSet::new();
+        self.nodes.retain(|n| !n.url.trim().is_empty() && seen.insert(n.url.clone()));
+        for n in &mut self.nodes {
+            if n.name.trim().is_empty() {
+                n.name = node_host(&n.url);
+            }
+        }
+        if let Some(url) = &self.electrum_url {
+            if !seen.contains(url) {
+                self.nodes.push(SavedNode {
+                    name: node_host(url),
+                    url: url.clone(),
+                });
+            }
+        }
+    }
+
+    /// Save `url` under `name` (replacing the name it had).
+    pub fn save_node(&mut self, url: &str, name: &str) {
+        match self.nodes.iter_mut().find(|n| n.url == url) {
+            Some(n) => n.name = name.to_string(),
+            None => self.nodes.push(SavedNode {
+                url: url.to_string(),
+                name: name.to_string(),
+            }),
+        }
+    }
+
+    /// Use `url` on this device (`None`: the public servers). It also
+    /// becomes what the backup names. Returns whether the server changed.
+    pub fn use_node(&mut self, url: Option<String>) -> bool {
+        let changed = self.electrum_url != url;
+        self.shared_node = Some(SharedNode { url: url.clone() });
+        self.electrum_url = url;
+        self.tidy_nodes();
+        changed
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -575,6 +665,42 @@ mod tests {
             account_index,
             payjoin_receive: false,
         }
+    }
+
+    /// A wallet from before 0.1.78 with a node set: the node is still the
+    /// one in use, it's in the saved list under its host's name, and the
+    /// backup names it as before. Nothing for the user to do.
+    #[test]
+    fn a_node_set_before_saved_nodes_carries_over() {
+        let mut old = serde_json::to_value(Config::new(Network::Bitcoin)).unwrap();
+        let o = old.as_object_mut().unwrap();
+        o.remove("nodes");
+        o.remove("sharedNode");
+        o.insert("electrumUrl".into(), "tcp://umbrelhome.local:50001".into());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut c = Config::load(&path).unwrap().unwrap();
+        assert_eq!(c.electrum_url.as_deref(), Some("tcp://umbrelhome.local:50001"));
+        assert_eq!(
+            c.nodes,
+            vec![SavedNode { url: "tcp://umbrelhome.local:50001".into(), name: "umbrelhome.local".into() }]
+        );
+        assert_eq!(c.node_for_backup().as_deref(), Some("tcp://umbrelhome.local:50001"));
+        // Loading again doesn't add it twice, and a rename sticks.
+        c.save_node("tcp://umbrelhome.local:50001", "Home Umbrel");
+        c.save(&path).unwrap();
+        let mut c = Config::load(&path).unwrap().unwrap();
+        assert_eq!(c.nodes.len(), 1);
+        assert_eq!(c.nodes[0].name, "Home Umbrel");
+        // Picking the public servers here changes what the backup names,
+        // and keeps the saved node for later.
+        assert!(c.use_node(None));
+        assert_eq!((c.electrum_url.clone(), c.node_for_backup(), c.nodes.len()), (None, None, 1));
+        assert!(!c.use_node(None));
+        // No node set: nothing invented.
+        let fresh = Config::new(Network::Bitcoin);
+        assert!(fresh.nodes.is_empty() && fresh.node_for_backup().is_none());
     }
 
     #[test]

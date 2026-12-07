@@ -95,7 +95,7 @@ body {
   letter-spacing: -0.022em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overscroll-behavior-y: none;
+  overscroll-behavior: none;
 }
 
 body {
@@ -1173,7 +1173,6 @@ button {
   transform: translateX(-50%);
   background: var(--material);
   backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
   border-radius: 18px;
   padding: 12px 20px;
   font-size: 15px;
@@ -1401,7 +1400,6 @@ button {
   background: rgba(255, 255, 255, 0.18);
   color: #fff;
   backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 
@@ -3269,10 +3267,57 @@ button {
   grid-auto-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 6px var(--gutter) calc(var(--safe-bottom) + 8px);
+  /* Nearly solid, and frosted where the system can: modules scrolling
+     under the bar show as a soft shade, not as legible tiles. The solid
+     part doesn't depend on the blur, which some phones don't draw. */
   background: var(--material);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: color-mix(in srgb, var(--bg) 93%, transparent);
+  backdrop-filter: blur(24px) saturate(140%);
   border-top: 0.5px solid var(--separator);
+}
+
+/* Swiping sideways between the tabs: the new screen slides in from the
+   side it came from. */
+.tab-screen.from-right {
+  animation: tab-from-right 0.2s ease-out;
+}
+
+.tab-screen.from-left {
+  animation: tab-from-left 0.2s ease-out;
+}
+
+@keyframes tab-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+}
+
+@keyframes tab-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-screen.from-right,
+  .tab-screen.from-left {
+    animation: none;
+  }
+}
+
+/* A label box (a payment's, or for what's about to arrive): a pencil,
+   then the text, left-aligned across the row. */
+.label-cell > svg {
+  flex: none;
+  color: var(--electro-ink, var(--accent-ink));
+}
+
+.label-cell input {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
 }
 
 .tab-slot {

@@ -541,7 +541,12 @@ mod tests {
             .unwrap(),
             ChainServer::Electrum(vec![ServerUrl::parse("tcp://umbrel.local:50001").unwrap()])
         );
-        assert!(ChainServer::choose(Network::Bitcoin, Some("https://nope"), None).is_err());
+        assert!(ChainServer::choose(Network::Bitcoin, Some("ftp://nope"), None).is_err());
+        // A web address pasted for the node is read as the node's address.
+        assert_eq!(
+            ChainServer::choose(Network::Bitcoin, Some("http://umbrel.local:50001/"), None).unwrap(),
+            ChainServer::Electrum(vec![ServerUrl::parse("tcp://umbrel.local:50001").unwrap()])
+        );
         // Blank means unset.
         assert!(matches!(
             ChainServer::choose(Network::Bitcoin, Some("  "), None).unwrap(),

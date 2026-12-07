@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { ChainStatus, ConnectionTest, Settings } from "../api/types";
+import type { ChainStatus, ConnectionTest, NodeList, Settings } from "../api/types";
 import { errorText, formatSats } from "../format";
 import { useWallet } from "../state/store";
 import { Icon } from "./Icon";
 import { confirmDialog } from "./Confirm";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 
 /** On your own network (no need to warn about an unencrypted link). */
 export function isLocalHost(url: string): boolean {
@@ -51,7 +52,7 @@ export function ChainWarning() {
   if (!status || status.connected) return null;
   return (
     <p className="notice" role="alert">
-      <strong>{status.custom ? `Can't reach your node (${hostOf(status.server)}).` : "Can't reach the bitcoin network."}</strong>{" "}
+      <strong>{status.custom ? `Can't reach your node (${status.name ?? hostOf(status.server)}).` : "Can't reach the bitcoin network."}</strong>{" "}
       {status.needsPermission ? "The wallet needs permission to use your home network. " : "On-chain balances may be out of date. "}
       {status.needsPermission ? (
         <button className="text-button strong" style={{ padding: 0 }} onClick={() => void allowLocalNetwork()}>
@@ -77,23 +78,36 @@ function hostOf(url: string): string {
   return url.replace(/^\w+:\/\//, "").replace(/:\d+$/, "");
 }
 
-/** Settings › Connection: your own Electrum server, tested before it's saved. */
+/** The dropdown's value for "no node of my own". */
+const PUBLIC = "public";
+
+/**
+ * Settings › Connection: the node this device uses, picked from the nodes
+ * saved under a name (shared with your linked devices), and a form that
+ * adds one. An address is tested before it's saved, in whatever form it
+ * was pasted.
+ */
 export function NodeConnection() {
   const notify = useWallet((s) => s.notify);
   const status = useChainStatus();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [electrum, setElectrum] = useState("");
+  const [list, setList] = useState<NodeList | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
   const [esplora, setEsplora] = useState("");
   const [breezKey, setBreezKey] = useState("");
   const [more, setMore] = useState(false);
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const load = async () => {
-    const s = await (await api()).settings();
+    const a = await api();
+    const [s, l] = await Promise.all([a.settings(), a.nodes()]);
     setSettings(s);
-    setElectrum(displayUrl(s.electrumUrl ?? ""));
+    setList(l);
     setEsplora(s.esploraUrl ?? "");
     if (s.esploraUrl) setMore(true);
   };
@@ -102,15 +116,37 @@ export function NodeConnection() {
     void refreshChainStatus();
   }, []);
 
-  const custom = !!(settings?.electrumUrl || settings?.esploraUrl);
-  const changed = electrum.trim() !== (settings?.electrumUrl ?? "") || esplora.trim() !== (settings?.esploraUrl ?? "") || !!breezKey.trim();
+  const saved = list?.saved ?? [];
+  const current = list?.current ?? null;
+  const nameOf = (url: string) => saved.find((n) => n.id === url)?.name ?? hostOf(displayUrl(url));
+
+  /** After the server in use changed: the wallet reopens its accounts on it. */
+  const settle = async (l: NodeList, said: string) => {
+    setList(l);
+    await refreshChainStatus();
+    await useWallet.getState().refresh();
+    notify("ok", said);
+  };
+
+  const pick = async (value: string) => {
+    const url = value === PUBLIC ? null : value;
+    if (url === current || busy) return;
+    setBusy(true);
+    try {
+      await settle(await (await api()).useNode(url), url ? `Using ${nameOf(url)}` : "Using the public servers");
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runTest = async (): Promise<ConnectionTest | null> => {
-    if (!electrum.trim()) return null;
+    if (!address.trim()) return null;
     setTesting(true);
     setTest(null);
     try {
-      const t = await (await api()).testConnection(electrum.trim());
+      const t = await (await api()).testConnection(address.trim());
       setTest(t);
       return t;
     } catch (e) {
@@ -122,38 +158,94 @@ export function NodeConnection() {
     }
   };
 
-  const save = async (opts: { electrum: string | null; esplora: string | null; force?: boolean }) => {
-    let url = opts.electrum;
-    if (url && !opts.force) {
-      const t = await runTest();
+  const closeForm = () => {
+    setAdding(false);
+    setAddress("");
+    setName("");
+    setTest(null);
+  };
+
+  /** Save the node in the form and start using it. `force`: as typed, though the test failed. */
+  const add = async (force = false) => {
+    let url = address.trim();
+    if (!url) return;
+    if (!force) {
+      const t = test?.ok ? test : await runTest();
       if (!t?.ok) return;
       url = t.url ?? url;
     }
-    setSaving(true);
+    setBusy(true);
     try {
-      await (await api()).saveSettings({ esploraUrl: opts.esplora, electrumUrl: url, hasBreezKey: false, breezApiKey: breezKey.trim() || null });
+      const l = await (await api()).saveNode(url, name.trim(), true);
+      closeForm();
+      await settle(l, `Connected to ${l.saved.find((n) => n.id === l.current)?.name ?? "your node"}`);
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rename = async (url: string, to: string) => {
+    const v = to.trim();
+    if (!v || v === nameOf(url)) return;
+    try {
+      setList(await (await api()).saveNode(url, v, false));
+      await refreshChainStatus();
+    } catch (e) {
+      notify("error", errorText(e));
+    }
+  };
+
+  const forget = async (url: string) => {
+    const inUse = url === current;
+    const ask = `Forget ${nameOf(url)}? It comes off the list on all your linked devices.${inUse ? " This device goes back to the public servers." : ""}`;
+    if (!(await confirmDialog(ask, { ok: "Forget", danger: true }))) return;
+    setBusy(true);
+    try {
+      const l = await (await api()).forgetNode(url);
+      if (inUse) await settle(l, "Using the public servers");
+      else setList(l);
+      if (!l.saved.length) setEditing(false);
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveMore = async () => {
+    setBusy(true);
+    try {
+      await (await api()).saveSettings({ esploraUrl: esplora.trim() || null, hasBreezKey: false, breezApiKey: breezKey.trim() || null });
       setBreezKey("");
       await load();
       await refreshChainStatus();
       await useWallet.getState().refresh();
-      notify("ok", url ? "Connected to your node" : opts.esplora ? "Saved" : "Using the default servers");
+      notify("ok", "Saved");
     } catch (e) {
       notify("error", errorText(e));
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
-  const forget = async () => {
-    const what = hostOf(displayUrl(settings?.electrumUrl ?? settings?.esploraUrl ?? "")) || "your node";
-    if (!(await confirmDialog(`Forget ${what}? The wallet goes back to the public servers, on all your linked devices.`, { ok: "Forget", danger: true }))) return;
-    setElectrum("");
-    setEsplora("");
-    setTest(null);
-    await save({ electrum: null, esplora: null });
+  const copyLog = async () => {
+    try {
+      await navigator.clipboard.writeText(await (await api()).nodeLog());
+      notify("ok", "Connection log copied. It holds server addresses and timings only.");
+    } catch {
+      notify("error", "Couldn't copy the log");
+    }
   };
 
-  const plain = test?.ok && !test.encrypted && !isLocalHost(electrum);
+  const options: DropdownOption<string>[] = [
+    ...saved.map((n) => ({ value: n.id, label: n.name, detail: displayUrl(n.id), color: "var(--green)" })),
+    { value: PUBLIC, label: "Public servers", detail: "The default, with automatic fallback" },
+  ];
+  const plain = test?.ok && !test.encrypted && !isLocalHost(test.url ?? address);
+  const moreChanged = esplora.trim() !== (settings?.esploraUrl ?? "") || !!breezKey.trim();
+  const who = status?.custom ? (status.name ?? hostOf(status.server)) : null;
 
   return (
     <>
@@ -165,7 +257,7 @@ export function NodeConnection() {
             style={{ width: 10, height: 10, borderRadius: 5, flex: "none", background: !status ? "var(--label-3)" : status.connected ? "var(--green)" : "var(--red)" }}
           />
           <span className="grow">
-            {!status ? "Checking…" : status.connected ? (status.custom ? `Connected to ${hostOf(status.server)}` : "Connected to public servers") : status.custom ? `Can't reach ${hostOf(status.server)}` : "Not connected"}
+            {!status ? "Checking…" : status.connected ? (who ? `Connected to ${who}` : "Connected to public servers") : who ? `Can't reach ${who}` : "Not connected"}
             {status?.connected && status.height ? <div className="row-sub num">Block {formatSats(status.height)}</div> : null}
             {status && !status.connected && status.error ? <div className="row-sub">{status.error}</div> : null}
           </span>
@@ -181,69 +273,132 @@ export function NodeConnection() {
         </div>
       </div>
 
-      <p className="group-label">Your node (Electrum server)</p>
+      <p className="group-label">Bitcoin node</p>
       <div className="group">
-        <label className="cell">
-          <span className="visually-hidden">Electrum server address</span>
-          <input
-            style={{ flex: 1 }}
-            value={electrum}
-            onChange={(e) => (setElectrum(e.target.value), setTest(null))}
-            placeholder="umbrel.local:50001"
-            inputMode="url"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            className="mono"
-          />
-          {electrum && (
-            <button className="icon-button" aria-label="Clear" onClick={(e) => (e.preventDefault(), setElectrum(""), setTest(null))}>
-              <Icon name="close" size={16} />
-            </button>
-          )}
-        </label>
-      </div>
-      <p className="group-note" style={{ marginTop: -8 }}>
-        Paste the address from your node's Electrum app (Umbrel: Electrs or Fulcrum › Connect), e.g. umbrel.local:50001 at home, or its IP address. Your phone or computer needs to be on the same network (or a VPN like Tailscale).
-      </p>
-
-      {test && (
-        <p className={test.ok ? "group-note" : "field-error"} role="status" style={{ marginTop: -6 }}>
-          <Icon name={test.ok ? "check" : "warn"} size={14} />{" "}
-          {test.ok
-            ? `Works: block ${formatSats(test.height ?? 0)}, ${test.millis} ms${test.encrypted ? ", encrypted" : isLocalHost(electrum) ? ", on your network" : ""}.`
-            : test.error}
-        </p>
-      )}
-      {plain && (
-        <p className="field-error" role="alert">
-          <Icon name="warn" size={14} /> Not encrypted: anyone between you and this server can see your addresses. Use ssl:// unless it's on a network you trust.
-        </p>
-      )}
-
-      <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
-        <button className="btn" style={{ flex: 1 }} disabled={testing || saving || !electrum.trim()} onClick={() => void runTest()}>
-          {testing ? "Testing…" : "Test connection"}
-        </button>
-        <button className="btn primary" style={{ flex: 1 }} disabled={testing || saving || !changed} onClick={() => void save({ electrum: electrum.trim() || null, esplora: esplora.trim() || null })}>
-          {saving ? "Connecting…" : "Save"}
-        </button>
-      </div>
-      {test && !test.ok && electrum.trim() && (
-        <p style={{ textAlign: "center", margin: "0 0 10px" }}>
-          <button className="text-button" disabled={saving} onClick={() => void save({ electrum: electrum.trim(), esplora: esplora.trim() || null, force: true })}>
-            Save anyway
+        <Dropdown label="Use" value={current ?? PUBLIC} options={options} onChange={(v) => void pick(v)} />
+        {!adding && (
+          <button className="cell" onClick={() => (setAdding(true), setEditing(false))}>
+            <Icon name="plus" size={18} />
+            <span className="grow">Add a node</span>
           </button>
+        )}
+        {!adding && saved.length > 0 && (
+          <button className="cell" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            <Icon name="edit" size={18} />
+            <span className="grow">{editing ? "Done" : "Rename or remove"}</span>
+          </button>
+        )}
+      </div>
+      {!adding && !editing && (
+        <p className="group-note" style={{ marginTop: -8 }}>
+          {current
+            ? "This device uses your node only, with no fallback, so nothing else sees your addresses."
+            : "Without a node of your own, the wallet uses well-known public servers."}{" "}
+          Each device makes its own choice; saved nodes show on all of them.
         </p>
       )}
-      {custom && (
-        <button className="btn block" style={{ marginBottom: 10, color: "var(--red)" }} disabled={saving} onClick={() => void forget()}>
-          Forget {hostOf(displayUrl(settings?.electrumUrl ?? settings?.esploraUrl ?? "")) || "my node"}
-        </button>
+
+      {editing && !adding && (
+        <div className="group">
+          {saved.map((n) => (
+            <div className="cell" key={n.id}>
+              <span className="grow">
+                <input
+                  aria-label={`Name for ${displayUrl(n.id)}`}
+                  defaultValue={n.name}
+                  maxLength={32}
+                  style={{ width: "100%" }}
+                  onBlur={(e) => void rename(n.id, e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                />
+                <div className="row-sub mono">{displayUrl(n.id)}</div>
+              </span>
+              <button className="icon-button" aria-label={`Forget ${n.name}`} disabled={busy} onClick={() => void forget(n.id)}>
+                <Icon name="trash" size={18} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
-      <p className="group-note" style={{ marginTop: 6 }}>
-        {custom ? "Your node is used on all your linked devices, with no fallback, so nothing else sees your addresses." : "Without a node of your own, the wallet uses well-known public servers, with automatic fallback."}
-      </p>
+
+      {adding && (
+        <>
+          <p className="group-label">Add a node</p>
+          <div className="group">
+            <label className="cell">
+              <span className="visually-hidden">Node address</span>
+              <input
+                style={{ flex: 1 }}
+                value={address}
+                onChange={(e) => (setAddress(e.target.value), setTest(null))}
+                onBlur={() => address.trim() && !test && !testing && void runTest()}
+                placeholder="umbrel.local:50001"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                className="mono"
+              />
+              {address && (
+                <button className="icon-button" aria-label="Clear" onClick={(e) => (e.preventDefault(), setAddress(""), setTest(null))}>
+                  <Icon name="close" size={16} />
+                </button>
+              )}
+            </label>
+            <label className="cell">
+              <span className="grow">Name</span>
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home node" maxLength={32} style={{ textAlign: "right" }} />
+            </label>
+          </div>
+          {!test && !testing && (
+            <p className="group-note" style={{ marginTop: -8 }}>
+              Paste the address however your node shows it (Umbrel: Electrs or Fulcrum › Connect). Your device needs to be on the same network as the node, or a VPN like Tailscale.
+            </p>
+          )}
+          {testing && (
+            <p className="group-note" role="status" style={{ marginTop: -8 }}>
+              Looking for your node… a home node can take up to half a minute.
+            </p>
+          )}
+          {test?.ok && (
+            <p className="notice ok" role="status">
+              <strong>Found your node.</strong> <span className="mono">{displayUrl(test.url ?? "")}</span>
+              <br />
+              Block {formatSats(test.height ?? 0)} · {test.millis < 1500 ? `${test.millis} ms` : `${(test.millis / 1000).toFixed(1)} s`}
+              {test.encrypted ? " · encrypted" : isLocalHost(test.url ?? address) ? " · on your network" : ""}
+            </p>
+          )}
+          {test && !test.ok && (
+            <p className="field-error" role="alert" style={{ marginTop: -6 }}>
+              <Icon name="warn" size={14} /> {test.error}
+            </p>
+          )}
+          {plain && (
+            <p className="field-error" role="alert">
+              <Icon name="warn" size={14} /> Not encrypted: anyone between you and this server can see your addresses. Use ssl:// unless it's on a network you trust.
+            </p>
+          )}
+          <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
+            <button className="btn" style={{ flex: 1 }} disabled={testing || busy} onClick={closeForm}>
+              Cancel
+            </button>
+            <button className="btn primary" style={{ flex: 1 }} disabled={testing || busy || !address.trim()} onClick={() => void add()}>
+              {testing ? "Testing…" : busy ? "Connecting…" : "Save and connect"}
+            </button>
+          </div>
+          {test && !test.ok && address.trim() && (
+            <p style={{ textAlign: "center", margin: "0 0 10px" }}>
+              <button className="text-button" disabled={busy || testing} onClick={() => void runTest()}>
+                Try again
+              </button>
+              {" · "}
+              <button className="text-button" disabled={busy} onClick={() => void add(true)}>
+                Save anyway
+              </button>
+            </p>
+          )}
+        </>
+      )}
 
       <p style={{ textAlign: "center", margin: "4px 0 10px" }}>
         <button className="text-button subtle" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -269,8 +424,19 @@ export function NodeConnection() {
                 style={{ textAlign: "right" }}
               />
             </label>
+            <button className="cell" onClick={() => void copyLog()}>
+              <Icon name="copy" size={18} />
+              <span className="grow">Copy connection log</span>
+            </button>
           </div>
-          <p className="group-note">An Esplora server (https://…) is used only when no Electrum server is set.</p>
+          <p className="group-note" style={{ marginTop: -8 }}>
+            An Esplora server (https://…) is used only when no node is chosen. The log helps when a node won't connect.
+          </p>
+          {moreChanged && (
+            <button className="btn primary block" style={{ marginBottom: 10 }} disabled={busy} onClick={() => void saveMore()}>
+              Save
+            </button>
+          )}
         </>
       )}
       <div style={{ height: 12 }} />

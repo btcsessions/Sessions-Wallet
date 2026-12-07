@@ -40,6 +40,7 @@ import { ProposalSheet } from "./sheets/VaultSign";
 import { useWallet } from "./state/store";
 import { useSpend } from "./state/spend";
 import { Spend, SpendTabs } from "./Spend";
+import { TabSwipe } from "./components/TabSwipe";
 import { BitrefillSheet } from "./sheets/BitrefillSheet";
 import { BtcMapSheet, BtcPlaceSheet } from "./sheets/BtcMapSheet";
 import { useBtcMap } from "./state/btcmap";
@@ -168,7 +169,6 @@ export function App() {
   const privateOpen = useWallet((s) => s.privateOpen);
   const hideBalances = useWallet((s) => s.hideBalances);
   const spendOn = useSpend((s) => s.enabled);
-  const spendTab = useSpend((s) => s.tab);
   const tradeOn = useTrade((s) => s.enabled);
   // Phones: the Wallet, Spend and Buy/Sell tabs. Never with private accounts on screen.
   const tabs = (spendOn || tradeOn) && !desktop && !privateOpen;
@@ -313,7 +313,7 @@ export function App() {
             <DesktopShell />
           ) : tabs ? (
             <div className="with-tabs">
-              {spendTab === "spend" && spendOn ? <Spend /> : spendTab === "trade" && tradeOn ? <Trade /> : <Home />}
+              <TabSwipe>{(tab) => (tab === "spend" ? <Spend /> : tab === "trade" ? <Trade /> : <Home />)}</TabSwipe>
               <SpendTabs />
             </div>
           ) : (
