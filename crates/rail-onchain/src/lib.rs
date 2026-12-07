@@ -171,6 +171,12 @@ fn now() -> u64 {
 /// old, reused addresses). Syncs in between are light.
 const WIDE_SYNC_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// Receive addresses watched live beyond the ones this device handed out.
+const WATCH_AHEAD: usize = 2;
+
+/// A refresh the person asked for repeats its full check no sooner than this.
+const FULL_REFRESH_GAP: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// A sync that only asks about what can change between wide syncs: unused
 /// addresses (where new payments land), unconfirmed transactions (waiting to
 /// confirm) and our unspent coins (spent from another device). Far fewer
@@ -1144,18 +1150,46 @@ impl OnchainAccount {
 
     /// Where new payments to this account are expected: up to `max`
     /// receive addresses that were handed out (revealed) but haven't been
-    /// paid yet, oldest first. Reveals nothing new.
+    /// paid yet, oldest first, and then the next [`WATCH_AHEAD`] this device
+    /// hasn't handed out: another device or app sharing the account (a linked
+    /// phone, a vault's other key holders, a hardware wallet's own app) hands
+    /// those out next. Reveals nothing new.
     pub async fn watch_addresses(&self, max: usize) -> Vec<String> {
         let inner = self.inner.lock().await;
         let net = self.network.to_bitcoin();
-        inner
-            .wallet
-            .spk_index()
+        let index = inner.wallet.spk_index();
+        let ahead = WATCH_AHEAD.min(max);
+        let from = index
+            .last_revealed_index(KeychainKind::External)
+            .map_or(0, |i| i + 1);
+        let next = (from..from.saturating_add(ahead as u32))
+            .map(|i| inner.wallet.peek_address(KeychainKind::External, i).address);
+        index
             .unused_keychain_spks(KeychainKind::External)
             .filter_map(|(_, spk)| Address::from_script(&spk, net).ok())
+            .take(max - ahead)
+            .chain(next)
             .map(|a| a.to_string())
-            .take(max)
             .collect()
+    }
+
+    /// The person asked for a refresh: the next sync checks everything,
+    /// including addresses other devices may have handed out, instead of
+    /// waiting for the next routine wide sync. At most once in
+    /// [`FULL_REFRESH_GAP`]. Returns whether it will.
+    pub async fn want_full_refresh(&self) -> bool {
+        let mut inner = self.inner.lock().await;
+        let due = inner.scanned
+            && inner
+                .last_wide_sync
+                .is_none_or(|t| t.elapsed() >= FULL_REFRESH_GAP);
+        if due {
+            inner.last_wide_sync = None;
+            self.net
+                .force_ahead
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        due
     }
 
     /// Whether `address` is one of this account's (revealed) addresses.
@@ -1565,6 +1599,45 @@ mod tests {
         assert_eq!(info.balance.pending_in + info.balance.confirmed, 250_000);
     }
 
+    /// An address this device never handed out is watched live, and a
+    /// requested refresh looks ahead straight away (once per gap).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn watches_ahead_and_refreshes_fully_on_request() {
+        let server = fake_esplora(std::time::Duration::ZERO).await;
+        let dir = tempfile::tempdir().unwrap();
+        let a = hot_on(dir.path(), "shared", 1, &server.url);
+        a.sync().await.unwrap();
+        until_scanned(&a).await;
+
+        let (first, second) = {
+            let inner = a.inner.lock().await;
+            let at = |i| inner.wallet.peek_address(KeychainKind::External, i).address.to_string();
+            (at(0), at(1))
+        };
+        // Nothing handed out here: the next two are watched anyway.
+        assert_eq!(a.watch_addresses(5).await, vec![first.clone(), second.clone()]);
+        assert!(a.owns_address(&first).await);
+
+        // One handed out: it comes first, then the two after it.
+        let shown = a
+            .receive(ReceiveRequest { method: Method::BitcoinAddress, amount_sat: None, description: None })
+            .await
+            .unwrap();
+        let watched = a.watch_addresses(5).await;
+        assert_eq!(watched.len(), 3);
+        assert!(shown.request.contains(&watched[0]), "{} / {watched:?}", shown.request);
+        assert_eq!(a.watch_addresses(1).await.len(), 1);
+
+        // A refresh on request makes the wide sync due and looking ahead.
+        a.inner.lock().await.last_wide_sync = Some(std::time::Instant::now() - FULL_REFRESH_GAP);
+        assert!(a.want_full_refresh().await);
+        assert!(a.net.force_ahead.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(a.inner.lock().await.last_wide_sync.is_none());
+        // Asked again straight after a wide sync: not yet.
+        a.inner.lock().await.last_wide_sync = Some(std::time::Instant::now());
+        assert!(!a.want_full_refresh().await);
+    }
+
     /// A wallet database without the scan marker (the old app saved the
     /// database before the first scan finished) is scanned again.
     #[tokio::test]
@@ -1602,10 +1675,10 @@ mod tests {
             .unwrap();
         assert!(a.inner.lock().await.external_scanned);
         assert_eq!(r.request, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
-        assert_eq!(
-            a.watch_addresses(5).await,
-            vec!["bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu".to_string()]
-        );
+        // The address handed out, then the next two (another device's turn).
+        let watched = a.watch_addresses(5).await;
+        assert_eq!(watched.len(), 1 + WATCH_AHEAD);
+        assert_eq!(watched[0], "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
         assert!(
             a.owns_address("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu")
                 .await

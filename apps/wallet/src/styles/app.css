@@ -7244,7 +7244,7 @@ button.acct-alert.tappable > svg:last-child {
   gap: 10px;
   max-width: 86%;
 }
-.gv-msg .bubble {
+.gv-msg .gv-bubble {
   padding: 10px 14px;
   border-radius: 16px 16px 16px 4px;
   background: var(--card-2);
@@ -7263,7 +7263,7 @@ button.acct-alert.tappable > svg:last-child {
 .gv-msg.me {
   align-self: flex-end;
 }
-.gv-msg.me .bubble {
+.gv-msg.me .gv-bubble {
   border: 0;
   border-radius: 16px 16px 4px 16px;
   background: var(--accent);

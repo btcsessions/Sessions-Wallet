@@ -479,15 +479,22 @@ pub fn prepare_ecash(state: &AppState, a: &rail_ecash::EcashAccount) {
     a.set_slot(state.backup.ecash_slot());
 }
 
+/// `full`: the person tapped refresh, so on-chain accounts check everything
+/// now (see `OnchainAccount::want_full_refresh`).
 #[tauri::command]
-pub async fn sync(state: State<'_, AppState>) -> Result<()> {
-    let ecash: Vec<_> = {
+pub async fn sync(state: State<'_, AppState>, full: Option<bool>) -> Result<()> {
+    let (ecash, onchain): (Vec<_>, Vec<_>) = {
         let guard = state.inner.lock().await;
         guard
             .as_ref()
-            .map(|u| u.ecash.values().cloned().collect())
+            .map(|u| (u.ecash.values().cloned().collect(), u.onchain.values().cloned().collect()))
             .unwrap_or_default()
     };
+    if full.unwrap_or(false) {
+        for a in &onchain {
+            a.want_full_refresh().await;
+        }
+    }
     for a in &ecash {
         prepare_ecash(&state, a);
     }

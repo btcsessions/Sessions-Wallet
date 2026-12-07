@@ -852,6 +852,8 @@ export interface GroupVaultBadge {
   needsMe: number;
   /** Chat messages not read here yet. */
   unread: number;
+  /** Payments the group has sent so far. */
+  sent?: number;
 }
 
 export interface GroupSummary {

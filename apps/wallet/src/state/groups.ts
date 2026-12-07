@@ -52,6 +52,26 @@ interface GroupsState {
 const EMPTY: GroupSummary = { setups: [], vaults: [] };
 let stop: (() => void) | undefined;
 
+/**
+ * What changed since the last look: a payment that newly needs us gets a line on screen (the system
+ * notification only shows while the wallet is in the background), and a payment the group sent reloads balances.
+ */
+function react(before: GroupSummary, now: GroupSummary, first: boolean) {
+  if (first) return;
+  const w = useWallet.getState();
+  let reload = false;
+  for (const v of now.vaults) {
+    const was = before.vaults.find((x) => x.account === v.account);
+    if (!was) continue;
+    if (v.needsMe > was.needsMe) {
+      const name = w.accounts.find((a) => a.id === v.account)?.name ?? "A vault";
+      w.notify("ok", `${name}: a payment needs your signature`);
+    }
+    if ((v.sent ?? 0) > (was.sent ?? 0)) reload = true;
+  }
+  if (reload) void w.refresh();
+}
+
 export const useGroups = create<GroupsState>((set, get) => ({
   summary: EMPTY,
   started: false,
@@ -60,6 +80,7 @@ export const useGroups = create<GroupsState>((set, get) => ({
     set({ started: true });
     const a = await api();
     stop = await a.onGroupChanged((s) => {
+      react(get().summary, s, false);
       set({ summary: s });
       void ensureCards(s);
     });

@@ -31,7 +31,7 @@ export type SheetName =
   | { name: "group"; groupId?: string }
   /** A payment in a group vault: who's signed, sign or decline. */
   | { name: "group-spend"; account: string; id: string }
-  | { name: "group-chat"; groupId: string }
+  | { name: "group-chat"; groupId: string; spend?: string }
   | { name: "group-verify"; groupId: string }
   | { name: "group-leave"; account: string }
   /** Introduce the vault to our hardware wallet, device by device. */
@@ -423,7 +423,7 @@ export const useWallet = create<State>((set, get) => {
       // Show what's already known straight away; the network catches up after.
       void get().refresh();
       try {
-        await (await api()).sync();
+        await (await api()).sync(manual);
         await get().refresh();
       } catch (e) {
         if (manual) get().fail(e);

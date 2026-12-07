@@ -11,7 +11,7 @@ import { Av, toneOf, useError } from "./GroupParts";
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** The vault's conversation, with what happened in the vault (proposed, signed, sent) in between. */
-export function GroupChatSheet({ groupId }: { groupId: string }) {
+export function GroupChatSheet({ groupId, spend }: { groupId: string; spend?: string }) {
   const open = useWallet((s) => s.open);
   const [chat, setChat] = useState<GroupChat | null>(null);
   const [text, setText] = useState("");
@@ -56,7 +56,7 @@ export function GroupChatSheet({ groupId }: { groupId: string }) {
 
   const order = chat?.people.map((p) => p.pubkey) ?? [];
   const tone = (pubkey: string) => toneOf(Math.max(0, order.indexOf(pubkey)));
-  const back = () => (chat?.account ? open({ name: "account", id: chat.account }) : open({ name: "group", groupId }));
+  const back = () => (chat?.account && spend ? open({ name: "group-spend", account: chat.account, id: spend }) : chat?.account ? open({ name: "account", id: chat.account }) : open({ name: "group", groupId }));
   return (
     <Sheet
       title={chat?.name ?? "Chat"}
@@ -89,7 +89,7 @@ export function GroupChatSheet({ groupId }: { groupId: string }) {
               </div>
             ) : m.mine ? (
               <div className="gv-msg me" key={m.id}>
-                <div className="bubble">{m.text}</div>
+                <div className="gv-bubble">{m.text}</div>
               </div>
             ) : (
               <div className="gv-msg" key={m.id}>
@@ -98,7 +98,7 @@ export function GroupChatSheet({ groupId }: { groupId: string }) {
                   <small>
                     {m.name} · {clock(m.at)}
                   </small>
-                  <div className="bubble">{m.text}</div>
+                  <div className="gv-bubble">{m.text}</div>
                 </div>
               </div>
             ),

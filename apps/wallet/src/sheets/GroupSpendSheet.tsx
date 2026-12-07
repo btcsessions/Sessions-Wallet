@@ -138,6 +138,7 @@ export function GroupSpendSheet({ account, id }: { account: string; id: string }
   const { open, refresh, notify } = useWallet();
   const [spend, setSpend] = useState<GroupSpend | null>(null);
   const [missing, setMissing] = useState(false);
+  const groupId = useGroups((g) => g.summary.vaults.find((v) => v.account === account)?.groupId);
   const [device, setDevice] = useState<Signer | null>(null);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
@@ -245,7 +246,7 @@ export function GroupSpendSheet({ account, id }: { account: string; id: string }
   return (
     <Sheet title="Payment" left={back}>
       <div className="gv">
-        <Amount sats={spend.amountSat} sub={[spend.note, spend.mine ? "" : `from ${spend.proposer}`].filter(Boolean).join(" · ") || undefined} />
+        <Amount sats={spend.amountSat} sub={spend.mine ? undefined : `Proposed by ${spend.proposer}`} />
         <Tracker spend={spend} />
         {said.map((s) => (
           <div className="gv-said" key={s.pubkey}>
@@ -254,6 +255,16 @@ export function GroupSpendSheet({ account, id }: { account: string; id: string }
           </div>
         ))}
         <div className="group" style={{ marginTop: 12 }}>
+          {spend.note && (
+            <div className="cell">
+              <span className="muted" style={{ width: 48 }}>
+                For
+              </span>
+              <span className="grow" style={{ overflowWrap: "anywhere" }}>
+                {spend.note}
+              </span>
+            </div>
+          )}
           <div className="cell">
             <span className="muted" style={{ width: 48 }}>
               To
@@ -270,6 +281,15 @@ export function GroupSpendSheet({ account, id }: { account: string; id: string }
               {formatSats(spend.feeSat)} sats
             </span>
           </div>
+          {groupId && (
+            <button className="gv-row" onClick={() => open({ name: "group-chat", groupId, spend: spend.id })}>
+              <span className="ic" aria-hidden>
+                <Icon name="chat" size={18} />
+              </span>
+              <span className="grow">Ask the group</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          )}
         </div>
         <div className="gv-fill" />
         {open_ && (

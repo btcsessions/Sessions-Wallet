@@ -161,6 +161,9 @@ pub(crate) struct Net {
     pub marker: Option<PathBuf>,
     /// Wide syncs so far this session.
     pub wide_rounds: std::sync::atomic::AtomicU32,
+    /// The next wide sync looks ahead whatever its turn (the person asked
+    /// for a refresh).
+    pub force_ahead: AtomicBool,
     /// A background job is queued or running.
     running: AtomicBool,
     /// ... and has its turn on the server (not just queued).
@@ -187,6 +190,7 @@ impl Net {
             chain,
             marker,
             wide_rounds: Default::default(),
+            force_ahead: Default::default(),
             running: AtomicBool::new(false),
             active: AtomicBool::new(false),
             progress: Notify::new(),
@@ -523,7 +527,8 @@ const AHEAD_EVERY: u32 = 3;
 async fn wide_sync(inner: &Mutex<Inner>, net: &Net) -> Result<bool> {
     let before = fingerprint(&inner.lock().await.wallet);
     let round = net.wide_rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let ahead = round.is_multiple_of(AHEAD_EVERY);
+    let forced = net.force_ahead.swap(false, Ordering::SeqCst);
+    let ahead = forced || round.is_multiple_of(AHEAD_EVERY);
     let update = with_retries("wide sync", net.chain.extra_tries(), || async {
         let (request, known) = {
             let i = inner.lock().await;

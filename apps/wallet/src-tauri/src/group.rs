@@ -324,6 +324,16 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
     view(&app, &state, &group_id).await
 }
 
+/// Names for members who have none yet, from the vault's key slots.
+fn fill_names<'a>(names: &mut BTreeMap<String, String>, slots: impl Iterator<Item = (&'a str, &'a str)>) {
+    for (holder, label) in slots {
+        let label = label.trim();
+        if !label.is_empty() && label != "Someone" && !names.contains_key(holder) {
+            names.insert(holder.to_string(), label.chars().take(40).collect());
+        }
+    }
+}
+
 /// Members, names, the join code and the setup state of a group vault.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,6 +393,12 @@ pub(crate) async fn view(app: &AppHandle, state: &AppState, group: &str) -> Resu
     let setup = proposal_id
         .as_deref()
         .and_then(|id| setup::reduce(&msgs, id, network));
+    // Someone who joined later never saw the earlier members say their
+    // names (a group's older messages can't be read by new members). The
+    // proposal, sent once everyone was in, names every key's holder.
+    if let Some(s) = &setup {
+        fill_names(&mut names, s.slots.iter().map(|x| (x.holder.as_str(), x.label.as_str())));
+    }
     let my_slots = setup
         .as_ref()
         .map(|s| {
@@ -1120,6 +1136,8 @@ pub struct VaultBadge {
     pub needs_me: u32,
     /// Chat messages not read here yet.
     pub unread: u32,
+    /// Payments the group has sent (the screen reloads when it grows).
+    pub sent: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -1149,14 +1167,14 @@ pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
             continue;
         }
         if let Some(account) = &v.account {
-            let (needs_me, unread) = crate::group_spend::badges(app, state, v, account).await.unwrap_or((0, 0));
-            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me, unread });
+            let (needs_me, unread, sent) = crate::group_spend::badges(app, state, v, account).await.unwrap_or((0, 0, 0));
+            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me, unread, sent });
             continue;
         }
         let _ = noted("moving the setup along", advance(app, state, &v.group_id).await);
         let Ok(now) = view(app, state, &v.group_id).await else { continue };
         if let Some(account) = &now.vault.account {
-            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me: 0, unread: 0 });
+            out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me: 0, unread: 0, sent: 0 });
             continue;
         }
         let (stage, keys_in, needs_me) = match &now.setup {
@@ -1227,6 +1245,16 @@ pub async fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_joiners_get_names_from_the_key_slots() {
+        let mut names = BTreeMap::from([("b".to_string(), "Spare".to_string())]);
+        fill_names(&mut names, [("a", "Main"), ("b", "Other"), ("c", "Someone"), ("d", " ")].into_iter());
+        assert_eq!(names.get("a").map(String::as_str), Some("Main"));
+        // What a member said about themselves wins.
+        assert_eq!(names.get("b").map(String::as_str), Some("Spare"));
+        assert!(!names.contains_key("c") && !names.contains_key("d"));
+    }
 
     #[test]
     fn a_blank_failure_still_says_something() {

@@ -83,7 +83,7 @@ export const tauriApi: WalletApi = {
   payjoinReceive: (account) => invoke("payjoin_receive", { account }),
   setPayjoinReceive: (account, enabled) => invoke("set_payjoin_receive", { account, enabled }),
   cosignerKey: () => invoke("cosigner_key"),
-  sync: () => invoke("sync"),
+  sync: (full) => invoke("sync", { full: full ?? false }),
   activity: (limit) => invoke("activity", { limit }),
 
   parse: (input) => invoke("parse", { input }),

@@ -250,7 +250,8 @@ export interface WalletApi {
   onJade(cb: (e: JadeEvent) => void): Promise<() => void>;
   /** Our own cosigner key to share when setting up a multisig. */
   cosignerKey(): Promise<string>;
-  sync(): Promise<void>;
+  /** `full`: the person asked, so on-chain accounts check everything now. */
+  sync(full?: boolean): Promise<void>;
   activity(limit: number): Promise<Payment[]>;
 
   parse(input: string): Promise<Parsed>;

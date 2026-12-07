@@ -91,7 +91,7 @@ function ActiveSheet() {
     case "group-spend":
       return <GroupSpendSheet key={sheet.id} account={sheet.account} id={sheet.id} />;
     case "group-chat":
-      return <GroupChatSheet key={sheet.groupId} groupId={sheet.groupId} />;
+      return <GroupChatSheet key={sheet.groupId} groupId={sheet.groupId} spend={sheet.spend} />;
     case "group-verify":
       return <GroupVerifySheet groupId={sheet.groupId} />;
     case "group-leave":

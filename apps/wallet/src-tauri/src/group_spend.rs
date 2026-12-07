@@ -581,7 +581,10 @@ pub async fn group_chat_read(state: State<'_, AppState>, group_id: String) -> Re
 
 /// For the pump: payments waiting on us (announced once each) and unread
 /// chat messages.
-pub(crate) async fn badges(app: &AppHandle, state: &AppState, v: &GroupVault, account: &str) -> Result<(u32, u32)> {
+/// Payments waiting on us, unread chat, and payments sent so far. A payment
+/// someone else just sent is looked up on the chain straight away, so this
+/// device shows it without waiting for its next routine check.
+pub(crate) async fn badges(app: &AppHandle, state: &AppState, v: &GroupVault, account: &str) -> Result<(u32, u32, u32)> {
     let c = ctx(app, state, account).await?;
     let list = views(&c, &group::wallet_msgs(app, &v.group_id).await?);
     let mut needs = 0;
@@ -589,7 +592,11 @@ pub(crate) async fn badges(app: &AppHandle, state: &AppState, v: &GroupVault, ac
         needs += 1;
         if !s.mine && group::first_notice(state, &format!("spend:{}", s.id)) && state.alerts.settings().notify {
             let title = format!("{} needs you", v.name);
-            let body = format!("{} proposed {} sats", s.proposer, crate::alerts::sats(s.amount_sat));
+            let body = if s.note.is_empty() {
+                format!("{} proposed {} sats", s.proposer, crate::alerts::sats(s.amount_sat))
+            } else {
+                format!("{} proposed {} sats: {}", s.proposer, crate::alerts::sats(s.amount_sat), s.note)
+            };
             tauri_plugin_alerts::post(&tauri_plugin_alerts::Notice {
                 key: &format!("spend:{}", s.id),
                 title: &title,
@@ -603,7 +610,22 @@ pub(crate) async fn badges(app: &AppHandle, state: &AppState, v: &GroupVault, ac
         .await
         .map(|t| t.iter().filter(|m| m.sender != c.me && m.created_at > read).count() as u32)
         .unwrap_or(0);
-    Ok((needs, unread))
+    let sent = list.iter().filter(|s| s.txid.is_some()).count() as u32;
+    let fresh = list
+        .iter()
+        .filter(|s| s.txid.is_some())
+        .any(|s| group::first_notice(state, &format!("sent:{}", s.id)));
+    if fresh {
+        let wallet = state.inner.lock().await.as_ref().map(|u| u.wallet.clone());
+        if let Some(w) = wallet {
+            if let Ok(a) = w.account(&sessions_core::AccountId(account.to_string())).await {
+                if let Err(e) = a.sync().await {
+                    tracing::warn!("group: couldn't check the vault after a payment was sent: {e}");
+                }
+            }
+        }
+    }
+    Ok((needs, unread, sent))
 }
 
 #[cfg(test)]
