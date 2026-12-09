@@ -18,10 +18,12 @@ import { TradeSetting } from "../components/TradeSetting";
 import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
+import { PosSetting } from "../components/PosSetting";
+import { posCurrency, posRoutes, usePos } from "../state/pos";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "trade" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -31,9 +33,17 @@ const TITLES: Record<Page, string> = {
   backup: "Backup & devices",
   spend: "Spend",
   trade: "Buy/Sell",
+  pos: "Point of sale",
   ecash: "Ecash",
   advanced: "Advanced",
 };
+
+/** The point of sale's line in the menu: what it takes and where it goes. */
+function posSub(pos: import("../api/types").PosSettings, routes: ReturnType<typeof posRoutes>, currency: string): string {
+  if (!pos.enabled) return "Take bitcoin in person";
+  const to = [routes.lightning && "Lightning", routes.onchain && "on-chain"].filter(Boolean).join(" and ");
+  return `${currency} · ${to || "choose where payments go"}`;
+}
 
 /** One line of the settings menu: a tinted icon, a name, and what's inside. */
 function MenuRow({ icon, tint, title, sub, onClick }: { icon: IconName; tint: string; title: string; sub: string; onClick: () => void }) {
@@ -60,6 +70,9 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const ecashOff = useEcashOff();
   const mints = useWallet((s) => s.ecashMints);
   const privateOpen = useWallet((s) => s.privateOpen);
+  const pos = usePos((s) => s.settings);
+  const verified = useWallet((s) => s.synced.verified);
+  const currency = useWallet((s) => s.currency);
   const [page, setPage] = useState<Page>(first && first in TITLES ? (first as Page) : "menu");
   const [phrase, setPhrase] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
@@ -129,11 +142,18 @@ export function SettingsSheet({ page: first }: { page?: string }) {
                 onClick={() => go("ecash")}
               />
             )}
+            {!privateOpen && <MenuRow icon="bag" tint="#d4730b" title="Point of sale" sub={posSub(pos, posRoutes(pos, accounts, verified), posCurrency(pos, currency))} onClick={() => go("pos")} />}
             {advanced && <MenuRow icon="server" tint="#5b6478" title="Advanced" sub="On-chain sends, your node, connected apps" onClick={() => go("advanced")} />}
           </div>
+          {!privateOpen && pos.enabled && (
+            <button className="btn primary block" style={{ marginTop: 22 }} onClick={() => usePos.getState().openTill()}>
+              <Icon name="bag" size={18} />
+              Open point of sale
+            </button>
+          )}
           <button
             className="btn block"
-            style={{ marginTop: 22 }}
+            style={{ marginTop: !privateOpen && pos.enabled ? 10 : 22 }}
             onClick={async () => {
               await (await api()).lock();
               close();
@@ -261,6 +281,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
 
       {page === "spend" && <SpendSetting />}
       {page === "trade" && <TradeSetting />}
+      {page === "pos" && <PosSetting />}
       {page === "ecash" && <EcashSetting />}
 
       {page === "advanced" && (

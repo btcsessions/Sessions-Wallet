@@ -5,7 +5,7 @@ import type { WalletApi } from "./index";
 import { BackupTestError, BiometricError } from "./types";
 import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, Proposal, VaultKey } from "./types";
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
-import type { NodeList } from "./types";
+import type { NodeList, PosSettings } from "./types";
 import type { HodlOffer, HodlTrade, HodlTrader, HodlView } from "./types";
 import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
@@ -318,6 +318,13 @@ const mockElectrumDefaults = [
   "ssl://electrum.acinq.co:50002",
 ];
 let mockNodes: NodeList = { saved: [], current: null };
+let mockPos: PosSettings = {
+  enabled: false,
+  currency: "",
+  items: [],
+  lightning: { on: true, account: null },
+  onchain: { on: true, account: null },
+};
 
 let mockSettings: Settings = {
   esploraUrl: null,
@@ -1649,6 +1656,19 @@ export const mockApi: WalletApi = {
     return n
       ? { custom: true, server: n.id, name: n.name, connected: true, height: 921345 }
       : { custom: false, server: "public servers", connected: true, height: 921345 };
+  },
+  async posSettings() {
+    return structuredClone(mockPos);
+  },
+  async savePosSettings(settings) {
+    await sleep(150);
+    for (const i of settings.items) {
+      if (!i.name.trim()) throw "Give each item a name of 1 to 40 characters";
+      if (!(i.price > 0)) throw `“${i.name}” needs a price`;
+    }
+    mockPos = structuredClone({ ...settings, currency: settings.currency.trim().toUpperCase(), items: settings.items.map((i) => ({ ...i, name: i.name.trim() })) });
+    mockBackupSoon();
+    return structuredClone(mockPos);
   },
   async nodes() {
     return structuredClone(mockNodes);

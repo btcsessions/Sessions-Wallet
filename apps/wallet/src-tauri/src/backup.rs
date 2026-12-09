@@ -502,6 +502,8 @@ pub async fn gather(state: &AppState) -> Result<Value> {
         );
         o.remove("sharedNode");
         o.remove("nodes");
+        // The point of sale travels among `layouts` too (see `POS`).
+        o.remove("pos");
         // When this device last tested the backup: local, and testing must
         // not count as a change to back up.
         if let Some(b) = o.get_mut("backup").and_then(Value::as_object_mut) {
@@ -861,6 +863,12 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
         .and_then(|l| serde_json::from_value(l.clone()).ok())
         .unwrap_or_else(|| u.config.nodes.clone());
     restored.tidy_nodes();
+    // The point of sale; likewise a snapshot without it leaves ours.
+    restored.pos = snap
+        .data
+        .pointer(&format!("/layouts/{POS}"))
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .unwrap_or_else(|| u.config.pos.clone());
     // What this device knows adds to what the backup says.
     let (local, saved) = (&u.config.backup, &restored.backup);
     restored.backup = BackupFlags {
@@ -959,6 +967,8 @@ pub const DEVICE_KIND: &str = if cfg!(any(target_os = "android", target_os = "io
 const SPEND: &str = "spend";
 /// Where the saved, named nodes sit among `layouts` (not a kind of device).
 const NODES: &str = "nodes";
+/// Where the point of sale's settings sit among `layouts` (not a kind of device).
+const POS: &str = "pos";
 /// How often to look for the other devices' changes, once linked.
 const PULL_LINKED: Duration = Duration::from_secs(2 * 60);
 /// … and when this is the only device (picks up a new link).
@@ -1052,6 +1062,11 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     // own to say passes along what the others saved.
     if !config.nodes.is_empty() || layouts.contains_key(NODES) {
         layouts.insert(NODES.into(), serde_json::json!({ "saved": config.nodes }));
+    }
+    // The point of sale, for the same reason: once it has been set up
+    // anywhere, its settings always travel (turned off, they say so).
+    if config.pos != crate::pos::PosSettings::default() || layouts.contains_key(POS) {
+        layouts.insert(POS.into(), serde_json::to_value(&config.pos).unwrap_or(Value::Null));
     }
     let mut devices = from_base("devices");
     let today = now_secs() / 86_400 * 86_400;
@@ -1703,6 +1718,67 @@ mod tests {
         apply(&a, &snap_of(old, 3)).await.unwrap();
         assert_eq!(node(&a).1.len(), 2);
         assert_eq!(node(&a).0.as_deref(), Some(HOME));
+    }
+
+    /// The point of sale's settings travel among `layouts`, item by item,
+    /// and never through `config`; a snapshot from a version without them
+    /// (or a linked device on one, which copies `layouts` whole) leaves them.
+    #[tokio::test]
+    async fn point_of_sale_travels_between_linked_devices() {
+        use crate::pos::{PosItem, PosRail, PosSettings};
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let pos_of = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().config.pos.clone();
+        let item = |id: &str, name: &str, price| PosItem { id: id.into(), name: name.into(), price };
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        // Nothing set up: nothing extra in the backup.
+        let fresh = gather(&a).await.unwrap();
+        assert!(fresh["layouts"].get("pos").is_none() && fresh["config"].get("pos").is_none());
+
+        let till = PosSettings {
+            enabled: true,
+            currency: "CAD".into(),
+            items: vec![item("coffee", "Coffee", 450)],
+            lightning: PosRail { on: true, account: Some("spending".into()) },
+            onchain: PosRail { on: false, account: None },
+        };
+        crate::pos::save(&a, till.clone()).await.unwrap();
+        let from_a = gather(&a).await.unwrap();
+        assert!(from_a["config"].get("pos").is_none());
+        assert_eq!(from_a["layouts"]["pos"]["items"][0]["name"], "Coffee");
+
+        // The computer restores it, then adds an item.
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true)
+            .await
+            .unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        assert_eq!(pos_of(&b), till);
+        let mut more = till.clone();
+        more.items.push(item("loaf", "Sourdough loaf", 900));
+        crate::pos::save(&b, more).await.unwrap();
+        b.backup.set_base(&from_a);
+        let from_b = gather(&b).await.unwrap();
+
+        // Meanwhile the phone changed the coffee's price: both survive.
+        let mut cheaper = till.clone();
+        cheaper.items[0].price = 400;
+        crate::pos::save(&a, cheaper).await.unwrap();
+        a.backup.set_base(&from_a);
+        let merged = sessions_backup::merge::merge(Some(&from_a), &gather(&a).await.unwrap(), &from_b);
+        apply(&a, &snap_of(merged, 2)).await.unwrap();
+        let now = pos_of(&a);
+        assert_eq!(now.items.iter().map(|i| (i.id.as_str(), i.price)).collect::<Vec<_>>(), vec![("coffee", 400), ("loaf", 900)]);
+        assert!(now.enabled && now.currency == "CAD");
+
+        // An older version's snapshot has no `layouts.pos`: ours stays.
+        let mut old = from_b.clone();
+        old["layouts"].as_object_mut().unwrap().remove("pos");
+        apply(&a, &snap_of(old, 3)).await.unwrap();
+        assert_eq!(pos_of(&a), now);
     }
 
     /// A gone device comes off the list here, and the removal travels with

@@ -9,7 +9,7 @@ import { isBiometricError, type BiometricStatus, type LinkStatus } from "./api/t
 
 const PASSCODE_LENGTH = 6;
 
-function Keypad({ value, onChange, onComplete, shake }: { value: string; onChange: (v: string) => void; onComplete: (v: string) => void; shake: boolean }) {
+export function Keypad({ value, onChange, onComplete, shake }: { value: string; onChange: (v: string) => void; onComplete: (v: string) => void; shake: boolean }) {
   const press = (d: string) => {
     if (value.length >= PASSCODE_LENGTH) return;
     const next = value + d;

@@ -355,6 +355,10 @@ pub struct Config {
     /// has differed yet).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_node: Option<SharedNode>,
+    /// Point of sale (see `pos`). Shared by linked devices through the
+    /// backup's `layouts`, not its `config` (see `backup::POS`).
+    #[serde(default)]
+    pub pos: crate::pos::PosSettings,
 }
 
 /// A node saved under a name.
@@ -466,6 +470,7 @@ impl Config {
             nostr: Default::default(),
             nodes: Vec::new(),
             shared_node: None,
+            pos: Default::default(),
         }
     }
 

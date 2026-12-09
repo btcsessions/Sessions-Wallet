@@ -51,6 +51,8 @@ import { Trade } from "./Trade";
 import { useTrade } from "./state/trade";
 import { BitcoinWellSheet } from "./sheets/BitcoinWellSheet";
 import { HodlHodlSheet } from "./sheets/HodlHodlSheet";
+import { usePos } from "./state/pos";
+import { PointOfSale } from "./pos/PointOfSale";
 
 function ActiveSheet() {
   const sheet = useWallet((s) => s.sheet);
@@ -170,6 +172,7 @@ export function App() {
   const hideBalances = useWallet((s) => s.hideBalances);
   const spendOn = useSpend((s) => s.enabled);
   const tradeOn = useTrade((s) => s.enabled);
+  const posOpen = usePos((s) => s.open);
   // Phones: the Wallet, Spend and Buy/Sell tabs. Never with private accounts on screen.
   const tabs = (spendOn || tradeOn) && !desktop && !privateOpen;
   useDesktopLayout();
@@ -233,6 +236,23 @@ export function App() {
     // What's kept on this device; nothing is asked of Freedomia here.
     if (spendOn) void useFreedomia.getState().load().catch(() => {});
   }, [status, spendOn]);
+  // Point of sale: its settings once the wallet is open; a phone used as a
+  // till goes straight to it. The till stays open through an auto-lock, so
+  // unlocking comes back to it; a wallet removed from the device closes it.
+  useEffect(() => {
+    if (status === "unlocked") {
+      void usePos
+        .getState()
+        .load()
+        .then(() => {
+          const p = usePos.getState();
+          if (p.till && p.settings.enabled && !useWallet.getState().privateOpen) p.openTill();
+        });
+    } else if (status === "empty") {
+      usePos.getState().closeTill();
+      usePos.getState().clear();
+    }
+  }, [status]);
   // Buy/Sell: read what's kept here once the wallet is open, forget it when it locks.
   useEffect(() => {
     if (status !== "unlocked") {
@@ -307,7 +327,9 @@ export function App() {
       {status === "unlocked" && (
         // Keyed, so hiding or showing balances redraws every amount.
         <Fragment key={hideBalances ? "hidden" : "shown"}>
-          {privateOpen ? (
+          {posOpen && !privateOpen ? (
+            <PointOfSale />
+          ) : privateOpen ? (
             <Home title="Private accounts" />
           ) : desktop ? (
             <DesktopShell />
@@ -319,7 +341,7 @@ export function App() {
           ) : (
             <Home />
           )}
-          <ActiveSheet />
+          {!(posOpen && !privateOpen) && <ActiveSheet />}
         </Fragment>
       )}
       <Toast />

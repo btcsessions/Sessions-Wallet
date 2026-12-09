@@ -8,6 +8,7 @@ import type {
   LedgerState,
   ConnectionTest,
   NodeList,
+  PosSettings,
   ChainStatus,
   SyncDirection,
   AccountInfo,
@@ -391,6 +392,10 @@ export interface WalletApi {
   testConnection(url: string): Promise<ConnectionTest>;
   /** Can the wallet reach its chain server right now? */
   chainStatus(): Promise<ChainStatus>;
+  /** Point of sale: on or off, currency, items, where payments go. */
+  posSettings(): Promise<PosSettings>;
+  /** Save them (checked: names, prices, accounts). Returns them tidied. */
+  savePosSettings(settings: PosSettings): Promise<PosSettings>;
   /** The saved nodes and the one this device uses. */
   nodes(): Promise<NodeList>;
   /** Save a node under a name, or rename a saved one. `url` in any form the address box takes. `select`: use it on this device. */

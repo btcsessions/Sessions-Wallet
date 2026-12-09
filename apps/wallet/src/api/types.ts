@@ -98,6 +98,28 @@ export interface SavedNode {
   name: string;
 }
 
+/** Point of sale: something for sale. `price` in cents (the currency's smallest unit). */
+export interface PosItem {
+  id: string;
+  name: string;
+  price: number;
+}
+
+/** One way to pay at the till, and the account it goes to (null: Spending for Lightning; none yet on-chain). */
+export interface PosRail {
+  on: boolean;
+  account: string | null;
+}
+
+/** Point of sale settings, shared by linked devices. `currency` "": the wallet's own. */
+export interface PosSettings {
+  enabled: boolean;
+  currency: string;
+  items: PosItem[];
+  lightning: PosRail;
+  onchain: PosRail;
+}
+
 /** The saved nodes (shared with linked devices) and the one this device uses. */
 export interface NodeList {
   saved: SavedNode[];

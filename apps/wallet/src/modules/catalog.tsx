@@ -10,6 +10,7 @@ import { LiquidModule } from "./LiquidModule";
 import { MoveModule } from "./MoveModule";
 import { PayReceiveModule } from "./PayReceiveModule";
 import { PriceModule } from "./PriceModule";
+import { PosModule } from "./PosModule";
 
 export interface ModuleProps {
   module: InstalledModule;
@@ -157,6 +158,16 @@ const defs: ModuleDef[] = [
     sizes: ["small", "medium"],
     component: LiquidModule,
     advanced: true,
+  },
+  {
+    type: "pos",
+    name: "Point of sale",
+    blurb: "Take bitcoin in person: ring up items and show one QR code for Lightning or on-chain.",
+    icon: "bag",
+    tint: "#d4730b",
+    section: "move",
+    sizes: ["medium", "small"],
+    component: PosModule,
   },
   {
     type: "price",

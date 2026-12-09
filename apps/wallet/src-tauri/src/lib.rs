@@ -30,6 +30,7 @@ mod nostr_id;
 mod nwc;
 mod passkey;
 mod paylabels;
+mod pos;
 mod spend;
 mod state;
 mod vault;
@@ -369,6 +370,8 @@ pub fn run() {
             node::save_node,
             node::use_node,
             node::forget_node,
+            pos::pos_settings,
+            pos::save_pos_settings,
             node::chain_status,
             node::allow_local_network,
             private::private_pay_prepare,

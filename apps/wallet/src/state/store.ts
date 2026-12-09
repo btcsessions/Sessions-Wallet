@@ -208,6 +208,11 @@ function savePref(key: string, v: unknown) {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** The point of sale is on screen: no payment toasts (they name accounts; the till shows its own "Paid"). */
+let quietPayments = false;
+export function setQuietPayments(on: boolean) {
+  quietPayments = on;
+}
 let unlisten: (() => void) | null = null;
 
 export const useWallet = create<State>((set, get) => {
@@ -316,6 +321,10 @@ export const useWallet = create<State>((set, get) => {
           void a.onPayment((e) => {
             const sheet = get().sheet;
             if (get().status !== "unlocked" || sheet?.name === "receive") return;
+            if (quietPayments) {
+              void get().refresh();
+              return;
+            }
             const amount = `${e.amountSat.toLocaleString("en-US")} sats`;
             const text =
               e.kind === "received"

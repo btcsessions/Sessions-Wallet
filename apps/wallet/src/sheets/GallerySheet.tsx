@@ -6,6 +6,7 @@ import { SPEND_MODULES, useSpend, type ScreenModule } from "../state/spend";
 import { TRADE_MODULES, useTrade } from "../state/trade";
 import { useEcashOff } from "../state/ecash";
 import { ModeSwitch } from "../components/ModeSwitch";
+import { usePos } from "../state/pos";
 
 const PRIVATE_MODULES = new Set(["balance", "pay-receive", "activity", "hardware", "watch", "move", "price", "fees"]);
 
@@ -153,6 +154,8 @@ export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
                           return;
                         }
                         await addModule({ id: d.type, size: d.sizes[0] });
+                        // Adding the till's tile turns the point of sale on.
+                        if (d.type === "pos" && !usePos.getState().settings.enabled) await usePos.getState().setEnabled(true);
                         notify("ok", `Added ${d.name}`);
                       }}
                     >
