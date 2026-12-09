@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use breez_sdk_spark::{
     AssetFilter, BitcoinChainService, BreezSdk, FeePolicy, FetchClaimDepositQuoteResponse,
-    GetInfoRequest, InputType, ListPaymentsRequest, ListUnclaimedDepositsRequest, LnurlPayRequest,
+    GetInfoRequest, GetPaymentRequest, InputType, ListPaymentsRequest, ListUnclaimedDepositsRequest, LnurlPayRequest,
     OnchainConfirmationSpeed, PaymentStatus as SdkStatus, PaymentType, PrepareLnurlPayRequest,
     PrepareLnurlPayResponse, PrepareSendPaymentRequest, PrepareSendPaymentResponse,
     ReceivePaymentMethod, ReceivePaymentRequest, SdkError, Seed, SendPaymentMethod,
@@ -807,6 +807,19 @@ impl Rail for SparkAccount {
         let mut out = map::payment(&self.id, &payment)?;
         out.method = quote.method;
         Ok(out)
+    }
+
+    async fn chain_txid(&self, payment: &str) -> Result<Option<String>> {
+        // From the SDK's own record on this device: nothing is asked of
+        // the network.
+        let resp = self
+            .sdk
+            .get_payment(GetPaymentRequest {
+                payment_id: payment.to_string(),
+            })
+            .await
+            .map_err(rail_err)?;
+        Ok(map::chain_txid(&resp.payment))
     }
 
     async fn payments(&self, limit: usize) -> Result<Vec<Payment>> {

@@ -125,6 +125,7 @@ export const tauriApi: WalletApi = {
   listUtxos: (account) => invoke("list_utxos", { account }),
   setLabel: (account, kind, reference, label) => invoke("set_label", { account, kind, reference, label }),
   labelNext: (account, label, amountSat) => invoke("label_next", { account, label, amountSat }),
+  paymentTxid: (account, payment) => invoke("payment_txid", { account, payment }),
   setFrozen: (account, outpoint, frozen) => invoke("set_frozen", { account, outpoint, frozen }),
   renameAccount: (id, name) => invoke("rename_account", { id, name }),
   discoverHotAccounts: () => invoke("discover_hot_accounts"),

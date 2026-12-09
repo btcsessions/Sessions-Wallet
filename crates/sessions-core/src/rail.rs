@@ -56,6 +56,14 @@ pub trait Rail: Send + Sync {
 
     async fn payments(&self, limit: usize) -> Result<Vec<Payment>>;
 
+    /// The on-chain transaction behind one of this account's payments, for
+    /// an account that isn't on-chain itself but can pay to, or be paid
+    /// from, the chain (Spending). `None`: the payment has none, or none is
+    /// known yet. On-chain accounts answer [`Rail::tx_details`] instead.
+    async fn chain_txid(&self, _payment: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// Chain details and speed-up / cancel options for one transaction.
     /// On-chain accounts only.
     async fn tx_details(&self, _txid: &str) -> Result<TxDetails> {

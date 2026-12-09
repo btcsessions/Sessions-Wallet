@@ -6,6 +6,7 @@ import type { FeePriority, FeeRates } from "../api/types";
 import { Dropdown } from "./Dropdown";
 import { useWallet } from "../state/store";
 import { formatFiat, formatSats } from "../format";
+import { cleanAmount, fromSats, nextUnit, toSats, unitLabel, type EntryUnit } from "../amount";
 
 /** Inside a desktop page: sheets render in place, not as a dialog. */
 export const InlineSheet = createContext<null | { onClose: () => void }>(null);
@@ -170,7 +171,13 @@ export function CopyButton({ text, label = "Copy", sensitive = false }: { text: 
   );
 }
 
-/** Big amount field in sats, with a fiat readout underneath. */
+/**
+ * Big amount field. Typed in sats, BTC or any of the user's currencies:
+ * the unit under the number is a button that moves to the next one (the
+ * order the home balance uses). The wallet is always handed sats; under a
+ * BTC or fiat amount the sats it comes to are shown, since that is what
+ * moves. It opens in the unit the wallet is showing.
+ */
 export function AmountInput({
   value,
   onChange,
@@ -182,28 +189,78 @@ export function AmountInput({
   max?: number;
   autoFocus?: boolean;
 }) {
-  const { price, currency } = useWallet();
+  const { price, currency, currencies, prices, unit: shown } = useWallet();
+  const [unit, setUnit] = useState<EntryUnit>(() => (shown === "fiat" && prices[currency] ? currency : shown === "btc" ? "btc" : "sats"));
+  const fiat = unit !== "sats" && unit !== "btc";
+  const rate = fiat ? (prices[unit] ?? null) : null;
+  const [text, setText] = useState(() => (value == null ? "" : fromSats(value, unit, rate)));
+  // The sats last handed up from here, to tell them from a value set
+  // elsewhere (a quick amount, "Everything").
+  const mine = useRef(value);
+  useEffect(() => {
+    if (value === mine.current) return;
+    mine.current = value;
+    setText(value == null ? "" : fromSats(value, unit, rate));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+  // The price moved under a fiat amount: the amount typed stays, its sats follow.
+  // (Changing the unit is not the price moving: the amount stays exactly.)
+  const ratedIn = useRef(unit);
+  useEffect(() => {
+    const sameUnit = ratedIn.current === unit;
+    ratedIn.current = unit;
+    if (!sameUnit || !fiat || !text) return;
+    const sats = toSats(text, unit, rate);
+    if (sats === mine.current) return;
+    mine.current = sats;
+    onChange(sats);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rate, unit]);
+
+  const type = (raw: string) => {
+    const t = cleanAmount(raw, unit);
+    setText(t);
+    const sats = toSats(t, unit, rate);
+    mine.current = sats;
+    onChange(sats);
+  };
+  const cycle = () => {
+    const next = nextUnit(unit, currencies, prices);
+    setUnit(next);
+    setText(value == null ? "" : fromSats(value, next, next === "sats" || next === "btc" ? null : (prices[next] ?? null)));
+  };
+  // Sats read best grouped; the others are shown as typed.
+  const display = unit === "sats" && text ? formatSats(Number(text)) : text;
+  const sats = value ? `${formatSats(value)} sats` : "";
   return (
     <div className="amount-entry">
       <label className="visually-hidden" htmlFor="amount">
-        Amount in sats
+        Amount in {unitLabel(unit)}
       </label>
       <input
         id="amount"
         className="num"
-        inputMode="numeric"
+        inputMode={unit === "sats" ? "numeric" : "decimal"}
         autoComplete="off"
         placeholder="0"
         autoFocus={autoFocus}
-        value={value == null ? "" : formatSats(value)}
-        onChange={(e) => {
-          const digits = e.target.value.replace(/\D/g, "");
-          onChange(digits ? Math.min(Number(digits), 21e14) : null);
-        }}
+        value={display}
+        onChange={(e) => type(e.target.value)}
       />
+      <div>
+        <button type="button" className="unit-toggle" onClick={cycle} aria-label={`Amount in ${unitLabel(unit)}. Tap to change unit.`}>
+          {unitLabel(unit)}
+          <Icon name="swap" size={14} stroke={2.2} />
+        </button>
+      </div>
       <div className="balance-sub num">
-        sats{value ? `, about ${formatFiat(value, price, currency)}` : ""}
-        {max != null && <>. {formatSats(max)} available</>}
+        {unit === "sats" ? (value ? `About ${formatFiat(value, price, currency)}` : "") : fiat ? (sats ? `${sats} at today's rate` : "") : sats ? `${sats}, about ${formatFiat(value!, price, currency)}` : ""}
+        {max != null && (
+          <>
+            {value ? ". " : ""}
+            {formatSats(max)} sats available
+          </>
+        )}
       </div>
     </div>
   );

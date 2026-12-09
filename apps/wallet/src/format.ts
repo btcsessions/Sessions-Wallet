@@ -85,6 +85,11 @@ export function noteMintCounts(counts: Record<string, number>) {
   mintCounts = counts;
 }
 
+/** How many mints an ecash wallet spans (1 when it isn't one of several). */
+export function mintCountOf(id: string): number {
+  return mintCounts[id] ?? 1;
+}
+
 export function accountKind(a: AccountInfo): string {
   switch (a.custody.type) {
     case "hot":

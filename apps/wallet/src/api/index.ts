@@ -193,6 +193,8 @@ export interface WalletApi {
   setLabel(account: string, kind: LabelKind, reference: string, label: string | null): Promise<void>;
   /** Label the next payment into an account (typed beside a request that isn't an on-chain address). Only this device sees it; null clears it. */
   labelNext(account: string, label: string | null, amountSat: number | null): Promise<void>;
+  /** The on-chain transaction behind a Spending payment that went to or came from the chain; null when there is none (yet). */
+  paymentTxid(account: string, payment: string): Promise<string | null>;
   /** Frozen coins are never picked automatically. */
   setFrozen(account: string, outpoint: string, frozen: boolean): Promise<void>;
   /** Rename (label) an account. */

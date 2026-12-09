@@ -115,7 +115,7 @@ function CoinEditor({ account, coin, onDone }: { account: string; coin: Utxo; on
     <div className="coin-editor">
       <label className="cell">
         <span className="visually-hidden">Label</span>
-        <input value={label} placeholder="Label, only you see it" maxLength={80} onChange={(e) => setLabel(e.target.value)} />
+        <input className="editable" value={label} placeholder="Label, only you see it" maxLength={80} onChange={(e) => setLabel(e.target.value)} />
       </label>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button className="btn small primary" disabled={busy} onClick={() => act(async () => (await api()).setLabel(account, "output", coin.outpoint, label.trim() || null), "Label saved")}>

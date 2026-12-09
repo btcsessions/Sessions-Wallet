@@ -59,6 +59,18 @@ pub(crate) fn direction(t: PaymentType) -> Direction {
     }
 }
 
+/// The on-chain transaction of a payment that went to, or came from, the
+/// chain (a withdrawal or a deposit). `None` for anything else, and while
+/// the SDK hasn't learned the id yet.
+pub(crate) fn chain_txid(p: &SdkPayment) -> Option<String> {
+    match &p.details {
+        Some(PaymentDetails::Withdraw { tx_id, .. } | PaymentDetails::Deposit { tx_id, .. }) if !tx_id.trim().is_empty() => {
+            Some(tx_id.trim().to_string())
+        }
+        _ => None,
+    }
+}
+
 /// The method a payment moved over, preferring the detailed record.
 pub(crate) fn method(p: &SdkPayment) -> Method {
     match &p.details {
@@ -522,4 +534,21 @@ mod tests {
         };
         assert!(QuoteHandle::decode(&foreign.encode(), &acct).is_err());
     }
+    #[test]
+    fn a_withdrawal_or_deposit_has_its_transaction() {
+        let with = |details| sdk_payment(details, SdkMethod::Withdraw);
+        let w = with(Some(PaymentDetails::Withdraw {
+            tx_id: " 4f3a9c0e ".into(),
+            vout: 0,
+            destination_address: "bc1qtest".into(),
+        }));
+        assert_eq!(chain_txid(&w).as_deref(), Some("4f3a9c0e"));
+        let d = with(Some(PaymentDetails::Deposit { tx_id: "ab12".into(), vout: 1 }));
+        assert_eq!(chain_txid(&d).as_deref(), Some("ab12"));
+        // Not known yet, or not an on-chain payment at all.
+        let unknown = with(Some(PaymentDetails::Deposit { tx_id: String::new(), vout: 0 }));
+        assert_eq!(chain_txid(&unknown), None);
+        assert_eq!(chain_txid(&with(None)), None);
+    }
+
 }

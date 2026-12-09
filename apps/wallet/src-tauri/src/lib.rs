@@ -307,6 +307,7 @@ pub fn run() {
             commands::list_utxos,
             commands::set_label,
             commands::label_next,
+            commands::payment_txid,
             commands::set_frozen,
             commands::backup_status,
             commands::backup_now,

@@ -450,6 +450,73 @@ button {
   font-size: 15px;
 }
 
+/* The wallets past the first few, as one row that opens the full list. */
+.split-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 12px;
+  border-radius: var(--r-cell, 10px);
+  background: var(--fill);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.split-more .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.split-more .num {
+  color: var(--label-2);
+}
+
+.split-more svg {
+  color: var(--label-3);
+  flex: none;
+}
+
+/* Private screen: the total takes in the home screen's wallets. */
+.balance-with-home {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--electro-ink, var(--accent-ink));
+}
+
+.balance-home-switch {
+  width: 100%;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--separator);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.balance-home-switch > span:first-child {
+  flex: 1;
+}
+
 /* ───────── Buttons ───────── */
 
 .btn {
@@ -893,12 +960,22 @@ button {
 }
 
 .amount-entry .unit-toggle {
-  color: var(--label-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin: 2px 0 6px;
+  color: var(--label);
   font-size: 15px;
-  font-weight: 500;
-  padding: 4px 10px;
+  font-weight: 700;
+  padding: 4px 14px;
   border-radius: var(--r-pill);
   background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+.amount-entry .unit-toggle svg {
+  color: var(--electro-ink, var(--accent-ink));
 }
 
 .quick-amounts {
@@ -1490,6 +1567,12 @@ button {
   overflow: hidden;
   color: var(--rail-hardware);
   background: color-mix(in srgb, var(--rail-hardware) 13%, transparent);
+}
+
+/* The same badge for the other kinds of wallet, in the kind's colour. */
+.kind-badge {
+  color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 14%, transparent);
 }
 
 .hw-badge > span:last-child {
@@ -3278,6 +3361,19 @@ button {
 
 /* Swiping sideways between the tabs: the new screen slides in from the
    side it came from. */
+/* The swipe is caught anywhere on the screen, empty space included, and
+   up-and-down scrolling stays the system's. */
+.tab-swipe {
+  min-height: 100vh;
+  min-height: 100dvh;
+  touch-action: pan-y;
+}
+
+.tab-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 .tab-screen.from-right {
   animation: tab-from-right 0.2s ease-out;
 }
@@ -3288,15 +3384,15 @@ button {
 
 @keyframes tab-from-right {
   from {
-    opacity: 0;
-    transform: translateX(32px);
+    opacity: 0.3;
+    transform: translateX(45%);
   }
 }
 
 @keyframes tab-from-left {
   from {
-    opacity: 0;
-    transform: translateX(-32px);
+    opacity: 0.3;
+    transform: translateX(-45%);
   }
 }
 
@@ -3305,6 +3401,104 @@ button {
   .tab-screen.from-left {
     animation: none;
   }
+}
+
+/* Once, after setting up in Basic: a ring on the settings button and a
+   short note under it saying Advanced is in there. */
+.icon-button.tip-ring {
+  color: var(--accent-ink, var(--accent));
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.basic-tip {
+  position: relative;
+  margin: 10px 0 14px;
+  padding: 14px 16px 12px;
+  border-radius: var(--r-tile);
+  background: var(--accent);
+  color: var(--on-accent, #0d101c);
+}
+
+.basic-tip::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 14px;
+  width: 14px;
+  height: 14px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+
+.basic-tip strong {
+  display: block;
+  font-size: 16px;
+}
+
+.basic-tip p {
+  margin: 4px 0 10px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.basic-tip .btn {
+  background: var(--on-accent, #0d101c);
+  color: var(--accent);
+}
+
+/* Settings › Connection: one full-width row per node to pick from. */
+.node-row {
+  min-height: 60px;
+  text-align: left;
+}
+
+.node-row.busy {
+  background: var(--fill);
+}
+
+.node-row .node-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  flex: none;
+}
+
+.node-row > svg {
+  color: var(--accent-ink, var(--accent));
+  flex: none;
+}
+
+/* Text that can be edited where it stands (a wallet's name, a saved
+   node's, a key's, a label): boxed, with a pencil, so it reads as a field
+   and not as a line of text. Fields in a form that is plainly a form
+   don't need it. */
+.cell input.editable {
+  padding: 8px 34px 8px 10px;
+  border-radius: 8px;
+  background-color: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231c6f95' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4z'/%3E%3Cpath d='M13.5 6.5l4 4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 16px 16px;
+}
+
+:root[data-mode="dark"] .cell input.editable {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237ed3f2' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19 9l-4-4L4 16v4z'/%3E%3Cpath d='M13.5 6.5l4 4'/%3E%3C/svg%3E");
+}
+
+.cell input.editable:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* The label boxes carry their own pencil: the outline is the row's. */
+.group:has(> .label-cell) {
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+.group:has(> .label-cell):focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 
 /* A label box (a payment's, or for what's about to arrive): a pencil,
@@ -7653,6 +7847,24 @@ button.acct-alert.tappable > svg:last-child {
   font-size: 72px;
   font-weight: 400;
   line-height: 0.95;
+}
+
+/* The keypad's unit: a button that moves to the next one. */
+.pos-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 14px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pos-unit svg {
+  color: var(--electro-ink, var(--accent-ink));
 }
 
 .pos-amount-mid {

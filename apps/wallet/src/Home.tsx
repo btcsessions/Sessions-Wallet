@@ -18,6 +18,9 @@ import { errorText } from "./format";
 import { SweepOffers } from "./components/Sweep";
 import { CheckinReminder } from "./components/Checkins";
 
+/** Set by setup when Basic was chosen; cleared the first time the tip is dismissed. This device only. */
+export const BASIC_TIP = "basicTip";
+
 /** What a tile needs to know about its module (the Spend screen brings its own). */
 export type TileDef = Pick<ModuleDef, "name" | "sizes" | "component">;
 
@@ -135,6 +138,23 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [inPrivate, leavePrivate]);
   const [opening, setOpening] = useState(false);
+  // Shown once, after a wallet is set up in Basic: where Advanced lives.
+  const [basicTip, setBasicTip] = useState(() => {
+    try {
+      return localStorage.getItem(BASIC_TIP) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const doneWithTip = () => {
+    if (!basicTip) return;
+    setBasicTip(false);
+    try {
+      localStorage.removeItem(BASIC_TIP);
+    } catch {
+      /* best effort */
+    }
+  };
   // The lock is on every wallet's home screen, private accounts or not.
   const openPrivate = async () => {
     const pin = await pinPrompt("Private accounts", "Enter your private PIN.");
@@ -209,7 +229,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
             Close
           </button>
         ) : (
-          <button className="icon-button" aria-label="Settings" onClick={() => open({ name: "settings" })}>
+          <button className={`icon-button${basicTip ? " tip-ring" : ""}`} aria-label="Settings" onClick={() => (doneWithTip(), open({ name: "settings" }))}>
             <Icon name="gear" size={22} stroke={1.8} />
           </button>
         )}
@@ -241,6 +261,15 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
           </button>
         </div>
       </div>
+      {basicTip && !editing && !inPrivate && (
+        <div className="basic-tip" role="status">
+          <strong>You're in Basic</strong>
+          <p>Want coin control, vaults or your own node? Switch to Advanced here in Settings, any time.</p>
+          <button className="btn small" onClick={doneWithTip}>
+            Got it
+          </button>
+        </div>
+      )}
       <h1 className="large-title">{title}</h1>
       {inPrivate && accounts.length === 0 && (
         <section className="private-empty">

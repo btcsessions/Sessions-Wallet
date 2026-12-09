@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ChainStatus, ConnectionTest, NodeList, Settings } from "../api/types";
 import { errorText, formatSats } from "../format";
 import { useWallet } from "../state/store";
 import { Icon } from "./Icon";
 import { confirmDialog } from "./Confirm";
-import { Dropdown, type DropdownOption } from "./Dropdown";
+import type { DropdownOption } from "./Dropdown";
 
 /** On your own network (no need to warn about an unencrypted link). */
 export function isLocalHost(url: string): boolean {
@@ -128,17 +128,41 @@ export function NodeConnection() {
     notify("ok", said);
   };
 
+  // Switching reopens every wallet on the new server, which can take a
+  // while. A tap is never dropped: the row shows it at once, and a tap on
+  // another row meanwhile is the one that counts when this one is done.
+  const [switching, setSwitching] = useState<string | null>(null);
+  const queued = useRef<string | null>(null);
   const pick = async (value: string) => {
-    const url = value === PUBLIC ? null : value;
-    if (url === current || busy) return;
-    setBusy(true);
-    try {
-      await settle(await (await api()).useNode(url), url ? `Using ${nameOf(url)}` : "Using the public servers");
-    } catch (e) {
-      notify("error", errorText(e));
-    } finally {
-      setBusy(false);
+    if (switching) {
+      queued.current = value;
+      setSwitching(value);
+      return;
     }
+    let want: string | null = value;
+    let now = current;
+    while (want) {
+      const url = want === PUBLIC ? null : want;
+      queued.current = null;
+      if (url === now) break;
+      setSwitching(want);
+      try {
+        const l = await (await api()).useNode(url);
+        now = l.current;
+        setList(l);
+        if (!queued.current) notify("ok", url ? `Using ${l.saved.find((n) => n.id === url)?.name ?? "your node"}` : "Using the public servers");
+      } catch (e) {
+        notify("error", errorText(e));
+        queued.current = null;
+        break;
+      }
+      want = queued.current;
+    }
+    setSwitching(null);
+    // The check against the new server runs on its own: it can be slow,
+    // and nothing here waits for it.
+    void refreshChainStatus();
+    void useWallet.getState().refresh();
   };
 
   const runTest = async (): Promise<ConnectionTest | null> => {
@@ -252,14 +276,19 @@ export function NodeConnection() {
       <p className="group-label">Connection</p>
       <div className="group">
         <div className="cell">
-          <span
-            aria-hidden
-            style={{ width: 10, height: 10, borderRadius: 5, flex: "none", background: !status ? "var(--label-3)" : status.connected ? "var(--green)" : "var(--red)" }}
-          />
+          {switching ? (
+            <span className="spinner small" aria-hidden />
+          ) : (
+            <span
+              aria-hidden
+              style={{ width: 10, height: 10, borderRadius: 5, flex: "none", background: !status ? "var(--label-3)" : status.connected ? "var(--green)" : "var(--red)" }}
+            />
+          )}
           <span className="grow">
-            {!status ? "Checking…" : status.connected ? (who ? `Connected to ${who}` : "Connected to public servers") : who ? `Can't reach ${who}` : "Not connected"}
-            {status?.connected && status.height ? <div className="row-sub num">Block {formatSats(status.height)}</div> : null}
-            {status && !status.connected && status.error ? <div className="row-sub">{status.error}</div> : null}
+            {switching ? `Switching to ${switching === PUBLIC ? "the public servers" : nameOf(switching)}…` : !status ? "Checking…" : status.connected ? (who ? `Connected to ${who}` : "Connected to public servers") : who ? `Can't reach ${who}` : "Not connected"}
+            {switching ? <div className="row-sub">A home node can take up to half a minute</div> : null}
+            {!switching && status?.connected && status.height ? <div className="row-sub num">Block {formatSats(status.height)}</div> : null}
+            {!switching && status && !status.connected && status.error ? <div className="row-sub">{status.error}</div> : null}
           </span>
           {status?.needsPermission ? (
             <button className="text-button strong" onClick={() => void allowLocalNetwork()}>
@@ -275,7 +304,22 @@ export function NodeConnection() {
 
       <p className="group-label">Bitcoin node</p>
       <div className="group">
-        <Dropdown label="Use" value={current ?? PUBLIC} options={options} onChange={(v) => void pick(v)} />
+        <div role="radiogroup" aria-label="Bitcoin node">
+          {options.map((o) => {
+            const on = (switching ?? current ?? PUBLIC) === o.value;
+            const busyHere = switching === o.value;
+            return (
+              <button key={o.value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} onClick={() => void pick(o.value)}>
+                <span aria-hidden className="node-dot" style={{ background: on ? "var(--accent)" : "var(--label-3)" }} />
+                <span className="grow">
+                  {o.label}
+                  <div className={`row-sub${o.value === PUBLIC ? "" : " mono"}`}>{o.detail}</div>
+                </span>
+                {busyHere ? <span className="spinner small" aria-label="Switching" /> : on ? <Icon name="check" size={20} stroke={2.6} /> : null}
+              </button>
+            );
+          })}
+        </div>
         {!adding && (
           <button className="cell" onClick={() => (setAdding(true), setEditing(false))}>
             <Icon name="plus" size={18} />
@@ -304,6 +348,7 @@ export function NodeConnection() {
             <div className="cell" key={n.id}>
               <span className="grow">
                 <input
+                  className="editable"
                   aria-label={`Name for ${displayUrl(n.id)}`}
                   defaultValue={n.name}
                   maxLength={32}

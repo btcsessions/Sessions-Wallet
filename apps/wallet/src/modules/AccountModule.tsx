@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
 import { TileArt } from "../components/TileArt";
-import { DeviceIcon, HardwareBadge } from "../hw/devices";
+import { DeviceIcon } from "../hw/devices";
+import { KindBadge } from "../components/KindBadge";
 import { useWallet } from "../state/store";
-import { accountColor, accountKind, amountParts, held } from "../format";
+import { accountColor, amountParts, held, mintCountOf } from "../format";
 import { PendingClock } from "../components/PendingClock";
 import type { AccountInfo } from "../api/types";
 import { moduleAccount, moduleDef, moduleType, type ModuleProps } from "./catalog";
@@ -144,7 +145,7 @@ export function AccountModule({ module }: ModuleProps) {
             {siblings.some((a) => a.scanError) ? "Retrying history" : "Loading history"}
           </span>
         )}
-        {account.custody.type === "hardware" ? <HardwareBadge device={account.custody.device} compact={module.size === "small" || multi} /> : !multi && accountKind(account)}
+        <KindBadge account={account} compact={module.size === "small" || multi} group={!!badge} mintCount={mintCountOf(account.id)} />
       </div>
       <div className="account-actions">
         {account.pays.length > 0 && (

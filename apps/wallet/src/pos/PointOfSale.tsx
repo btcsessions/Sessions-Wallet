@@ -99,6 +99,7 @@ export function PointOfSale() {
           setTab={setTab}
           onAdd={add}
           digits={digits}
+          currency={currency}
           fmt={fmt}
           count={count}
           total={total}
@@ -160,6 +161,7 @@ function Sell({
   setTab,
   onAdd,
   digits,
+  currency,
   fmt,
   count,
   total,
@@ -176,6 +178,7 @@ function Sell({
   setTab: (t: "items" | "keypad") => void;
   onAdd: (i: PosItem) => void;
   digits: number;
+  currency: string;
   fmt: (minor: number) => string;
   count: number;
   total: number;
@@ -238,7 +241,7 @@ function Sell({
           </div>
         )
       ) : (
-        <AmountPad digits={digits} fmt={fmt} count={count} total={total} canTake={canTake} onAdd={onCustom} />
+        <AmountPad digits={digits} currency={currency} fmt={fmt} count={count} total={total} canTake={canTake} onAdd={onCustom} />
       )}
 
       {tab === "items" && (
@@ -263,9 +266,15 @@ function Sell({
   );
 }
 
-/** Type a one-off amount (cents first, like a card terminal). */
+/**
+ * Type a one-off amount (cents first, like a card terminal). The unit
+ * under the number is a button: the till's currency, sats, then BTC. An
+ * amount keyed in sats or BTC goes on the order at today's price in the
+ * till's currency, so the order and the day's takings stay in one currency.
+ */
 function AmountPad({
   digits,
+  currency,
   fmt,
   count,
   total,
@@ -273,29 +282,57 @@ function AmountPad({
   onAdd,
 }: {
   digits: number;
+  currency: string;
   fmt: (minor: number) => string;
   count: number;
   total: number;
   canTake: boolean;
   onAdd: (line: Line, then: "order" | "charge") => void;
 }) {
-  const [minor, setMinor] = useState(0);
+  // What was keyed: the currency's smallest unit, or sats.
+  const [keyed, setKeyed] = useState(0);
+  const [unit, setUnit] = useState<"fiat" | "sats" | "btc">("fiat");
+  const [price, setPrice] = useState<number | null>(null);
   const [note, setNote] = useState("");
-  const MAX = 100_000_000;
-  const press = (d: string) => setMinor((m) => Math.min(MAX, m * (d === "00" ? 100 : 10) + (d === "00" ? 0 : Number(d))));
+  const fail = useWallet((s) => s.fail);
+  const MAX = unit === "fiat" ? 100_000_000 : 2_100_000_000;
+  const press = (d: string) => setKeyed((m) => Math.min(MAX, m * (d === "00" ? 100 : 10) + (d === "00" ? 0 : Number(d))));
+  // In the till's currency, whatever it was keyed in.
+  const minor = unit === "fiat" ? keyed : price ? Math.round((keyed / 1e8) * price * 10 ** digits) : 0;
+  const cycle = async () => {
+    const next = unit === "fiat" ? "sats" : unit === "sats" ? "btc" : "fiat";
+    if (next !== "fiat" && !price) {
+      try {
+        const p = await (await api()).btcPrice(currency);
+        if (!p) throw new Error("Couldn't get the bitcoin price. Check the connection and try again.");
+        setPrice(p);
+      } catch (e) {
+        return fail(e);
+      }
+    }
+    // Sats and BTC are the same number keyed; the currency starts afresh.
+    if (next === "fiat" || unit === "fiat") setKeyed(0);
+    setUnit(next);
+  };
   const line = (): Line => ({ id: `custom-${Date.now()}`, name: note.trim() || "Custom amount", price: minor, qty: 1, custom: true });
   const done = (then: "order" | "charge") => {
     onAdd(line(), then);
-    setMinor(0);
+    setKeyed(0);
     setNote("");
   };
-  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", digits ? "00" : "", "0"];
+  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", digits || unit !== "fiat" ? "00" : "", "0"];
+  const big = unit === "fiat" ? fmt(keyed) : unit === "sats" ? formatSats(keyed) : (keyed / 1e8).toFixed(8);
   return (
     <>
       <div className="pos-amount">
-        <div className="pos-amount-big num" aria-live="polite">
-          {fmt(minor)}
+        <div className="pos-amount-big num" aria-live="polite" style={unit === "btc" ? { fontSize: "clamp(40px, 13vw, 56px)" } : undefined}>
+          {big}
         </div>
+        <button type="button" className="pos-unit" onClick={() => void cycle()} aria-label={`Keying in ${unit === "fiat" ? currency : unit === "sats" ? "sats" : "BTC"}. Tap to change unit.`}>
+          {unit === "fiat" ? currency : unit === "sats" ? "sats" : "BTC"}
+          <Icon name="swap" size={14} stroke={2.2} />
+        </button>
+        {unit !== "fiat" && <div className="row-sub num">{keyed ? `${fmt(minor)} at today's rate` : `Goes on the order in ${currency}`}</div>}
         {count > 0 && <div className="row-sub">Order so far: {count === 1 ? "1 item" : `${count} items`} · {fmt(total)}</div>}
       </div>
       <div className="group pos-note">
@@ -314,7 +351,7 @@ function AmountPad({
             <span key={i} />
           ),
         )}
-        <button aria-label="Delete" onClick={() => setMinor((m) => Math.floor(m / 10))}>
+        <button aria-label="Delete" onClick={() => setKeyed((m) => Math.floor(m / 10))}>
           <Icon name="back" size={22} />
         </button>
       </div>

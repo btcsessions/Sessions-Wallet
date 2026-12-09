@@ -392,6 +392,7 @@ export function VaultSheet() {
                 <KeyIcon source={k.source} />
                 <span className="grow">
                   <input
+                    className="editable"
                     value={k.label}
                     placeholder={`Key ${i + 1}`}
                     maxLength={32}
@@ -569,6 +570,7 @@ export function VaultSheet() {
               <KeyIcon source={k.source} />
               <span className="grow">
                 <input
+                  className="editable"
                   value={k.label}
                   maxLength={32}
                   aria-label={`Name of key ${i + 1}`}

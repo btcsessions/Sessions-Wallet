@@ -152,6 +152,8 @@ export function Onboarding() {
   const [mode, setMode] = useState<"create" | "restore" | "link">("create");
   const [restoreWith, setRestoreWith] = useState<"passkey" | "phrase">("passkey");
   const [advanced, setAdvanced] = useState(false);
+  // The Basic or Advanced question was answered (a new wallet; a restore isn't asked).
+  const choseMode = useRef(false);
   const [backup, setBackup] = useState<Backup>(PASSKEY_BACKUPS ? "passkey" : "phrase");
   const [passkeys, setPasskeys] = useState<boolean | null>(null);
   const [restorePhrase, setRestorePhrase] = useState("");
@@ -208,6 +210,14 @@ export function Onboarding() {
     if (advanced) {
       await st.refresh();
       await useWallet.getState().setAdvanced(true);
+    } else if (choseMode.current) {
+      // Chose Basic just now: the home screen points out, once, where
+      // Advanced can be switched on (see Home's BASIC_TIP).
+      try {
+        localStorage.setItem("basicTip", "1");
+      } catch {
+        /* best effort */
+      }
     }
     if (note) useWallet.getState().notify("ok", note);
   };
@@ -367,7 +377,7 @@ export function Onboarding() {
           </p>
         )}
         <p className="group-note">You can switch between Basic and Advanced any time in Settings.</p>
-        <button className="btn primary block" onClick={() => setStep(advanced && createPasskeys !== false ? "backup" : "passcode")}>
+        <button className="btn primary block" onClick={() => ((choseMode.current = true), setStep(advanced && createPasskeys !== false ? "backup" : "passcode"))}>
           Continue
         </button>
       </main>

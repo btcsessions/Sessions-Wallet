@@ -71,6 +71,10 @@ interface State {
    * accounts can't turn up in a total, a picker or the activity list.
    */
   privateOpen: boolean;
+  /** While the private screen is open and its total includes the home screen: what the home screen's wallets hold (sats). Never stored. */
+  homeTotal: number | null;
+  /** Set one module's own settings (kept with the layout it is on). */
+  setModuleConfig(id: string, config: Record<string, unknown>): Promise<void>;
   /** A new private PIN has been typed twice (before its first account). */
   privateConfirmed: boolean;
   enterPrivate(pin: string): Promise<void>;
@@ -237,6 +241,13 @@ export const useWallet = create<State>((set, get) => {
     accounts: [],
     activity: [],
     privateOpen: false,
+    homeTotal: null,
+    async setModuleConfig(id, config) {
+      const layout = get().layout;
+      if (!layout) return;
+      await persistLayout({ ...layout, modules: layout.modules.map((m) => (m.id === id ? { ...m, config: { ...((m.config as object) ?? {}), ...config } } : m)) });
+      if (get().privateOpen) await get().refresh();
+    },
     privateConfirmed: false,
     hideBalances: (setBalancesHidden(loadPref("hideBalances", false)), loadPref("hideBalances", false)),
     layout: null,
@@ -378,7 +389,7 @@ export const useWallet = create<State>((set, get) => {
     async leavePrivate() {
       await (await api()).privateClose().catch(() => {});
       if (!get().privateOpen) return;
-      set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, page: { kind: "home" }, editing: false });
+      set({ privateOpen: false, homeTotal: null, accounts: [], activity: [], layout: null, sheet: null, page: { kind: "home" }, editing: false });
       await get().refresh();
     },
     setHideBalances(v) {
@@ -413,7 +424,12 @@ export const useWallet = create<State>((set, get) => {
         // the layout (Advanced mode…) is the wallet's.
         const layout = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
         noteMintCounts(ecashMints.reduce<Record<string, number>>((n, m) => ({ ...n, [m.wallet]: (n[m.wallet] ?? 0) + 1 }), {}));
-        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints });
+        // The private total can take in the home screen's wallets too:
+        // asked for only then, summed here, kept in memory only.
+        const wantsHome = inPrivate && (layout?.modules ?? []).some((m) => (m.config as { withHome?: boolean } | undefined)?.withHome === true);
+        const homeTotal = wantsHome ? (await a.accounts().catch(() => [] as AccountInfo[])).reduce((s, x) => s + x.balance.confirmed + x.balance.pendingIn, 0) : null;
+        if (get().privateOpen !== inPrivate) return;
+        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints, homeTotal });
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).
         if (layout && !inPrivate) {

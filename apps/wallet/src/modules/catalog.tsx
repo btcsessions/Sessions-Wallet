@@ -91,6 +91,18 @@ const defs: ModuleDef[] = [
     advanced: true,
   },
   {
+    type: "hardware",
+    name: "Hardware wallet",
+    blurb: "Trezor, BitBox02, Jade, Passport Prime or SeedSigner. Keys stay on the device; you sign each payment there.",
+    icon: "device",
+    tint: "#A2845E",
+    section: "accounts",
+    sizes: ["small", "medium"],
+    component: AccountModule,
+    setup: "hardware",
+    multiple: true,
+  },
+  {
     type: "vault",
     name: "Vault",
     blurb: "Multisig for serious savings. Needs several keys to spend.",
@@ -104,16 +116,17 @@ const defs: ModuleDef[] = [
     advanced: true,
   },
   {
-    type: "hardware",
-    name: "Hardware wallet",
-    blurb: "Trezor, BitBox02, Jade, Passport Prime or SeedSigner. Keys stay on the device; you sign each payment there.",
-    icon: "device",
-    tint: "#A2845E",
+    type: "watch",
+    name: "Watch-only",
+    blurb: "Track any wallet's balance from its descriptor. Can't spend.",
+    icon: "eye",
+    tint: "#8E8E93",
     section: "accounts",
     sizes: ["small", "medium"],
     component: AccountModule,
-    setup: "hardware",
+    setup: "watchOnly",
     multiple: true,
+    advanced: true,
   },
   {
     type: "ecash",
@@ -165,7 +178,7 @@ const defs: ModuleDef[] = [
     blurb: "Take bitcoin in person: ring up items and show one QR code for Lightning or on-chain.",
     icon: "bag",
     tint: "#d4730b",
-    section: "move",
+    section: "tools",
     sizes: ["medium", "small"],
     component: PosModule,
   },
@@ -190,19 +203,6 @@ const defs: ModuleDef[] = [
     component: FeesModule,
     advanced: true,
   },
-  {
-    type: "watch",
-    name: "Watch-only",
-    blurb: "Track any wallet's balance from its descriptor. Can't spend.",
-    icon: "eye",
-    tint: "#8E8E93",
-    section: "tools",
-    sizes: ["small", "medium"],
-    component: AccountModule,
-    setup: "watchOnly",
-    multiple: true,
-    advanced: true,
-  },
 ];
 
 export const CATALOG: Record<string, ModuleDef> = Object.fromEntries(defs.map((d) => [d.type, d]));
@@ -211,7 +211,7 @@ export const SECTIONS: { id: ModuleDef["section"]; title: string; lede: string }
   { id: "essentials", title: "Essentials", lede: "The basics. Start here." },
   { id: "accounts", title: "Add accounts", lede: "Different account types to use and store bitcoin." },
   { id: "move", title: "Transfer", lede: "Get sats where they need to be." },
-  { id: "tools", title: "Tools", lede: "Handy readouts." },
+  { id: "tools", title: "Tools", lede: "Handy readouts and extras." },
 ];
 
 /** Module ids look like `vault:vault-3` when tied to one account. */

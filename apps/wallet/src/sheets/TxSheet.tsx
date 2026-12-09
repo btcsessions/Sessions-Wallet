@@ -43,6 +43,21 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
     };
   }, [p?.id, p?.status, account?.rail]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Spending paying to, or paid from, the chain: the transaction it rode in.
+  const [chainTxid, setChainTxid] = useState<string | null>(null);
+  useEffect(() => {
+    setChainTxid(null);
+    if (!p || account?.rail !== "spark" || p.method !== "bitcoinAddress") return;
+    let alive = true;
+    api()
+      .then((a) => a.paymentTxid(p.account, p.id))
+      .then((t) => alive && setChainTxid(t))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [p?.id, p?.status, account?.rail]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const backButton = back ? (
     <button className="text-button" onClick={() => open({ name: "account", id: back })}>
       Back
@@ -95,7 +110,7 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
       }
     });
 
-  const txid = details?.txid ?? (TXID.test(p.id) ? p.id : null);
+  const txid = details?.txid ?? chainTxid ?? (TXID.test(p.id) ? p.id : null);
   const amount = p.direction === "outgoing" ? p.amountSat + p.feeSat : p.amountSat;
   // On-chain accounts keep the label as the payment's description; the
   // others have a description of their own (an invoice's memo) and a label.
@@ -166,17 +181,13 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
 
       {txid && (
         <>
-          {advanced && (
-            <>
-              <p className="group-label">Transaction ID</p>
-              <div className="group">
-                <div className="cell detail-row">
-                  <span className="detail-value mono">{txid}</span>
-                  <CopyButton text={txid} label="" />
-                </div>
-              </div>
-            </>
-          )}
+          <p className="group-label">Transaction ID</p>
+          <div className="group">
+            <div className="cell detail-row">
+              <span className="detail-value mono">{txid}</span>
+              <CopyButton text={txid} label="" />
+            </div>
+          </div>
           <button className="btn block" style={{ marginBottom: 18 }} onClick={() => void openExternal(`https://mempool.space/tx/${txid}`)}>
             <Icon name="link" size={16} />
             View on mempool.space

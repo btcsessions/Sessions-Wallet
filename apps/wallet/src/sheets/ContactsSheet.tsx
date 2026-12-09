@@ -33,7 +33,7 @@ export function ContactForm({ contact, address: initialAddress, onDone }: { cont
       <div className="group">
         <label className="cell">
           <span className="grow">Name</span>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Who is it?" autoFocus={!contact} maxLength={40} style={{ textAlign: "right" }} />
+          <input className="editable" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Who is it?" autoFocus={!contact} maxLength={40} style={{ textAlign: "right" }} />
         </label>
         <label className="cell">
           <span className="grow">Lightning address</span>

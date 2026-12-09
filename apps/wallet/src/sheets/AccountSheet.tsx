@@ -538,7 +538,7 @@ function RenameRow({ id, name }: { id: string; name: string }) {
     <div className="group">
       <label className="cell">
         <span className="grow">Name</span>
-        <input value={value} maxLength={32} style={{ textAlign: "right" }} onChange={(e) => setValue(e.target.value)} onBlur={() => void save()} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+        <input className="editable" aria-label="Wallet name" value={value} maxLength={32} style={{ textAlign: "right" }} onChange={(e) => setValue(e.target.value)} onBlur={() => void save()} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       </label>
     </div>
   );

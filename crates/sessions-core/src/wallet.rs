@@ -330,6 +330,12 @@ impl Wallet {
         .await
     }
 
+    /// The on-chain transaction behind a payment of an account that isn't
+    /// on-chain (see [`Rail::chain_txid`]).
+    pub async fn chain_txid(&self, account: &AccountId, payment: &str) -> Result<Option<String>> {
+        self.account(account).await?.chain_txid(payment).await
+    }
+
     /// Chain details for an on-chain transaction. `None` when the account
     /// isn't on-chain.
     pub async fn tx_details(&self, account: &AccountId, txid: &str) -> Result<Option<TxDetails>> {

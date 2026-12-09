@@ -898,6 +898,10 @@ export const mockApi: WalletApi = {
   async labelNext() {
     await sleep(100);
   },
+  async paymentTxid(account, payment) {
+    const p = activity.find((x) => x.id === payment && x.account === account);
+    return p && p.method === "bitcoinAddress" ? "4f3a9c0e71b2d85a6c1e09f7b3d2a4c8e5f60718293a4b5c6d7e8f9012ab7f9c" : null;
+  },
   async setFrozen(account, outpoint, frozen) {
     mockBackupSoon();
     const u = mockUtxos.get(account)?.find((x) => x.outpoint === outpoint);

@@ -1894,6 +1894,13 @@ pub async fn label_next(
     )
 }
 
+/// The on-chain transaction behind a Spending payment that went to, or
+/// came from, the chain. `null` when it has none or it isn't known yet.
+#[tauri::command]
+pub async fn payment_txid(state: State<'_, AppState>, account: AccountId, payment: String) -> Result<Option<String>> {
+    wallet(&state).await?.chain_txid(&account, &payment).await
+}
+
 /// Freeze (never spend automatically) or unfreeze an on-chain coin.
 #[tauri::command]
 pub async fn set_frozen(
