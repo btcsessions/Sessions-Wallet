@@ -137,7 +137,7 @@ impl SparkAccount {
             .await
             .map_err(rail_err)?;
         let chain = self.chain_service.clone().ok_or_else(|| {
-            Error::Unsupported("broadcast recoveries with this chain backend".into())
+            Error::Unsupported("send recoveries with this chain backend".into())
         })?;
         let mut sent = Vec::new();
         for tx in built.transactions {
@@ -154,7 +154,7 @@ impl SparkAccount {
                     } else {
                         tracing::warn!("spark: recovery broadcast failed: {m}");
                         if sent.is_empty() {
-                            return Err(Error::Network(format!("Couldn't broadcast the recovery: {m}")));
+                            return Err(Error::Network(format!("Couldn't send the recovery: {m}")));
                         }
                     }
                 }

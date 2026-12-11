@@ -442,7 +442,7 @@ impl OnchainAccount {
             .map_err(err)?;
         if !finalized {
             return Err(Error::Unsupported(
-                "broadcast yet – signatures are still missing".into(),
+                "send yet – signatures are still missing".into(),
             ));
         }
         Ok((psbt, unfinalized))

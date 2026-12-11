@@ -148,7 +148,7 @@ impl Esplora {
         }
         if status.is_success() {
             return Err(Broadcast::Transport(format!(
-                "unexpected broadcast reply: {body}"
+                "unexpected reply when sending: {body}"
             )));
         }
         if already_known(body) {
@@ -173,8 +173,8 @@ pub enum Broadcast {
 impl std::fmt::Display for Broadcast {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Broadcast::Rejected(m) => write!(f, "broadcast rejected: {m}"),
-            Broadcast::Transport(m) => write!(f, "broadcast failed: {m}"),
+            Broadcast::Rejected(m) => write!(f, "sending was rejected: {m}"),
+            Broadcast::Transport(m) => write!(f, "sending failed: {m}"),
         }
     }
 }

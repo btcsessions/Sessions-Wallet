@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { Execution, FeePriority } from "../api/types";
 import { AnimatedPsbtQR } from "../components/AnimatedQR";
 import { Icon } from "../components/Icon";
+import { SuccessCheck } from "../components/SuccessCheck";
 import { ScanButton, type ScanResult } from "../components/Scanner";
 import { CopyButton, Sheet, useBusy } from "../components/ui";
 import { DeviceIcon, deviceFor } from "../hw/devices";
@@ -32,6 +33,9 @@ async function signedFrom(r: ScanResult): Promise<string> {
 export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeePriority; onDone: () => void }) {
   const { refresh, accounts } = useWallet();
   const [signed, setSigned] = useState("");
+  // The signed transaction came from a scan (not typed into the paste box):
+  // the QR has done its job, so a check and Send take its place.
+  const [scanned, setScanned] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [unlock, setUnlock] = useState(false);
   // Sessions Signer: a wallet saved on it has to be unlocked before it can
@@ -63,7 +67,7 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
   const isTrezor = def?.connect === "trezor";
   const name = def && def.id !== "other" ? def.name : "your hardware wallet";
 
-  const broadcast = (psbt: string) =>
+  const send = (psbt: string) =>
     run(async () => {
       setError(null);
       try {
@@ -128,6 +132,33 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
         <button className="btn primary block" style={{ marginTop: 14 }} onClick={() => setSignerCode(false)}>
           Continue
         </button>
+      </Sheet>
+    );
+  }
+
+  if (scanned && signed) {
+    return (
+      <Sheet title="Ready to send">
+        <div style={{ display: "flex", justifyContent: "center", margin: "6px 0 14px" }}>
+          <SuccessCheck size={88} />
+        </div>
+        <p style={{ textAlign: "center", margin: "0 0 4px", fontWeight: 700, fontSize: 18, color: "var(--green)" }}>Signature scanned</p>
+        <p className="group-note" style={{ textAlign: "center", margin: "0 0 16px" }}>
+          Signed on {name}. Press Send to finish.
+        </p>
+        <button className="btn primary block" disabled={busy} onClick={() => send(signed)}>
+          {busy ? "Sending…" : "Send"}
+        </button>
+        {error && (
+          <p className="field-error" role="alert" style={{ marginTop: 14 }}>
+            <Icon name="warn" size={14} /> {error}
+          </p>
+        )}
+        <p style={{ textAlign: "center", margin: "16px 0 0" }}>
+          <button className="text-button" disabled={busy} onClick={() => (setScanned(false), setSigned(""), setError(null))}>
+            Scan again
+          </button>
+        </p>
       </Sheet>
     );
   }
@@ -215,28 +246,17 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
           <div className="qr-wrap">
             <AnimatedPsbtQR psbt={ns.psbtBase64} adjustable />
           </div>
-          {signed ? (
-            <>
-              <p className="group-note" style={{ textAlign: "center", color: "var(--green)" }}>
-                <Icon name="check" size={14} /> Signed transaction scanned
-              </p>
-              <button className="btn primary block" disabled={busy} onClick={() => broadcast(signed)}>
-                {busy ? "Broadcasting…" : "Broadcast"}
-              </button>
-            </>
-          ) : (
-            <ScanButton
-              className="btn primary block"
-              label="Scan signed transaction"
-              title="Scan signed transaction"
-              hint={`Scan the QR code ${name} shows after signing.`}
-              onResult={(r) =>
-                signedFrom(r)
-                  .then((p) => (setSigned(p), setError(null)))
-                  .catch((e) => setError(errorText(e)))
-              }
-            />
-          )}
+          <ScanButton
+            className="btn primary block"
+            label="Scan signed transaction"
+            title="Scan signed transaction"
+            hint={`Scan the QR code ${name} shows after signing.`}
+            onResult={(r) =>
+              signedFrom(r)
+                .then((p) => (setSigned(p), setScanned(true), setError(null)))
+                .catch((e) => setError(errorText(e)))
+            }
+          />
         </>
       )}
 
@@ -269,8 +289,8 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
               <textarea value={signed} onChange={(e) => setSigned(e.target.value)} placeholder="Paste the signed PSBT" spellCheck={false} />
             </label>
           </div>
-          <button className="btn block" disabled={!signed.trim() || busy} onClick={() => broadcast(signed)}>
-            {busy ? "Broadcasting…" : "Broadcast"}
+          <button className="btn block" disabled={!signed.trim() || busy} onClick={() => send(signed)}>
+            {busy ? "Sending…" : "Send"}
           </button>
         </>
       )}

@@ -73,7 +73,7 @@ export const DEVICES: DeviceDef[] = [
     connect: "qr",
     via: "Air-gapped, by QR code",
     viaDesktop: "Air-gapped, by QR code (webcam)",
-    exportHint: "On your signer: Pair app › Single Sig › Native SegWit › Sparrow. Scan the animated QR.",
+    exportHint: "On your signer: Pair app › Sessions Wallet. Scan the animated QR.",
   },
 ];
 
