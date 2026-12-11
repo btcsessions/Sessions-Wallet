@@ -160,6 +160,19 @@ pub async fn reveal_phrase(state: State<'_, AppState>, passcode: String) -> Resu
     Ok(seed.phrase().to_string())
 }
 
+/// The unlock code for Sessions Signer number `signer`, as the text of the
+/// QR that signer scans (see `Seed::signer_unlock_code`). The wallet must be
+/// open. The code is half of a pair: it opens nothing without the signer's
+/// own card, so it is shown without asking for the passcode again, with the
+/// screen protected like any other secret.
+#[tauri::command]
+pub async fn signer_unlock_code(state: State<'_, AppState>, signer: u32) -> Result<String> {
+    state.check_screen()?;
+    let guard = state.inner.lock().await;
+    let u = guard.as_ref().ok_or(Error::Locked)?;
+    Ok(u.seed.signer_unlock_code(signer)?.to_string())
+}
+
 pub(crate) fn check_passcode(p: &str) -> Result<()> {
     if p.len() < 6 {
         return Err(Error::Invalid("Use a passcode of at least 6 digits".into()));

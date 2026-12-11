@@ -236,6 +236,7 @@ pub fn run() {
             commands::unlock,
             commands::lock,
             commands::reveal_phrase,
+            commands::signer_unlock_code,
             commands::accounts,
             commands::add_account,
             commands::rename_account,

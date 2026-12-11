@@ -205,6 +205,8 @@ export interface WalletApi {
   scanDescriptors(descriptors: string[]): Promise<FoundAccount[]>;
   /** Jade QR unlock: CBOR of Jade's `jade-pin` QR in, CBOR of the reply QR out (relayed via Jade's PIN server). */
   jadeQrPin(request: Uint8Array): Promise<Uint8Array>;
+  /** Sessions Signer: the unlock code for signer number `signer` (0 is the first), as the text of the QR it scans. */
+  signerUnlockCode(signer: number): Promise<string>;
   /** Sync one account now (the Receive screen polls this while it waits). */
   syncAccount(id: string): Promise<void>;
   /** Quick check for a payment to a receive target (its `watchId`); true when something new arrived. */

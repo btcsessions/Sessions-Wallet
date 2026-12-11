@@ -9,6 +9,7 @@ import { LedgerProgress, useLedgerProgress } from "../hw/LedgerProgress";
 import { isMobile, trezorDescriptor, trezorDescriptors, type TrezorScript } from "../hw/trezor";
 import { errorText, formatSats } from "../format";
 import { JadeQrUnlock } from "../hw/JadeUnlock";
+import { SignerUnlockCode, isSessionsSigner, rememberSigner } from "../hw/SignerUnlock";
 import { BitboxProgress, useBitboxProgress } from "../hw/BitboxProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "../hw/JadeProgress";
 import { switchMode } from "../state/mode";
@@ -45,6 +46,12 @@ export function AddHardwareSheet() {
   } | null>(null);
   const [adding, setAdding] = useState<number | null>(null);
   const [unlock, setUnlock] = useState(false);
+  // Sessions Signer: the unlock code comes first. "saved": it was shown the
+  // code (to save the wallet on its card, or to open one saved before).
+  const isSigner = isSessionsSigner(device?.name);
+  const [signerStep, setSignerStep] = useState<"code" | "scan">("code");
+  const [signer, setSigner] = useState(0);
+  const [saved, setSaved] = useState(true);
   const [talking, setTalking] = useState(false);
   const bitbox = useBitboxProgress(talking && device?.connect === "bitbox");
   const [jadeMode, setJadeMode] = useState<JadeMode>("ble");
@@ -98,6 +105,7 @@ export function AddHardwareSheet() {
         device: device.name,
         private: useWallet.getState().privateOpen,
       });
+      if (isSigner) rememberSigner(account.id, saved ? signer : "none");
       const { accounts: all, layout } = useWallet.getState();
       if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
@@ -196,7 +204,10 @@ export function AddHardwareSheet() {
       className="text-button"
       onClick={() => {
         if (preview) setPreview(null);
-        else {
+        else if (isSigner && signerStep === "scan") {
+          setSignerStep("code");
+          setError(null);
+        } else {
           setDevice(null);
           setError(null);
         }
@@ -226,6 +237,8 @@ export function AddHardwareSheet() {
               onClick={() => {
                 setDevice(d);
                 setLabel(d.name);
+                setSignerStep("code");
+                setSaved(true);
               }}
             >
               <DeviceIcon device={d.name} size={40} />
@@ -265,6 +278,12 @@ export function AddHardwareSheet() {
             <span className="grow">Device</span>
             <span className="value">{device.name}</span>
           </div>
+          {isSigner && (
+            <div className="cell">
+              <span className="grow">Saved on the signer</span>
+              <span className="value">{saved ? "Yes" : "No"}</span>
+            </div>
+          )}
           {advanced && (
             <>
               <div className="cell">
@@ -284,7 +303,7 @@ export function AddHardwareSheet() {
             {preview.firstAddress}
           </div>
         </div>
-        <p className="group-note">Check this matches the first address your {device.name} shows. If it doesn't, don't use this account.</p>
+        <p className="group-note">Check this matches the first address your {isSigner ? "signer" : device.name} shows. If it doesn't, don't use this account.</p>
         <button className="btn primary block" disabled={busy} onClick={add}>
           {busy ? "Adding…" : `Add ${label.trim() || device.name}`}
         </button>
@@ -315,6 +334,43 @@ export function AddHardwareSheet() {
       />
     </div>
   );
+
+  // Sessions Signer, step 2: show it the unlock code (it saves the wallet on
+  // its card with it, or opens one saved earlier), then scan it like any other.
+  if (isSigner && signerStep === "code") {
+    return (
+      <Sheet title={device.name} left={back} right={<span />}>
+        <div className="hw-hero">
+          <DeviceIcon device={device.name} size={56} />
+        </div>
+        <SignerUnlockCode signer={signer} onSigner={setSigner} notice="On your signer, choose Save to device and scan this unlock code." />
+        <button
+          className="btn primary block"
+          style={{ marginTop: 14 }}
+          onClick={() => {
+            setSaved(true);
+            setSignerStep("scan");
+          }}
+        >
+          Next: scan your signer
+        </button>
+        <p className="group-note" style={{ marginTop: 12 }}>
+          Already saved on this signer? Choose Unlock on it and scan the same code.
+        </p>
+        <p style={{ textAlign: "center", margin: "10px 0 0" }}>
+          <button
+            className="text-button"
+            onClick={() => {
+              setSaved(false);
+              setSignerStep("scan");
+            }}
+          >
+            Not saving to the signer? Skip
+          </button>
+        </p>
+      </Sheet>
+    );
+  }
 
   // Step 2: connect or scan.
   return (
@@ -389,7 +445,7 @@ export function AddHardwareSheet() {
             </>
           ) : (
             <>
-              <p className="notice">{device.exportHint}</p>
+              <p className="notice">{isSigner && saved ? `Your signer now shows "Saved to device". ${device.exportHint}` : device.exportHint}</p>
               <ScanButton
                 className="btn primary block"
                 label="Scan wallet QR"

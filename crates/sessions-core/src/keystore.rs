@@ -89,6 +89,65 @@ impl Seed {
     }
 }
 
+/// Sessions Signer: the most signers one wallet can hold keys for.
+pub const MAX_SIGNER: u32 = 999;
+
+impl Seed {
+    /// The unlock code for Sessions Signer number `signer` (0 for the first):
+    /// the text of the QR that signer scans to save a wallet on its card, and
+    /// later to open it again.
+    ///
+    /// `SESSIONS-UNLOCK:1:<signer>:<64 hex>:<8 hex check>`
+    ///
+    /// The key is standard BIP85, the "hex" application, 32 bytes, index =
+    /// signer number (`m/83696968'/128169'/32'/<signer>'`), so any BIP85 tool
+    /// can remake it from the recovery phrase. This is a separate index space
+    /// from the 12-word children in [`child`]. The check is the first 8 hex
+    /// characters of the SHA-256 of everything before the last colon.
+    ///
+    /// **Never change any of this once shipped**: every saved signer depends
+    /// on it. The signer firmware's `models/unlock_code.py` is the other half
+    /// and its tests pin the same values as ours.
+    pub fn signer_unlock_code(&self, signer: u32) -> Result<Zeroizing<String>> {
+        if signer > MAX_SIGNER {
+            return Err(Error::Crypto("signer number out of range".into()));
+        }
+        let key = bip85_hex(&self.master_xpriv(Network::Bitcoin)?, 32, signer)?;
+        let mut body = Zeroizing::new(format!("SESSIONS-UNLOCK:1:{signer}:"));
+        for b in key.iter() {
+            body.push_str(&format!("{b:02X}"));
+        }
+        let check = bitcoin::hashes::sha256::Hash::hash(body.as_bytes()).to_byte_array();
+        let mut code = Zeroizing::new(String::with_capacity(body.len() + 9));
+        code.push_str(&body);
+        code.push(':');
+        for b in &check[..4] {
+            code.push_str(&format!("{b:02X}"));
+        }
+        Ok(code)
+    }
+}
+
+/// BIP85 "hex" application (128169'): `bytes` (16 to 64) of entropy at `index`.
+fn bip85_hex(master: &Xpriv, bytes: usize, index: u32) -> Result<Zeroizing<Vec<u8>>> {
+    if !(16..=64).contains(&bytes) {
+        return Err(Error::Crypto("BIP85 hex is 16 to 64 bytes".into()));
+    }
+    let secp = Secp256k1::new();
+    let path = DerivationPath::from_str(&format!("m/83696968'/128169'/{bytes}'/{index}'"))
+        .map_err(|e| Error::Crypto(e.to_string()))?;
+    let derived = master
+        .derive_priv(&secp, &path)
+        .map_err(|e| Error::Crypto(e.to_string()))?;
+
+    let mut engine = hmac::HmacEngine::<sha512::Hash>::new(b"bip-entropy-from-k");
+    engine.input(&derived.private_key.secret_bytes());
+    let mut entropy = hmac::Hmac::<sha512::Hash>::from_engine(engine).to_byte_array();
+    let out = Zeroizing::new(entropy[..bytes].to_vec());
+    entropy.zeroize();
+    Ok(out)
+}
+
 fn bip85_from_master(master: &Xpriv, index: u32) -> Result<Seed> {
     let words = 12u32;
     let secp = Secp256k1::new();
@@ -331,6 +390,54 @@ mod tests {
             m.phrase().as_str(),
             "girl mad pet galaxy egg matter matrix prison refuse sense ordinary nose"
         );
+    }
+
+    /// Official BIP85 test vector (hex application, 64 bytes, index 0).
+    #[test]
+    fn bip85_hex_vector() {
+        let xprv = Xpriv::from_str(
+            "xprv9s21ZrQH143K2LBWUUQRFXhucrQqBpKdRRxNVq2zBqsx8HVqFk2uYo8kmbaLLHRdqtQpUm98uKfu3vca1LqdGhUtyoFnCNkfmXRyPXLjbKb",
+        )
+        .unwrap();
+        let hex: String = bip85_hex(&xprv, 64, 0).unwrap().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "492db4698cf3b73a5a24998aa3e9d7fa96275d85724a91e71aa2d645442f878555d078fd1f1f67e368976f04137b1f7a0d19232136ca50c44614af72b5582a5c"
+        );
+        assert!(bip85_hex(&xprv, 15, 0).is_err() && bip85_hex(&xprv, 65, 0).is_err());
+    }
+
+    /// Pinned against the Sessions Signer firmware (its `tests/test_unlock_code.py`
+    /// and `sessions/os/target_selftest.py` hold the same values). If this test
+    /// ever needs changing, saved signers stop opening: don't.
+    #[test]
+    fn signer_unlock_code_is_pinned() {
+        let zoo = Seed::from_phrase("zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong").unwrap();
+        assert_eq!(
+            zoo.signer_unlock_code(0).unwrap().as_str(),
+            "SESSIONS-UNLOCK:1:0:C8E13C54DFEBEA496B2F3BCDE9D92FC548119EC977037BA200294B7BE6AC83D3:89E2D03C"
+        );
+        let abandon = Seed::from_phrase(ABANDON).unwrap();
+        let key = |n: u32| abandon.signer_unlock_code(n).unwrap().split(':').nth(3).unwrap().to_lowercase();
+        assert_eq!(key(0), "e477d4694160a384b28ee2f72b54edcf0822fd6e1ee1780447455cdbed8f8c45");
+        assert_eq!(key(1), "1cbcb9200cc786c83bc6307b112d113fb1f8426ca52aa1acdad4bb8b29a52169");
+    }
+
+    #[test]
+    fn signer_unlock_codes_differ_per_signer_and_stay_in_range() {
+        let seed = Seed::from_phrase(ABANDON).unwrap();
+        let a = seed.signer_unlock_code(0).unwrap();
+        let b = seed.signer_unlock_code(1).unwrap();
+        assert_ne!(*a, *b);
+        assert_eq!(*a, *seed.signer_unlock_code(0).unwrap());
+        // Only characters a QR stores compactly, in five parts
+        assert!(a.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == ':' || c == '-'));
+        assert_eq!(a.split(':').count(), 5);
+        assert!(seed.signer_unlock_code(MAX_SIGNER).is_ok());
+        assert!(seed.signer_unlock_code(MAX_SIGNER + 1).is_err());
+        // The signer's key is not one of the wallet's 12-word children
+        let spark = seed.bip85_child(child::SPARK).unwrap().phrase().to_string();
+        assert!(!a.contains(&spark));
     }
 
     #[test]

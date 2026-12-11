@@ -131,6 +131,7 @@ export const tauriApi: WalletApi = {
   discoverHotAccounts: () => invoke("discover_hot_accounts"),
   scanDescriptors: (descriptors) => invoke("scan_descriptors", { descriptors }),
   jadeQrPin: async (request) => new Uint8Array(await invoke<number[]>("jade_qr_pin", { request: Array.from(request) })),
+  signerUnlockCode: (signer) => invoke("signer_unlock_code", { signer }),
   syncAccount: (id) => invoke("sync_account", { id }),
   checkIncoming: (account, watchId) => invoke("check_incoming", { account, watchId }),
   watchAddress: (account, address) => invoke("watch_address", { account, address }),

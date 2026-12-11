@@ -65,6 +65,16 @@ export const DEVICES: DeviceDef[] = [
     viaDesktop: "Air-gapped, by QR code (webcam)",
     exportHint: "On SeedSigner: load your seed, then Export Xpub › Single Sig › Native SegWit › Sparrow. Scan the animated QR.",
   },
+  {
+    // Our own firmware for SeedSigner hardware. It can keep a wallet on its
+    // card, opened by an unlock code this wallet shows (see hw/SignerUnlock).
+    id: "sessions-signer",
+    name: "Sessions Signer",
+    connect: "qr",
+    via: "Air-gapped, by QR code",
+    viaDesktop: "Air-gapped, by QR code (webcam)",
+    exportHint: "On your signer: Pair app › Single Sig › Native SegWit › Sparrow. Scan the animated QR.",
+  },
 ];
 
 /** Accounts from a device that isn't in the list (older imports). */
@@ -91,7 +101,7 @@ export const jadeLiveHint = () =>
 /** The device definition for a stored device name (older accounts used short names). */
 export function deviceFor(name: string | undefined): DeviceDef {
   const n = (name ?? "").toLowerCase().replace(/\s+/g, "");
-  return DEVICES.find((d) => d.name.toLowerCase().replace(/\s+/g, "") === n) ?? DEVICES.find((d) => d.id !== "other" && n.includes(d.id.split("-")[0])) ?? GENERIC;
+  return DEVICES.find((d) => d.name.toLowerCase().replace(/\s+/g, "") === n) ?? DEVICES.find((d) => d.id !== "other" && n.includes(d.id === "sessions-signer" ? "sessionssigner" : d.id.split("-")[0])) ?? GENERIC;
 }
 
 /** Line drawings on a 24px grid, in the same stroke style as the app icons. */
@@ -107,6 +117,15 @@ function Drawing({ id }: { id: string }) {
           <rect x="7" y="3" width="10" height="18" rx="2" {...screen} />
           <path d="M10.3 10.6V9.4a1.7 1.7 0 0 1 3.4 0v1.2" strokeWidth="1.2" />
           <path d="M9.6 10.6h4.8v3.1L12 15.2l-2.4-1.5z" strokeWidth="1.2" />
+        </>
+      );
+    case "sessions-signer":
+      // Landscape body, screen on the left, a D-pad on the right.
+      return (
+        <>
+          <rect x="1.5" y="5" width="21" height="14" rx="2.5" />
+          <rect x="4" y="7.5" width="10.5" height="9" rx="0.8" {...screen} />
+          <path d="M18.3 9.6v4.8M15.9 12h4.8" />
         </>
       );
     case "seedsigner":

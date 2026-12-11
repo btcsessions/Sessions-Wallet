@@ -10,6 +10,7 @@ import { CopyButton, Sheet, useBusy } from "../components/ui";
 import { OptionGroup, OptionRow, OptionSwitch, OptionsPanel } from "../components/Options";
 import type { AccountInfo, DetailRow, LightningAddress } from "../api/types";
 import { DeviceIcon, deviceFor } from "../hw/devices";
+import { SignerUnlockCode, isSessionsSigner, rememberSigner, signerFor } from "../hw/SignerUnlock";
 import { amountParts, balanceText, errorText, formatFiat, formatSats, held } from "../format";
 import { PendingClock } from "../components/PendingClock";
 import { SpendingDeposits } from "../components/SpendingDeposits";
@@ -74,6 +75,10 @@ function AccountView({ a }: { a: AccountInfo }) {
   const mintsDown = useWallet((s) => mints.filter((m) => m.active && s.ecashContact[m.id]?.error).length);
   const [mintId, setMintId] = useState<string | null>(null);
   const intent = useAccountIntent((s) => s.intent);
+  // Sessions Signer: unlock the wallet saved on it without sending anything.
+  const [unlocking, setUnlocking] = useState(false);
+  const [signerPick, setSignerPick] = useState<number | null>(null);
+  const signerSaved = a.custody.type === "hardware" && isSessionsSigner(a.custody.device) ? signerFor(id) : "none";
 
   const { value, suffix } = amountParts(held(a), unit, price, currency);
   // Under the balance: the same amount the other way (dollars under sats, sats under dollars).
@@ -311,6 +316,34 @@ function AccountView({ a }: { a: AccountInfo }) {
     </>
   );
 
+  if (unlocking && signerSaved !== "none" && a.custody.type === "hardware") {
+    return (
+      <Sheet
+        title="Unlock signer"
+        left={
+          <button className="text-button" onClick={() => setUnlocking(false)}>
+            Back
+          </button>
+        }
+      >
+        <div className="hw-hero" style={{ width: 64, height: 64, borderRadius: 18, marginBottom: 12 }}>
+          <DeviceIcon device={a.custody.device} size={38} />
+        </div>
+        <SignerUnlockCode
+          signer={signerPick ?? signerSaved}
+          onSigner={(n) => {
+            setSignerPick(n);
+            rememberSigner(id, n);
+          }}
+          notice="On your signer, press Unlock and scan this code. It stays unlocked until you switch it off."
+        />
+        <button className="btn primary block" style={{ marginTop: 14 }} onClick={() => setUnlocking(false)}>
+          Done
+        </button>
+      </Sheet>
+    );
+  }
+
   const view = panel?.view;
   return (
     <Sheet
@@ -349,6 +382,13 @@ function AccountView({ a }: { a: AccountInfo }) {
           </button>
         )}
       </div>
+
+      {signerSaved !== "none" && (
+        <button className="btn block" style={{ marginTop: 10 }} onClick={() => setUnlocking(true)}>
+          <Icon name="lock" size={16} />
+          Unlock signer
+        </button>
+      )}
 
       {a.scanning && (
         <div className="acct-alert quiet" role="status">

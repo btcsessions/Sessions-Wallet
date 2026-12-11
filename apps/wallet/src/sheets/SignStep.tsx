@@ -10,6 +10,7 @@ import { DeviceIcon, deviceFor } from "../hw/devices";
 import { isMobile, trezorSign } from "../hw/trezor";
 import { errorText } from "../format";
 import { JadeQrUnlock } from "../hw/JadeUnlock";
+import { SignerUnlockCode, isSessionsSigner, rememberSigner, signerFor } from "../hw/SignerUnlock";
 import { BitboxProgress, useBitboxProgress } from "../hw/BitboxProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "../hw/JadeProgress";
 import { useWallet } from "../state/store";
@@ -33,6 +34,10 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
   const [signed, setSigned] = useState("");
   const [showManual, setShowManual] = useState(false);
   const [unlock, setUnlock] = useState(false);
+  // Sessions Signer: a wallet saved on it has to be unlocked before it can
+  // sign, so its unlock code comes first (see hw/SignerUnlock).
+  const [signerCode, setSignerCode] = useState(true);
+  const [signer, setSigner] = useState<number | null>(null);
   const [talking, setTalking] = useState(false);
   const bitbox = useBitboxProgress(talking);
   const jade = useJadeProgress(talking);
@@ -102,6 +107,31 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
 
   const more = ns.signaturesNeeded > 1 ? ` and ${ns.signaturesNeeded - 1} more cosigner${ns.signaturesNeeded > 2 ? "s" : ""}` : "";
 
+  // The phone can't know whether the signer is already unlocked, so there is
+  // one button: Continue. Accounts paired without saving skip this.
+  const savedOn = account && isSessionsSigner(device) ? signerFor(account.id) : "none";
+  if (account && savedOn !== "none" && signerCode) {
+    const n = signer ?? savedOn;
+    return (
+      <Sheet title="Sign on your device">
+        <div className="hw-hero" style={{ width: 64, height: 64, borderRadius: 18, marginBottom: 12 }}>
+          <DeviceIcon device={device} size={38} />
+        </div>
+        <SignerUnlockCode
+          signer={n}
+          onSigner={(v) => {
+            setSigner(v);
+            rememberSigner(account.id, v);
+          }}
+          notice="If your signer is locked, press Unlock on it and scan this code."
+        />
+        <button className="btn primary block" style={{ marginTop: 14 }} onClick={() => setSignerCode(false)}>
+          Continue
+        </button>
+      </Sheet>
+    );
+  }
+
   return (
     <Sheet title="Sign on your device">
       {device && (
@@ -162,6 +192,13 @@ export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeeP
             <p style={{ textAlign: "center", margin: "0 0 10px" }}>
               <button className="text-button" onClick={() => setUnlock(true)}>
                 Jade locked? Unlock it with QR first
+              </button>
+            </p>
+          )}
+          {savedOn !== "none" && (
+            <p style={{ textAlign: "center", margin: "0 0 10px" }}>
+              <button className="text-button" onClick={() => setSignerCode(true)}>
+                Signer locked? Back to the unlock code
               </button>
             </p>
           )}

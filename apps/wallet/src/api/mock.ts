@@ -864,6 +864,14 @@ export const mockApi: WalletApi = {
     await sleep(700);
     return request.slice(0, 16);
   },
+  async signerUnlockCode(signer) {
+    // Same shape as the real thing (a pretend key, a real check), so the QR looks right.
+    const key = Array.from({ length: 32 }, (_, i) => ((i * 37 + signer * 11 + 5) & 0xff).toString(16).padStart(2, "0")).join("").toUpperCase();
+    const body = `SESSIONS-UNLOCK:1:${signer}:${key}`;
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)));
+    const check = Array.from(hash.slice(0, 4), (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    return `${body}:${check}`;
+  },
   async scanDescriptors(descriptors) {
     await sleep(800);
     return descriptors.slice(0, 1).map((descriptor, i) => ({ index: i + 1, balanceSat: 50_000, txCount: 1, descriptor }));
