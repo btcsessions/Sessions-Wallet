@@ -1348,3 +1348,14 @@ export interface BtcPlaceDetails {
   onchain: boolean;
   contactless: boolean;
 }
+
+/** Where Tor stands on this device. */
+export interface TorStatus {
+  /** Is Tor in this build of the app at all? */
+  available: boolean;
+  state: "off" | "starting" | "ready" | "failed";
+  /** How far connecting has got, 0 to 100. */
+  progress: number;
+  port: number | null;
+  error: string | null;
+}

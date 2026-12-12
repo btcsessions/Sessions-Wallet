@@ -4,6 +4,7 @@ import type { AccountInfo } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
+import { setTor, torLine, useTorStatus } from "../state/tor";
 import { SelectRow } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
@@ -82,8 +83,25 @@ export function PrivacySetting() {
   const hub = active.find((w) => w.id === privacy.hub) ?? active[0];
   const style = layout?.spendStyle ?? "efficient";
 
+  const tor = useTorStatus();
+  const torOn = !!privacy.tor;
+
   return (
     <>
+      <p className="group-label">Tor</p>
+      <div className="group">
+        <label className="cell">
+          <span className="grow gift-lines">
+            <span className="row-title">Use Tor</span>
+            <span className="row-sub">{torLine(torOn, tor)}</span>
+          </span>
+          <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => setTor(e.target.checked)} style={SWITCH} />
+        </label>
+      </div>
+      <p className="group-note">
+        Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device. <strong>Test build: Tor connects, but nothing in the wallet goes through it yet.</strong>
+      </p>
+
       <p className="group-label">On-chain sends</p>
       <div className="segmented" role="radiogroup" aria-label="Default for on-chain sends" style={{ marginBottom: 6 }}>
         <button role="radio" aria-checked={style === "efficient"} aria-pressed={style === "efficient"} onClick={() => setSpendStyle("efficient")}>

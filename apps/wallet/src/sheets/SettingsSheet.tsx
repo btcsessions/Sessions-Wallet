@@ -83,7 +83,9 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   useSecureScreen(!!phrase);
   const advanced = layout?.advanced ?? false;
   const payjoin = usePayjoinCount();
+  const torOn = useWallet((s) => !!s.synced.privacy.tor);
   const privacySub = [
+    torOn ? "Tor on" : "",
     layout?.spendStyle === "private" ? "Private sends" : "Efficient sends",
     payjoin && payjoin.of > 0 ? (payjoin.on ? `payjoin on ${payjoin.on} of ${payjoin.of}` : "payjoin off") : "",
   ]

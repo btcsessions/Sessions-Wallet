@@ -4,6 +4,7 @@ import { lockAfterMinutes } from "./state/autolock";
 import { refreshChainStatus } from "./components/NodeConnection";
 import { refreshSpendingHealth, resetSpendingHealth } from "./components/SpendingHealth";
 import { refreshEcashContact } from "./components/EcashContact";
+import { watchTor } from "./state/tor";
 import { ConfirmHost } from "./components/Confirm";
 import { PinHost } from "./components/PinPrompt";
 import { api } from "./api";
@@ -298,6 +299,9 @@ export function App() {
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
+
+  // Keep this device's Tor in step with the wallet's setting.
+  useEffect(() => watchTor(), []);
 
   // Is the chain server reachable? Every minute while unlocked, and on return.
   useEffect(() => {

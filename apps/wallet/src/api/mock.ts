@@ -309,6 +309,8 @@ let mockDeposits: Deposit[] = [
     refundTxid: null,
   },
 ];
+/** Pretend Tor: takes four seconds to connect. */
+const mockTor: { since: number | null } = { since: null };
 const mockPayjoin = new Set<string>();
 
 const mockElectrumDefaults = [
@@ -1074,6 +1076,15 @@ export const mockApi: WalletApi = {
   async setPayjoinReceive(account, enabled) {
     if (enabled) mockPayjoin.add(account);
     else mockPayjoin.delete(account);
+  },
+  async torStatus() {
+    if (mockTor.since === null) return { available: true, state: "off", progress: 0, port: null, error: null };
+    const progress = Math.min(100, Math.floor((Date.now() - mockTor.since) / 40));
+    return { available: true, state: progress >= 100 ? "ready" : "starting", progress, port: 19050, error: null };
+  },
+  async torSet(on) {
+    mockTor.since = on ? (mockTor.since ?? Date.now()) : null;
+    return this.torStatus();
   },
   async removeAccount(id) {
     if (privatePin !== null && privateSet().some((a) => a.id === id)) {

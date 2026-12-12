@@ -187,6 +187,10 @@ export interface WalletApi {
   /** Hot on-chain accounts only. */
   payjoinReceive(account: string): Promise<boolean>;
   setPayjoinReceive(account: string, enabled: boolean): Promise<void>;
+  /** Where Tor stands on this device. */
+  torStatus(): Promise<import("./types").TorStatus>;
+  /** Start or stop Tor on this device. Starting returns at once; `torStatus` says when it is connected. */
+  torSet(on: boolean): Promise<import("./types").TorStatus>;
   /** Coins in an on-chain account (advanced: coin control). */
   listUtxos(account: string): Promise<Utxo[]>;
   /** Label an address, transaction or coin; null removes it. */
