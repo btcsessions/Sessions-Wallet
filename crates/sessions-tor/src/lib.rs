@@ -20,8 +20,10 @@ use serde::{Deserialize, Serialize};
 type CallFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
 
+/// The loaded library. It is never unloaded: Tor runs threads of its own
+/// inside it, and unloading code that threads are still running crashes the
+/// program (seen on Windows).
 struct Lib {
-    _lib: libloading::Library,
     call: CallFn,
     free: FreeFn,
 }
@@ -93,7 +95,8 @@ impl Tor {
                         libloading::Library::new(path).and_then(|lib| {
                             let call = *lib.get::<CallFn>(b"tor_bridge_call\0")?;
                             let free = *lib.get::<FreeFn>(b"tor_bridge_free\0")?;
-                            Ok(Lib { _lib: lib, call, free })
+                            std::mem::forget(lib);
+                            Ok(Lib { call, free })
                         })
                     };
                     match loaded {
@@ -184,13 +187,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sw-tor-{}", std::process::id()));
         let tor = Tor::new(vec![PathBuf::from(path)], dir.clone());
         assert_eq!(tor.status(), TorStatus::off(true, None));
+        eprintln!("loaded; starting");
         let s = tor.start().expect("starts");
+        eprintln!("started: {s:?}");
         assert!(s.available && s.port.is_some(), "{s:?}");
         assert!(s.state == "starting" || s.state == "ready", "{s:?}");
         assert_eq!(tor.proxy(), s.port.map(|p| format!("socks5h://127.0.0.1:{p}")));
         // Starting again is not an error and keeps the same port.
         assert_eq!(tor.start().expect("again").port, s.port);
         assert_eq!(tor.stop().expect("stops").state, "off");
+        eprintln!("stopped");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
