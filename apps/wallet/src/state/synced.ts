@@ -62,7 +62,7 @@ export interface Synced {
    * first; an account not listed is a wallet of its own. The
    * native side reads the last two (`config::ecash_in_use`).
    */
-  privacy: { hub: string | null; ecashOff?: boolean; pausedMints?: string[]; wallets?: { id: string; mints: string[] }[] };
+  privacy: { hub: string | null; /** Lightning payments and receives start on Private (through ecash) instead of Fast. */ lightningPrivate?: boolean; ecashOff?: boolean; pausedMints?: string[]; wallets?: { id: string; mints: string[] }[] };
 }
 
 export const SYNCED_DEFAULTS: Synced = {

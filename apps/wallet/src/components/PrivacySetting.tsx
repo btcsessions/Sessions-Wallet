@@ -121,8 +121,16 @@ export function PrivacySetting() {
                 <span className="value">{hub.name}</span>
               </div>
             )}
+            <label className="cell">
+              <span className="grow">Private by default</span>
+              <input type="checkbox" role="switch" aria-label="Lightning payments start on Private" checked={!!privacy.lightningPrivate} onChange={(e) => void setEcash({ lightningPrivate: e.target.checked })} style={SWITCH} />
+            </label>
           </div>
-          <p className="group-note">Choosing Private on a Lightning payment passes it through this ecash wallet, so it isn't tied to Spending.</p>
+          <p className="group-note">
+            {privacy.lightningPrivate
+              ? "Lightning payments and receives start on Private, through this ecash wallet. You can still pick Fast on each one."
+              : "Lightning payments and receives start on Fast. You can still pick Private on each one, which passes it through this ecash wallet."}
+          </p>
         </>
       )}
     </>

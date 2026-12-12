@@ -19,6 +19,15 @@ export function usePrivateHub(): AccountInfo | null {
   return ecash.find((a) => a.id === chosen) ?? ecash[0] ?? null;
 }
 
+/**
+ * What a Lightning payment or receive starts on: Private when Settings →
+ * Privacy says so, else Fast. Read once as the screen opens; the switch on
+ * the screen still changes it either way for that one payment.
+ */
+export function defaultSpeed(): Speed {
+  return useWallet.getState().synced.privacy.lightningPrivate ? "private" : "fast";
+}
+
 /** Fast or Private, for Lightning sends and receives (Advanced). */
 export function SpeedSwitch({
   value,

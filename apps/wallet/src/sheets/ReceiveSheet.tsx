@@ -10,7 +10,7 @@ import { deviceFor } from "../hw/devices";
 import { useWallet } from "../state/store";
 import { Icon } from "../components/Icon";
 import { activeAccounts } from "../modules/AccountModule";
-import { MintPicker, SpeedSwitch, usePrivateHub, type Speed } from "../components/PrivateLightning";
+import { MintPicker, SpeedSwitch, defaultSpeed, usePrivateHub, type Speed } from "../components/PrivateLightning";
 import { mintLabel, usePrivateOffered } from "../state/ecash";
 
 /**
@@ -80,7 +80,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
   const [quote, setQuote] = useState<ReceiveQuote | null>(null);
   const swap = viaSwap(account, method);
   // Private (Advanced): the payer pays the ecash mint; the sats move on to this account.
-  const [speed, setSpeed] = useState<Speed>("fast");
+  const [speed, setSpeed] = useState<Speed>(defaultSpeed);
   const hub = usePrivateHub();
   const privateOffered = usePrivateOffered();
   const mainMint = useWallet((s) => s.ecashMints.find((m) => m.wallet === accountId && m.main));

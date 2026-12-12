@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AccountInfo, Execution, FeePriority, Leg, PaymentRequest, Plan, Prepared, PrivateQuote, SpendStyle } from "../api/types";
-import { MintPicker, SpeedSwitch, privateCapable, usePrivateHub, type Speed } from "../components/PrivateLightning";
+import { MintPicker, SpeedSwitch, defaultSpeed, privateCapable, usePrivateHub, type Speed } from "../components/PrivateLightning";
 import { Icon } from "../components/Icon";
 import { ScanButton, scanText } from "../components/Scanner";
 import { AmountInput, FeePicker, HoldButton, QuoteNotes, Sheet, SpendStyleSwitch, feeEta, useBusy, useFeeRates } from "../components/ui";
@@ -95,7 +95,7 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
   const payers = useMemo(() => activeAccounts(accounts, layout).filter((a) => a.pays.length > 0 || a.id === initialFrom), [accounts, layout, initialFrom]);
 
   // Private Lightning (Advanced): Spending pays through the ecash mint.
-  const [speed, setSpeed] = useState<Speed>("fast");
+  const [speed, setSpeed] = useState<Speed>(defaultSpeed);
   const hub = usePrivateHub();
   const privatePayer = from ? accounts.find((a) => a.id === from && a.rail === "spark") : payers.find((a) => a.rail === "spark");
   const privateOffered = usePrivateOffered();

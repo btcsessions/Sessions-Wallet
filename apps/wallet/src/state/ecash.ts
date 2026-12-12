@@ -85,7 +85,7 @@ export function useHiddenModule(): (moduleId: string) => boolean {
   };
 }
 
-type EcashChange = Partial<Pick<Synced["privacy"], "ecashOff" | "pausedMints" | "hub" | "wallets">>;
+type EcashChange = Partial<Pick<Synced["privacy"], "ecashOff" | "pausedMints" | "hub" | "wallets" | "lightningPrivate">>;
 
 /**
  * Change the ecash settings and have the wallet act on it straight away
