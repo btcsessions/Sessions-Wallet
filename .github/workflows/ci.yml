@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `tor`: the branch Tor is being built on, so its app builds can be tested before main.
+    branches: [main, tor]
   pull_request:
   # Run by hand from the Actions tab (e.g. to get a Mac build).
   workflow_dispatch:
@@ -77,6 +78,7 @@ jobs:
           workspaces: |
             .
             native/marmot-bridge
+            native/tor-bridge
       - name: protoc
         shell: bash
         # Package managers, not GitHub release downloads (those keep timing out).
@@ -92,6 +94,8 @@ jobs:
           node-version: 22
       - name: Group messaging library (MarmotKit)
         run: scripts/build-marmot-bridge.sh --target aarch64-apple-darwin
+      - name: Tor library
+        run: scripts/build-tor-bridge.sh --target aarch64-apple-darwin
       - name: Build the app
         working-directory: apps/wallet
         env:
@@ -147,6 +151,9 @@ jobs:
       - if: runner.os == 'Linux'
         name: Group messaging library (MarmotKit)
         run: scripts/build-marmot-bridge.sh
+      - name: Tor library
+        shell: bash
+        run: scripts/build-tor-bridge.sh
       - working-directory: apps/wallet
         shell: bash
         # Windows: the .msi only. The NSIS .exe fetches its tools from GitHub
@@ -201,6 +208,10 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
         run: scripts/build-marmotkit.sh
+      - name: Tor library (Android)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: scripts/build-tor-bridge.sh --target aarch64-linux-android
       - uses: actions/setup-node@v4
         with:
           node-version: 22

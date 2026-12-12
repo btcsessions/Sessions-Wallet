@@ -33,6 +33,7 @@ mod paylabels;
 mod pos;
 mod spend;
 mod state;
+mod tor;
 mod vault;
 
 use std::sync::Arc;
@@ -100,6 +101,7 @@ pub fn run() {
                 let _ = emitter.emit("wallet-changed", ());
                 alerts::Alerts::changed(&emitter, account.clone());
             });
+            app.manage(tor::new(app.handle(), &dir));
             app.manage(bitbox::BitBoxState::new(&dir));
             app.manage(jade::JadeState::new());
             app.manage(ledger::LedgerState::new());
@@ -174,6 +176,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            tor::tor_status,
+            tor::tor_set,
             spend::spend_state,
             spend::bitrefill_sign_in,
             spend::bitrefill_finish_sign_in,

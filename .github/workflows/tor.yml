@@ -9,6 +9,7 @@ on:
     paths:
       - native/tor-bridge/**
       - scripts/build-tor-bridge.sh
+      - crates/sessions-tor/**
       - .github/workflows/tor.yml
   workflow_dispatch:
 
@@ -38,6 +39,13 @@ jobs:
       - name: Build the library the wallet loads
         shell: bash
         run: scripts/build-tor-bridge.sh
+      - name: The wallet's loader, against the library just built
+        shell: bash
+        # Loads it, starts it (a local port opens) and stops it.
+        run: |
+          export SESSIONS_TOR_BRIDGE_TEST="$(ls "$PWD"/apps/wallet/src-tauri/frameworks/*tor_bridge.* | head -1)"
+          echo "$SESSIONS_TOR_BRIDGE_TEST"
+          cargo test --locked -p sessions-tor -- --nocapture
       - name: Connect to the real Tor network
         working-directory: native/tor-bridge
         run: cargo run --release --locked --bin tor-probe

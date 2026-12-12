@@ -94,6 +94,9 @@ export CARGO_TARGET_DIR="$SRC/target/marmot-bridge"
 scripts/build-marmot-bridge.sh --target aarch64-apple-darwin
 unset CARGO_TARGET_DIR
 
+step "Tor library"
+scripts/build-tor-bridge.sh --target aarch64-apple-darwin
+
 step "The app"
 cd apps/wallet
 npm ci

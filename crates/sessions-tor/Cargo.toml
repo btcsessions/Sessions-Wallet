@@ -1,0 +1,13 @@
+[package]
+name = "sessions-tor"
+description = "Loads Sessions Wallet's Tor library (native/tor-bridge) and starts, stops and reports on it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+libloading = "0.8"

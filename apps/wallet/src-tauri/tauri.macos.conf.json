@@ -4,7 +4,8 @@
       "minimumSystemVersion": "11.0",
       "entitlements": "macos/Entitlements.plist",
       "frameworks": [
-        "frameworks/libmarmot_bridge.dylib"
+        "frameworks/libmarmot_bridge.dylib",
+        "frameworks/libtor_bridge.dylib"
       ],
       "dmg": {
         "windowSize": {

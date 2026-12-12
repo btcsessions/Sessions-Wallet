@@ -6700,6 +6700,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sessions-tor"
+version = "0.1.0"
+dependencies = [
+ "libloading 0.8.9",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "sessions-wallet-app"
 version = "0.1.0"
 dependencies = [
@@ -6728,6 +6738,7 @@ dependencies = [
  "sessions-group",
  "sessions-nwc",
  "sessions-spend",
+ "sessions-tor",
  "tauri",
  "tauri-build",
  "tauri-plugin-alerts",

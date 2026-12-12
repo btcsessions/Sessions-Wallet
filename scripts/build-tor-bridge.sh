@@ -43,7 +43,17 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/target/tor-bridge}"
 
 DIR="$CARGO_TARGET_DIR/${TRIPLE:+$TRIPLE/}release"
 if [[ "$TRIPLE" == *-linux-android* ]]; then
-  ls -la "$DIR/libtor_bridge.so"
+  # Into the Android project, so the APK carries it beside the app's own library.
+  case "$TRIPLE" in
+    aarch64-*) ABI=arm64-v8a ;;
+    armv7-*) ABI=armeabi-v7a ;;
+    x86_64-*) ABI=x86_64 ;;
+    *) ABI=x86 ;;
+  esac
+  JNI="$HERE/apps/wallet/src-tauri/gen/android/app/src/main/jniLibs/$ABI"
+  mkdir -p "$JNI"
+  cp "$DIR/libtor_bridge.so" "$JNI/"
+  ls -la "$JNI/libtor_bridge.so"
   exit 0
 fi
 mkdir -p "$OUT"
