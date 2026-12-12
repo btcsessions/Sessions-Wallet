@@ -1,0 +1,70 @@
+name: Tor bridge
+
+# The wallet's Tor library (native/tor-bridge). Builds it on every platform
+# the wallet ships for and proves it against the real Tor network: connect,
+# fetch from an ordinary host, fetch from an onion service.
+on:
+  push:
+    branches: [main, tor]
+    paths:
+      - native/tor-bridge/**
+      - scripts/build-tor-bridge.sh
+      - .github/workflows/tor.yml
+  workflow_dispatch:
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/tor-bridge
+      - name: Tests and lint
+        working-directory: native/tor-bridge
+        run: |
+          cargo test --release --locked
+          cargo clippy --release --locked --all-targets -- -D warnings
+      - name: Build the library the wallet loads
+        shell: bash
+        run: scripts/build-tor-bridge.sh
+      - name: Connect to the real Tor network
+        working-directory: native/tor-bridge
+        run: cargo run --release --locked --bin tor-probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tor-bridge-${{ matrix.os }}
+          path: apps/wallet/src-tauri/frameworks/*tor_bridge*
+
+  android:
+    # Cross-compiled for phones. Nothing runs here: an Android run is a
+    # device test.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/tor-bridge
+      - name: Build for Android (arm64)
+        run: |
+          # The NDK that ships on GitHub's Ubuntu runners.
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          echo "NDK: $ANDROID_NDK_HOME"
+          scripts/build-tor-bridge.sh --target aarch64-linux-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tor-bridge-android-arm64
+          path: target/tor-bridge/aarch64-linux-android/release/libtor_bridge.so

@@ -1,0 +1,39 @@
+# The wallet's Tor client: Arti (the Tor Project's Rust implementation) behind
+# a local SOCKS5 port and a tiny JSON C ABI, built as its own dynamic library.
+#
+# It is NOT part of the wallet's Cargo workspace: current Arti needs a newer
+# SQLite binding (rusqlite 0.36+) than the Lightning SDK pins (0.32), and one
+# program can link only one. The wallet loads this library at run time and
+# points its connections at the SOCKS5 port.
+#
+# Build: scripts/build-tor-bridge.sh
+[package]
+name = "tor-bridge"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+arti-client = { version = "0.49", default-features = false, features = ["tokio", "rustls", "onion-service-client", "compression", "static-sqlite"] }
+tor-rtcompat = { version = "0.49", default-features = false, features = ["tokio", "rustls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "unwind"
+
+[profile.dev]
+debug = false
