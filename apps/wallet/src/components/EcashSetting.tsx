@@ -3,11 +3,11 @@ import { mintLabel, openMints, setEcash, useEcashOff, useEcashWallets } from "..
 import { useWallet } from "../state/store";
 import { confirmDialog } from "./Confirm";
 import { Icon } from "./Icon";
-import { SelectRow, useBusy } from "./ui";
+import { useBusy } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
-/** Settings → Ecash: the switch, your ecash wallets, and which one private payments use. Each wallet's mints are on its own Mints screen. */
+/** Settings → Ecash: the switch and your ecash wallets. Each wallet's mints are on its own Mints screen; which wallet private Lightning uses is on Settings → Privacy. */
 export function EcashSetting() {
   const off = useEcashOff();
   const wallets = useEcashWallets();
@@ -17,8 +17,6 @@ export function EcashSetting() {
   const [busy, run] = useBusy();
   const held = wallets.reduce((s, w) => s + w.balanceSat, 0);
   const mintCount = wallets.reduce((n, w) => n + w.mints.length, 0);
-  const active = wallets.filter((w) => w.active);
-  const hub = active.find((w) => w.id === privacy.hub) ?? active[0];
 
   const toggleAll = (on: boolean) =>
     run(async () => {
@@ -84,15 +82,6 @@ export function EcashSetting() {
               ? "Open a wallet to see its mints: add one, change the main one, pause one that's giving trouble, or remove it. A new wallet keeps a separate balance and its own card."
               : "An ecash wallet holds sats at a mint and makes private Lightning payments. It can use several mints as one balance."}
           </p>
-
-          {active.length > 1 && hub && (
-            <>
-              <p className="group-label">Private Lightning</p>
-              <div className="group">
-                <SelectRow label="Goes through" value={hub.id} onChange={(id) => void setEcash({ hub: id })} options={active.map((w) => ({ value: w.id, label: w.name, detail: w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]) }))} />
-              </div>
-            </>
-          )}
         </>
       )}
     </>

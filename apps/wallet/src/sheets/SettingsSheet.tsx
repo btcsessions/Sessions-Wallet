@@ -19,17 +19,19 @@ import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
 import { PosSetting } from "../components/PosSetting";
+import { PrivacySetting, usePayjoinCount } from "../components/PrivacySetting";
 import { posCurrency, posRoutes, usePos } from "../state/pos";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
   display: "Display",
   wallet: "Wallet",
   security: "Security",
+  privacy: "Privacy",
   backup: "Backup & devices",
   spend: "Spend",
   trade: "Buy/Sell",
@@ -62,7 +64,7 @@ function MenuRow({ icon, tint, title, sub, onClick }: { icon: IconName; tint: st
 }
 
 export function SettingsSheet({ page: first }: { page?: string }) {
-  const { currencies, setCurrencies, layout, setStatus, close, setSpendStyle, open, accounts, theme } = useWallet();
+  const { currencies, setCurrencies, layout, setStatus, close, open, accounts, theme } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
   const spendOn = useSpend((s) => s.enabled);
   const tradeOn = useTrade((s) => s.enabled);
@@ -80,6 +82,13 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const [busy, run] = useBusy();
   useSecureScreen(!!phrase);
   const advanced = layout?.advanced ?? false;
+  const payjoin = usePayjoinCount();
+  const privacySub = [
+    layout?.spendStyle === "private" ? "Private sends" : "Efficient sends",
+    payjoin && payjoin.of > 0 ? (payjoin.on ? `payjoin on ${payjoin.on} of ${payjoin.of}` : "payjoin off") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   // Whether the recovery phrase is shown depends on how the wallet was made.
   useEffect(() => {
@@ -129,6 +138,8 @@ export function SettingsSheet({ page: first }: { page?: string }) {
               onClick={() => go("wallet")}
             />
             <MenuRow icon="shield" tint="#2f9e6b" title="Security" sub="Unlocking, and your recovery phrase" onClick={() => go("security")} />
+            {/* The privacy settings are Advanced ones; they used to be spread over three screens. */}
+            {advanced && !privateOpen && <MenuRow icon="eye-off" tint="#3d6fd6" title="Privacy" sub={privacySub} onClick={() => go("privacy")} />}
             <MenuRow icon="stack" tint="#1c8fc7" title="Backup & devices" sub="Wallet backup, check-ins and linked devices" onClick={() => go("backup")} />
             <MenuRow icon="bag" tint="#c2477f" title="Spend" sub={spendOn ? "Gift cards and your Bitrefill sign-in" : "The Spend tab is off"} onClick={() => go("spend")} />
             <MenuRow icon="swap" tint="#0f9d8a" title="Buy/Sell" sub={!tradeOn ? "The Buy/Sell tab is off" : wellSetUp ? "Bitcoin Well: your welltag and e-Transfer details" : "Buy and sell with Bitcoin Well"} onClick={() => go("trade")} />
@@ -143,7 +154,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
               />
             )}
             {!privateOpen && <MenuRow icon="bag" tint="#d4730b" title="Point of sale" sub={posSub(pos, posRoutes(pos, accounts, verified), posCurrency(pos, currency))} onClick={() => go("pos")} />}
-            {advanced && <MenuRow icon="server" tint="#5b6478" title="Advanced" sub="On-chain sends, your node, connected apps" onClick={() => go("advanced")} />}
+            {advanced && <MenuRow icon="server" tint="#5b6478" title="Advanced" sub="Your node, connected apps" onClick={() => go("advanced")} />}
           </div>
           {!privateOpen && pos.enabled && (
             <button className="btn primary block" style={{ marginTop: 22 }} onClick={() => usePos.getState().openTill()}>
@@ -283,22 +294,10 @@ export function SettingsSheet({ page: first }: { page?: string }) {
       {page === "trade" && <TradeSetting />}
       {page === "pos" && <PosSetting />}
       {page === "ecash" && <EcashSetting />}
+      {page === "privacy" && <PrivacySetting />}
 
       {page === "advanced" && (
         <>
-      <p className="group-label">On-chain sends</p>
-      <div className="segmented" style={{ marginBottom: 6 }}>
-        <button aria-pressed={(layout?.spendStyle ?? "efficient") === "efficient"} onClick={() => setSpendStyle("efficient")}>
-          Efficient
-        </button>
-        <button aria-pressed={layout?.spendStyle === "private"} onClick={() => setSpendStyle("private")}>
-          Private
-        </button>
-      </div>
-      <p className="group-note" style={{ margin: "0 16px 22px" }}>
-        The default for sends from on-chain accounts. You can switch on each send. Private looks like a coinjoin and costs more in fees.
-      </p>
-
       <NodeConnection />
           <p className="group-label">Apps and identity</p>
           <div className="group">
