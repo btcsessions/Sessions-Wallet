@@ -15,6 +15,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 CRATE="$HERE/native/tor-bridge"
 OUT="$HERE/apps/wallet/src-tauri/frameworks"
+# (Expanded below in a way macOS's old bash accepts when it is empty.)
 TARGET_ARGS=()
 TRIPLE=""
 if [[ "${1:-}" == "--target" ]]; then
@@ -38,7 +39,7 @@ if [[ "$TRIPLE" == *-linux-android* ]]; then
 fi
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/target/tor-bridge}"
-( cd "$CRATE" && cargo build --release --locked --lib "${TARGET_ARGS[@]}" )
+( cd "$CRATE" && cargo build --release --locked --lib ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} )
 
 DIR="$CARGO_TARGET_DIR/${TRIPLE:+$TRIPLE/}release"
 if [[ "$TRIPLE" == *-linux-android* ]]; then
