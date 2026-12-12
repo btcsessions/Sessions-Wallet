@@ -150,10 +150,6 @@ async fn handshake(client: &mut TcpStream) -> io::Result<(String, u16, Auth)> {
     if req[0] != VER {
         return Err(bad("not SOCKS5"));
     }
-    if req[1] != CMD_CONNECT {
-        reply(client, REP_CMD_NOT_SUPPORTED).await?;
-        return Err(bad("only CONNECT is supported"));
-    }
     let host = match req[3] {
         1 => {
             let mut a = [0u8; 4];
@@ -185,6 +181,13 @@ async fn handshake(client: &mut TcpStream) -> io::Result<(String, u16, Auth)> {
     };
     let mut port = [0u8; 2];
     client.read_exact(&mut port).await?;
+    // Refused only once the whole request has been read: closing with part
+    // of it unread makes Windows reset the connection, and the client can
+    // lose this reply.
+    if req[1] != CMD_CONNECT {
+        reply(client, REP_CMD_NOT_SUPPORTED).await?;
+        return Err(bad("only CONNECT is supported"));
+    }
     Ok((host, u16::from_be_bytes(port), auth))
 }
 

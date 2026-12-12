@@ -33,6 +33,8 @@ jobs:
           workspaces: native/tor-bridge
       - name: Tests and lint
         working-directory: native/tor-bridge
+        # bash: on Windows the default shell carries on past a failed line.
+        shell: bash
         run: |
           cargo test --release --locked
           cargo clippy --release --locked --all-targets -- -D warnings
