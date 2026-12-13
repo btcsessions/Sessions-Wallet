@@ -1361,3 +1361,20 @@ export interface TorStatus {
   /** Are the wallet's connections going through Tor right now? Decided at unlock, so it can lag the setting. */
   inUse: boolean;
 }
+
+/** What the Tor Project's own check says about a request sent the way the wallet's connections go. */
+export interface TorCheck {
+  isTor: boolean;
+  /** The address it arrived from: a Tor exit when `isTor`, otherwise yours. */
+  ip: string;
+}
+
+/** A public server that can be picked by name. */
+export interface PublicServer {
+  name: string;
+  url: string;
+  /** It answered through Tor when last checked. */
+  tor: boolean;
+  /** An onion address: only with Tor on. */
+  onion: boolean;
+}

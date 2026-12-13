@@ -47,3 +47,10 @@ pub async fn tor_status(tor: State<'_, Arc<Tor>>) -> Result<TorStatus, String> {
     let tor = tor.inner().clone();
     tauri::async_runtime::spawn_blocking(move || tor.status()).await.map_err(|e| e.to_string())
 }
+
+/// Ask the Tor Project's check page, through the wallet's own route,
+/// whether the wallet's traffic is arriving through Tor.
+#[tauri::command]
+pub async fn tor_check() -> Result<sessions_tor::route::TorCheck, String> {
+    sessions_tor::route::check().await
+}

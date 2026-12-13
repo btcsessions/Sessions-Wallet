@@ -123,6 +123,8 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
             .iter()
             .find(|n| &n.url == url)
             .map(|n| n.name.clone())
+            // A public server picked by name goes by its operator's name.
+            .or_else(|| electrum::PUBLIC_SERVERS.iter().find(|p| p.url == url.as_str()).map(|p| p.name.to_string()))
     });
     match config.chain_server()? {
         ChainServer::Electrum(servers) => {
@@ -284,13 +286,22 @@ pub async fn save_node(state: State<'_, AppState>, url: String, name: String, se
     apply_nodes(&state, guard, changed).await
 }
 
-/// Use a saved node on this device, or the public servers (`null`).
+/// The public servers that can be picked by name, and whether each works
+/// through Tor.
+#[tauri::command]
+pub fn public_servers() -> Vec<electrum::PublicServer> {
+    electrum::PUBLIC_SERVERS.to_vec()
+}
+
+/// Use a saved node on this device, one public server picked by name, or
+/// let the wallet choose among the public servers (`null`).
 #[tauri::command]
 pub async fn use_node(state: State<'_, AppState>, url: Option<String>) -> Result<NodeList> {
     let mut guard = state.inner.lock().await;
     let u = guard.as_mut().ok_or(Error::Locked)?;
     if let Some(url) = &url {
-        if !u.config.nodes.iter().any(|n| &n.url == url) {
+        // A node saved under a name, or one of the public servers picked by name.
+        if !u.config.nodes.iter().any(|n| &n.url == url) && !electrum::is_public_server(url) {
             return Err(Error::Invalid("That node isn't saved any more".into()));
         }
     }

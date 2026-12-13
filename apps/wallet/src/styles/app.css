@@ -8200,3 +8200,208 @@ button.acct-alert.tappable > svg:last-child {
   background: var(--accent);
   color: var(--on-accent);
 }
+
+
+/* ---------- Settings → Privacy ---------- */
+
+.privacy-tor .cell:first-child {
+  min-height: 76px;
+}
+
+.privacy-tor .row-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.settings-icon.privacy-tor-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--fill-strong);
+  color: var(--label-2);
+}
+
+.settings-icon.privacy-tor-icon.on {
+  background: #5b4bd6;
+  color: #fff;
+}
+
+[data-skin="sessions"] .settings-icon.privacy-tor-icon {
+  border-radius: 6px;
+}
+
+.privacy-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--label-2);
+}
+
+.privacy-state.ok {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.privacy-state.busy {
+  color: var(--accent-ink, var(--accent));
+  font-weight: 600;
+}
+
+.privacy-state.bad {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.privacy-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  background: currentColor;
+  flex: none;
+}
+
+.privacy-meter .row-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.privacy-bar {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.privacy-bar i {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fill-strong);
+}
+
+.privacy-bar i.on {
+  background: var(--green);
+}
+
+.privacy-lead {
+  margin: 0 16px 16px;
+  color: var(--label-2);
+  font-size: 14px;
+}
+
+.privacy-choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 16px;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+
+.sheet .privacy-choice {
+  background: var(--card-2);
+}
+
+.privacy-choice.on {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.privacy-choice .row-title,
+.privacy-choice .row-sub {
+  display: block;
+}
+
+.privacy-choice .row-title {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.privacy-radio {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 2px var(--label-3);
+  display: grid;
+  place-items: center;
+}
+
+.privacy-choice.on .privacy-radio {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.privacy-choice.on .privacy-radio::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--accent);
+}
+
+.privacy-cost {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.privacy-part > svg:first-child {
+  flex: none;
+  color: var(--label);
+}
+
+.privacy-part.direct,
+.privacy-part.direct > svg:first-child {
+  color: var(--label-2);
+}
+
+.privacy-tick {
+  display: flex;
+  color: var(--green);
+}
+
+.privacy-result.ok > svg {
+  color: var(--green);
+  flex: none;
+}
+
+.privacy-result.bad > svg {
+  color: var(--red);
+  flex: none;
+}
+
+.privacy-result .row-title,
+.privacy-result .row-sub {
+  display: block;
+}
+
+/* ---------- Public servers, and what to do when one is down ---------- */
+
+.node-tag {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.node-tag.ok {
+  color: var(--green);
+}
+
+.node-tag.bad {
+  color: var(--red);
+}
+
+.node-row:disabled {
+  opacity: 0.5;
+}
+
+.privacy-choice > .grow {
+  flex: 1;
+  min-width: 0;
+}

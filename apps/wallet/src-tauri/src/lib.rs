@@ -177,6 +177,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             tor::tor_status,
+            tor::tor_check,
             spend::spend_state,
             spend::bitrefill_sign_in,
             spend::bitrefill_finish_sign_in,
@@ -374,6 +375,7 @@ pub fn run() {
             node::nodes,
             node::save_node,
             node::use_node,
+            node::public_servers,
             node::forget_node,
             pos::pos_settings,
             pos::save_pos_settings,

@@ -1087,6 +1087,23 @@ export const mockApi: WalletApi = {
     const progress = Math.min(100, Math.floor((Date.now() - mockTor.since) / 40));
     return { available: true, state: progress >= 100 ? "ready" : "starting", progress, port: 19050, error: null, inUse: true };
   },
+  async torCheck() {
+    await sleep(900);
+    const st = await this.torStatus();
+    if (st.inUse && st.state !== "ready") throw "No answer in time";
+    return st.inUse ? { isTor: true, ip: "185.220.101.44" } : { isTor: false, ip: "203.0.113.7" };
+  },
+  async publicServers() {
+    return [
+      { name: "Blockstream", url: "ssl://electrum.blockstream.info:50002", tor: true, onion: false },
+      { name: "Bull Bitcoin", url: "ssl://fulcrum.bullbitcoin.com:50002", tor: true, onion: false },
+      { name: "BlueWallet", url: "ssl://electrum2.bluewallet.io:443", tor: true, onion: false },
+      { name: "ACINQ", url: "ssl://electrum.acinq.co:50002", tor: false, onion: false },
+      { name: "Bitaroo", url: "ssl://electrum.bitaroo.net:50002", tor: true, onion: false },
+      { name: "lu.ke", url: "ssl://bitcoin.lu.ke:50002", tor: true, onion: false },
+      { name: "Blockstream (onion)", url: "tcp://explorerzydxu5ecjrkwceayqybizmpjjznk5izmitf2modhcusuqlid.onion:110", tor: true, onion: true },
+    ];
+  },
   async removeAccount(id) {
     if (privatePin !== null && privateSet().some((a) => a.id === id)) {
       privateSets.set(privatePin, privateSet().filter((a) => a.id !== id));
@@ -1677,8 +1694,11 @@ export const mockApi: WalletApi = {
   },
   async chainStatus() {
     const n = mockNodes.saved.find((x) => x.id === mockNodes.current);
-    return n
-      ? { custom: true, server: n.id, name: n.name, connected: true, height: 921345 }
+    const pub = (await this.publicServers()).find((x) => x.url === mockNodes.current);
+    // `?chaindown=1`: a server picked by hand has stopped answering.
+    const down = typeof location !== "undefined" && /[?&]chaindown=1/.test(location.search) && !!mockNodes.current;
+    return mockNodes.current && (n || pub)
+      ? { custom: true, server: mockNodes.current, name: n?.name ?? pub?.name, connected: !down, height: down ? null : 921345, error: down ? "It didn't answer in time" : null }
       : { custom: false, server: "public servers", connected: true, height: 921345 };
   },
   async posSettings() {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { ChainStatus, ConnectionTest, NodeList, Settings } from "../api/types";
+import type { ChainStatus, ConnectionTest, NodeList, PublicServer, Settings } from "../api/types";
+import { setTor } from "../state/tor";
 import { errorText, formatSats } from "../format";
 import { useWallet } from "../state/store";
 import { Icon } from "./Icon";
@@ -45,25 +46,79 @@ export async function refreshChainStatus() {
   }
 }
 
-/** Home: a warning while the wallet can't reach your node. */
+let publicCache: PublicServer[] | null = null;
+/** The public servers that can be picked by name (read once). */
+export function usePublicServers(): PublicServer[] {
+  const [list, setList] = useState<PublicServer[]>(publicCache ?? []);
+  useEffect(() => {
+    if (publicCache) return;
+    let alive = true;
+    api()
+      .then((a) => a.publicServers())
+      .then((l) => ((publicCache = l), alive && setList(l)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return list;
+}
+
+/**
+ * Home: a warning while the wallet can't reach its chain server, with what
+ * can be done about it. A server you picked is never swapped behind your
+ * back: you choose another, or hand the choice back to the wallet. With Tor
+ * on, turning it off is offered too.
+ */
 export function ChainWarning() {
   const status = useChainStatus();
   const open = useWallet((s) => s.open);
+  const torOn = useWallet((s) => !!s.synced.privacy.tor);
+  const publics = usePublicServers();
+  const [busy, setBusy] = useState(false);
   if (!status || status.connected) return null;
+  const picked = status.custom && publics.some((p) => p.url === status.server);
+  const who = status.name ?? hostOf(status.server);
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await what();
+      await refreshChainStatus();
+      await useWallet.getState().refresh();
+    } catch (e) {
+      useWallet.getState().notify("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <p className="notice" role="alert">
-      <strong>{status.custom ? `Can't reach your node (${status.name ?? hostOf(status.server)}).` : "Can't reach the bitcoin network."}</strong>{" "}
-      {status.needsPermission ? "The wallet needs permission to use your home network. " : "On-chain balances may be out of date. "}
-      {status.needsPermission ? (
-        <button className="text-button strong" style={{ padding: 0 }} onClick={() => void allowLocalNetwork()}>
-          Allow
-        </button>
-      ) : (
-        <button className="text-button strong" style={{ padding: 0 }} onClick={() => open({ name: "settings", page: "advanced" })}>
-          Check connection
-        </button>
-      )}
-    </p>
+    <div className="notice" role="alert">
+      <strong>{picked ? `Can't reach ${who}'s server.` : status.custom ? `Can't reach your node (${who}).` : "Can't reach the bitcoin network."}</strong>{" "}
+      {status.needsPermission ? "The wallet needs permission to use your home network." : "On-chain balances may be out of date."}
+      <div className="notice-actions">
+        {status.needsPermission ? (
+          <button className="btn small" onClick={() => void allowLocalNetwork()}>
+            Allow
+          </button>
+        ) : (
+          <>
+            <button className="btn small" disabled={busy} onClick={() => open({ name: "settings", page: "advanced" })}>
+              {picked ? "Choose another" : "Check connection"}
+            </button>
+            {picked && (
+              <button className="btn small" disabled={busy} onClick={() => void act(async () => (await api()).useNode(null))}>
+                Let the wallet pick
+              </button>
+            )}
+            {torOn && (
+              <button className="btn small" disabled={busy} onClick={() => void act(() => setTor(false))}>
+                Turn off Tor
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -118,7 +173,11 @@ export function NodeConnection() {
 
   const saved = list?.saved ?? [];
   const current = list?.current ?? null;
-  const nameOf = (url: string) => saved.find((n) => n.id === url)?.name ?? hostOf(displayUrl(url));
+  const publics = usePublicServers();
+  const torOn = useWallet((s) => !!s.synced.privacy.tor);
+  /** The public server picked by name, if that is what this device uses. */
+  const pickedPublic = publics.find((p) => p.url === current) ?? null;
+  const nameOf = (url: string) => saved.find((n) => n.id === url)?.name ?? publics.find((p) => p.url === url)?.name ?? hostOf(displayUrl(url));
 
   /** After the server in use changed: the wallet reopens its accounts on it. */
   const settle = async (l: NodeList, said: string) => {
@@ -150,7 +209,8 @@ export function NodeConnection() {
         const l = await (await api()).useNode(url);
         now = l.current;
         setList(l);
-        if (!queued.current) notify("ok", url ? `Using ${l.saved.find((n) => n.id === url)?.name ?? "your node"}` : "Using the public servers");
+        const pub = publics.find((p) => p.url === url);
+        if (!queued.current) notify("ok", pub ? `Using ${pub.name}'s server` : url ? `Using ${l.saved.find((n) => n.id === url)?.name ?? "your node"}` : "The wallet chooses the server");
       } catch (e) {
         notify("error", errorText(e));
         queued.current = null;
@@ -265,7 +325,7 @@ export function NodeConnection() {
 
   const options: DropdownOption<string>[] = [
     ...saved.map((n) => ({ value: n.id, label: n.name, detail: displayUrl(n.id), color: "var(--green)" })),
-    { value: PUBLIC, label: "Public servers", detail: "The default, with automatic fallback" },
+    { value: PUBLIC, label: "Public servers", detail: pickedPublic ? `${pickedPublic.name}, picked by you` : "The wallet chooses, and moves on if one can't be reached" },
   ];
   const plain = test?.ok && !test.encrypted && !isLocalHost(test.url ?? address);
   const moreChanged = esplora.trim() !== (settings?.esploraUrl ?? "") || !!breezKey.trim();
@@ -306,10 +366,12 @@ export function NodeConnection() {
       <div className="group">
         <div role="radiogroup" aria-label="Bitcoin node">
           {options.map((o) => {
-            const on = (switching ?? current ?? PUBLIC) === o.value;
+            const now = switching ?? current ?? PUBLIC;
+            // A public server picked by name still counts as "Public servers".
+            const on = o.value === PUBLIC ? now === PUBLIC || publics.some((p) => p.url === now) : now === o.value;
             const busyHere = switching === o.value;
             return (
-              <button key={o.value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} onClick={() => void pick(o.value)}>
+              <button key={o.value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} onClick={() => !(o.value === PUBLIC && on) && void pick(o.value)}>
                 <span aria-hidden className="node-dot" style={{ background: on ? "var(--accent)" : "var(--label-3)" }} />
                 <span className="grow">
                   {o.label}
@@ -335,11 +397,42 @@ export function NodeConnection() {
       </div>
       {!adding && !editing && (
         <p className="group-note" style={{ marginTop: -8 }}>
-          {current
-            ? "This device uses your node only, with no fallback, so nothing else sees your addresses."
-            : "Without a node of your own, the wallet uses well-known public servers."}{" "}
+          {pickedPublic
+            ? "This device stays on the server you picked. If it stops answering, the wallet tells you instead of switching."
+            : current
+              ? "This device uses your node only, with no fallback, so nothing else sees your addresses."
+              : "Without a node of your own, the wallet uses well-known public servers."}{" "}
           Each device makes its own choice; saved nodes show on all of them.
         </p>
+      )}
+
+      {!adding && !editing && (!current || pickedPublic) && publics.length > 0 && (
+        <>
+          <p className="group-label">Public server</p>
+          <div className="group" role="radiogroup" aria-label="Public server">
+            {[null, ...publics].map((p) => {
+              const value = p ? p.url : PUBLIC;
+              const now = switching ?? current ?? PUBLIC;
+              const on = now === value;
+              const busyHere = switching === value;
+              // An onion address can't be reached with Tor off.
+              const blocked = !!p?.onion && !torOn;
+              const tag = !p ? null : p.onion ? (torOn ? "Tor only" : "Needs Tor") : !torOn ? null : p.tor ? "Works with Tor" : "Refuses Tor";
+              return (
+                <button key={value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} disabled={blocked} onClick={() => void pick(value)}>
+                  <span aria-hidden className="node-dot" style={{ background: on ? "var(--accent)" : "var(--label-3)" }} />
+                  <span className="grow">
+                    {p ? p.name : "Automatic"}
+                    {!p && <div className="row-sub">{torOn ? "From the servers that work with Tor" : "Recommended"}</div>}
+                  </span>
+                  {tag && <span className={`node-tag${p && torOn && !p.tor && !p.onion ? " bad" : p && (p.tor || p.onion) && torOn ? " ok" : ""}`}>{tag}</span>}
+                  {busyHere ? <span className="spinner small" aria-label="Switching" /> : on ? <Icon name="check" size={20} stroke={2.6} /> : null}
+                </button>
+              );
+            })}
+          </div>
+          <p className="group-note">Whoever runs a server can see which addresses your wallet asks about. Your own node avoids that.</p>
+        </>
       )}
 
       {editing && !adding && (

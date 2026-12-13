@@ -19,12 +19,12 @@ import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
 import { PosSetting } from "../components/PosSetting";
-import { PrivacySetting, usePayjoinCount } from "../components/PrivacySetting";
+import { PrivacySetting, usePayjoinCount, type PrivacyView } from "../components/PrivacySetting";
 import { posCurrency, posRoutes, usePos } from "../state/pos";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -32,6 +32,10 @@ const TITLES: Record<Page, string> = {
   wallet: "Wallet",
   security: "Security",
   privacy: "Privacy",
+  "privacy-tor": "What uses Tor",
+  "privacy-onchain": "On-chain sends",
+  "privacy-payjoin": "Payjoin",
+  "privacy-lightning": "Lightning",
   backup: "Backup & devices",
   spend: "Spend",
   trade: "Buy/Sell",
@@ -119,10 +123,12 @@ export function SettingsSheet({ page: first }: { page?: string }) {
       setPasscode("");
     });
 
+  // The screens under Privacy step back to Privacy; everything else to the menu.
+  const under = page.startsWith("privacy-");
   const back =
     page === "menu" ? undefined : (
-      <button className="text-button" onClick={() => go("menu")}>
-        <Icon name="back" size={18} /> Settings
+      <button className="text-button" onClick={() => go(under ? "privacy" : "menu")}>
+        <Icon name="back" size={18} /> {under ? "Privacy" : "Settings"}
       </button>
     );
 
@@ -296,7 +302,9 @@ export function SettingsSheet({ page: first }: { page?: string }) {
       {page === "trade" && <TradeSetting />}
       {page === "pos" && <PosSetting />}
       {page === "ecash" && <EcashSetting />}
-      {page === "privacy" && <PrivacySetting />}
+      {(page === "privacy" || under) && (
+        <PrivacySetting view={under ? (page.slice("privacy-".length) as PrivacyView) : "main"} go={(v) => go(v === "main" ? "privacy" : (`privacy-${v}` as Page))} />
+      )}
 
       {page === "advanced" && (
         <>

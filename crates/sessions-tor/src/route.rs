@@ -83,6 +83,45 @@ pub fn client() -> reqwest::Client {
     http(reqwest::Client::builder()).build().unwrap_or_default()
 }
 
+/// What the Tor Project's own check says about a request from this wallet.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorCheck {
+    /// The request arrived through Tor.
+    pub is_tor: bool,
+    /// The address it arrived from: a Tor exit when `is_tor`, otherwise yours.
+    pub ip: String,
+}
+
+/// Where the check is asked.
+pub const CHECK_URL: &str = "https://check.torproject.org/api/ip";
+
+/// Ask the Tor Project whether a request sent the way the wallet's
+/// connections go arrives through Tor. A real round trip, so it proves the
+/// route works, not just that the setting is on.
+pub async fn check() -> Result<TorCheck, String> {
+    check_at(CHECK_URL).await
+}
+
+async fn check_at(url: &str) -> Result<TorCheck, String> {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        #[serde(rename = "IsTor")]
+        is_tor: bool,
+        #[serde(rename = "IP")]
+        ip: String,
+    }
+    let client = http(reqwest::Client::builder().timeout(Duration::from_secs(60))).build().map_err(|e| e.to_string())?;
+    let response = client.get(url).send().await.map_err(|e| match current() {
+        Route::Blocked(why) => format!("Tor is on but isn't running: {why}"),
+        _ if e.is_timeout() => "No answer in time".to_string(),
+        _ => format!("Couldn't reach the check: {e}"),
+    })?;
+    let body = response.text().await.map_err(|e| e.to_string())?;
+    let a: Answer = serde_json::from_str(&body).map_err(|_| "The check gave an answer the wallet couldn't read".to_string())?;
+    Ok(TorCheck { is_tor: a.is_tor, ip: a.ip })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -182,5 +221,31 @@ pub(crate) mod tests {
 
         set(Route::Direct);
         assert_eq!(socks_addr(), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn the_check_reads_the_answer_and_explains_failures() {
+        let _turn = TURN.lock().await;
+        // A stand-in for the check page.
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = s.read(&mut buf).await;
+                    let body = r#"{"IsTor":true,"IP":"185.220.101.1"}"#;
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        let (proxy, seen) = socks(port).await;
+        set(Route::Tor { port: proxy });
+        let got = check_at("http://check.example/api/ip").await.unwrap();
+        assert_eq!(got, TorCheck { is_tor: true, ip: "185.220.101.1".into() });
+        assert_eq!(*seen.lock().unwrap(), vec!["check.example".to_string()], "asked through the proxy");
+        set(Route::Blocked("no library".into()));
+        assert!(check_at("http://check.example/api/ip").await.unwrap_err().contains("isn't running"));
+        set(Route::Direct);
     }
 }

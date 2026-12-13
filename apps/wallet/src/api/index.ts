@@ -189,6 +189,10 @@ export interface WalletApi {
   setPayjoinReceive(account: string, enabled: boolean): Promise<void>;
   /** Where Tor stands on this device. It is started and stopped at unlock, from the wallet's setting. */
   torStatus(): Promise<import("./types").TorStatus>;
+  /** Ask the Tor Project's check page, through the wallet's own route, whether traffic arrives through Tor. */
+  torCheck(): Promise<import("./types").TorCheck>;
+  /** The public servers that can be picked by name (pass one's `url` to `useNode`). */
+  publicServers(): Promise<import("./types").PublicServer[]>;
   /** Coins in an on-chain account (advanced: coin control). */
   listUtxos(account: string): Promise<Utxo[]>;
   /** Label an address, transaction or coin; null removes it. */

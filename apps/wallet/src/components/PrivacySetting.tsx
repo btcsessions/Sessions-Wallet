@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { AccountInfo } from "../api/types";
+import type { AccountInfo, TorCheck, TorStatus } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
-import { setTor, torLine, useTorStatus } from "../state/tor";
+import { setTor, torLine, torPending, TOR_PARTS, useTorStatus } from "../state/tor";
+import { Icon, type IconName } from "./Icon";
 import { SelectRow } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
@@ -66,104 +67,273 @@ function PayjoinRow({ account }: { account: AccountInfo }) {
   );
 }
 
+/** The screens under Settings → Privacy. */
+export type PrivacyView = "main" | "tor" | "onchain" | "payjoin" | "lightning";
+
+/** One line of the Privacy page: a tinted icon, a name, its current setting. */
+function NavRow({ icon, tint, title, value, onClick }: { icon: IconName; tint: string; title: string; value: string; onClick: () => void }) {
+  return (
+    <button className="cell settings-row" onClick={onClick}>
+      <span className="settings-icon" style={{ background: tint }} aria-hidden>
+        <Icon name={icon} size={18} />
+      </span>
+      <span className="grow row-title">{title}</span>
+      <span className="value">{value}</span>
+      <Icon name="chevron" size={16} />
+    </button>
+  );
+}
+
+/** One of two ways to do something: a name, a line about it, what it costs. */
+function Choice({ title, sub, cost, on, onClick }: { title: string; sub: string; cost?: string; on: boolean; onClick: () => void }) {
+  return (
+    <button className={`privacy-choice${on ? " on" : ""}`} role="radio" aria-checked={on} onClick={onClick}>
+      <span className="privacy-radio" aria-hidden />
+      <span className="grow gift-lines">
+        <span className="row-title">{title}</span>
+        <span className="row-sub">{sub}</span>
+      </span>
+      {cost && <span className="privacy-cost">{cost}</span>}
+    </button>
+  );
+}
+
+/** The dot and words under "Tor": off, turning on, connecting, connected, or why not. */
+function TorState({ on, status }: { on: boolean; status: TorStatus | null }) {
+  const pending = torPending(on, status);
+  const tone = !on && !pending ? "off" : status?.state === "ready" && !pending ? "ok" : status?.state === "failed" || (status && !status.available) ? "bad" : "busy";
+  return (
+    <span className={`privacy-state ${tone}`}>
+      {tone !== "off" && <span className="privacy-dot" aria-hidden />}
+      {tone === "off" ? "Hide your internet address" : torLine(on, status)}
+    </span>
+  );
+}
+
 /**
- * Settings → Privacy: every privacy setting in one place. The on-chain
- * default used to be on the Advanced page, the private Lightning wallet on
- * the Ecash page, and payjoin only in each account's options (where it
- * still is too).
+ * Proof, not a status line: ask the Tor Project's own check page, through
+ * the wallet's route, where the request arrived from.
  */
-export function PrivacySetting() {
+function TorTest({ on }: { on: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<TorCheck | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setResult(null);
+    setError(null);
+    try {
+      setResult(await (await api()).torCheck());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <div className="group">
+        <button className="cell" onClick={() => void run()} disabled={busy}>
+          <span className="grow gift-lines">
+            <span className="row-title">Test Tor</span>
+            <span className="row-sub">Asks the Tor Project where the wallet is connecting from</span>
+          </span>
+          {busy ? <span className="spinner small" aria-label="Testing" /> : <Icon name="chevron" size={16} />}
+        </button>
+        {result && (
+          <div className={`cell privacy-result ${result.isTor ? "ok" : on ? "bad" : ""}`} role="status">
+            <Icon name={result.isTor ? "check" : "info"} size={20} stroke={2.6} />
+            <span className="grow gift-lines">
+              <span className="row-title">{result.isTor ? "Yes, through Tor" : on ? "No: not through Tor" : "Not through Tor (Tor is off)"}</span>
+              <span className="row-sub mono">
+                {result.isTor ? "Seen as " : "Your address: "}
+                {result.ip}
+              </span>
+            </span>
+          </div>
+        )}
+        {error && (
+          <div className="cell privacy-result bad" role="alert">
+            <Icon name="warn" size={20} />
+            <span className="grow gift-lines">
+              <span className="row-title">The test didn't get through</span>
+              <span className="row-sub">{error}</span>
+            </span>
+          </div>
+        )}
+      </div>
+      {on && (error || (result && !result.isTor)) && (
+        <div className="group">
+          <button className="cell" onClick={() => void setTor(false)}>
+            <span className="grow" style={{ color: "var(--accent-ink, var(--accent))" }}>
+              Turn off Tor
+            </span>
+          </button>
+          <button className="cell" onClick={() => useWallet.getState().open({ name: "settings", page: "advanced" })}>
+            <span className="grow">Choose a different server</span>
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Settings → Privacy. The main screen is a Tor card and one row per
+ * default, with no paragraphs; each explanation lives one tap in, on the
+ * screen it belongs to.
+ */
+export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: PrivacyView) => void }) {
   const { layout, setSpendStyle } = useWallet();
   const accounts = useWallet((s) => s.accounts);
   const privacy = useWallet((s) => s.synced.privacy);
   const ecashOff = useEcashOff();
   const wallets = useEcashWallets();
   const hot = payjoinAccounts(accounts);
+  const payjoin = usePayjoinCount();
   const active = wallets.filter((w) => w.active);
   const hub = active.find((w) => w.id === privacy.hub) ?? active[0];
   const style = layout?.spendStyle ?? "efficient";
+  const lightning = !ecashOff && !!hub;
 
   const tor = useTorStatus();
   const torOn = !!privacy.tor;
+  const [switchingTor, setSwitchingTor] = useState(false);
+  const flipTor = async (on: boolean) => {
+    setSwitchingTor(true);
+    try {
+      await setTor(on);
+    } catch (e) {
+      useWallet.getState().notify("error", errorText(e));
+    } finally {
+      setSwitchingTor(false);
+    }
+  };
+  const through = TOR_PARTS.filter((p) => p.tor);
+
+  if (view === "tor")
+    return (
+      <>
+        <TorTest on={torOn} />
+        <p className="group-label">Through Tor</p>
+        <div className="group">
+          {through.map((p) => (
+            <div className="cell privacy-part" key={p.label}>
+              <Icon name={p.icon} size={18} />
+              <span className="grow">{p.label}</span>
+              <span className="privacy-tick" aria-label="Through Tor">
+                <Icon name="check" size={18} stroke={2.6} />
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="group-label">Not yet</p>
+        <div className="group">
+          {TOR_PARTS.filter((p) => !p.tor).map((p) => (
+            <div className="cell privacy-part direct" key={p.label}>
+              <Icon name={p.icon} size={18} />
+              <span className="grow">{p.label}</span>
+              <span className="value">Direct</span>
+            </div>
+          ))}
+        </div>
+        <p className="group-note">A node on your own network always connects directly.</p>
+      </>
+    );
+
+  if (view === "onchain")
+    return (
+      <>
+        <p className="privacy-lead">How sends from on-chain accounts start. You can change it on each one.</p>
+        <div role="radiogroup" aria-label="Default for on-chain sends">
+          <Choice title="Efficient" sub="One payment, plain and simple" cost="Lowest fee" on={style === "efficient"} onClick={() => void setSpendStyle("efficient")} />
+          <Choice title="Private" sub="Looks like two people paying" cost="Higher fee" on={style === "private"} onClick={() => void setSpendStyle("private")} />
+        </div>
+      </>
+    );
+
+  if (view === "payjoin")
+    return (
+      <>
+        <p className="privacy-lead">A sender who supports payjoin mixes one of your coins into their payment, which breaks common chain analysis.</p>
+        <div className="group">
+          {hot.map((a) => (
+            <PayjoinRow key={a.id} account={a} />
+          ))}
+        </div>
+        <p className="group-note">Makes your receive QR longer, and needs at least one confirmed coin in the account.</p>
+      </>
+    );
+
+  if (view === "lightning")
+    return (
+      <>
+        <p className="privacy-lead">How Lightning payments and receives start. You can change it on each one.</p>
+        <div role="radiogroup" aria-label="Default for Lightning">
+          <Choice title="Fast" sub="Straight from Spending" on={!privacy.lightningPrivate} onClick={() => void setEcash({ lightningPrivate: false })} />
+          <Choice title="Private" sub="Passed through your ecash wallet" cost="A few sats more" on={!!privacy.lightningPrivate} onClick={() => void setEcash({ lightningPrivate: true })} />
+        </div>
+        <p className="group-label">Private payments</p>
+        <div className="group">
+          {active.length > 1 ? (
+            <SelectRow label="Goes through" value={hub.id} onChange={(id) => void setEcash({ hub: id })} options={active.map((w) => ({ value: w.id, label: w.name, detail: w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]) }))} />
+          ) : (
+            <div className="cell">
+              <span className="grow">Goes through</span>
+              <span className="value">{hub?.name}</span>
+            </div>
+          )}
+        </div>
+      </>
+    );
 
   return (
     <>
-      <p className="group-label">Tor</p>
-      <div className="group">
+      <div className="group privacy-tor">
         <label className="cell">
-          <span className="grow gift-lines">
-            <span className="row-title">Use Tor</span>
-            <span className="row-sub">{torLine(torOn, tor)}</span>
+          <span className={`settings-icon privacy-tor-icon${torOn ? " on" : ""}`} aria-hidden>
+            <Icon name="globe" size={22} />
           </span>
-          <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => void setTor(e.target.checked)} style={SWITCH} />
+          <span className="grow gift-lines">
+            <span className="row-title">Tor</span>
+            <TorState on={torOn} status={tor} />
+          </span>
+          {switchingTor ? (
+            <span className="spinner small" aria-label="Switching" />
+          ) : (
+            <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => void flipTor(e.target.checked)} style={SWITCH} />
+          )}
         </label>
+        {torOn && (
+          <button className="cell privacy-meter" onClick={() => go("tor")}>
+            <span className="grow">
+              <span className="row-title">
+                {through.length} of {TOR_PARTS.length} parts of the wallet use Tor
+              </span>
+              <span className="privacy-bar" aria-hidden>
+                {TOR_PARTS.map((p) => (
+                  <i key={p.label} className={p.tor ? "on" : ""} />
+                ))}
+              </span>
+            </span>
+            <Icon name="chevron" size={16} />
+          </button>
+        )}
+        {!torOn && (
+          <button className="cell" onClick={() => go("tor")}>
+            <span className="grow">What Tor covers, and a test</span>
+            <Icon name="chevron" size={16} />
+          </button>
+        )}
       </div>
-      <p className="group-note">Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device.</p>
+
+      <p className="group-label">Defaults</p>
       <div className="group">
-        <div className="cell">
-          <span className="grow gift-lines">
-            <span className="row-title">Goes through Tor</span>
-            <span className="row-sub">On-chain accounts and your bitcoin node, including onion addresses. Spending. Prices, BTC Map, gift cards, Hodl Hodl offers, payjoin.</span>
-          </span>
-        </div>
-        <div className="cell">
-          <span className="grow gift-lines">
-            <span className="row-title">Not yet</span>
-            <span className="row-sub">Ecash mints. Backup and device sync. Payment alerts. Wallet Connect. Group vaults. Sign-in pages.</span>
-          </span>
-        </div>
+        <NavRow icon="link" tint="#c2571a" title="On-chain sends" value={style === "private" ? "Private" : "Efficient"} onClick={() => go("onchain")} />
+        {hot.length > 0 && <NavRow icon="swap" tint="#1f8a70" title="Payjoin" value={payjoin ? `${payjoin.on} of ${payjoin.of}` : ""} onClick={() => go("payjoin")} />}
+        {lightning && <NavRow icon="bolt" tint="#b8860b" title="Lightning" value={privacy.lightningPrivate ? "Private" : "Fast"} onClick={() => go("lightning")} />}
       </div>
-      <p className="group-note">With Tor on, the "Not yet" parts still connect directly for now. A node on your own network (like umbrel.local) is always reached directly.</p>
-
-      <p className="group-label">On-chain sends</p>
-      <div className="segmented" role="radiogroup" aria-label="Default for on-chain sends" style={{ marginBottom: 6 }}>
-        <button role="radio" aria-checked={style === "efficient"} aria-pressed={style === "efficient"} onClick={() => setSpendStyle("efficient")}>
-          Efficient
-        </button>
-        <button role="radio" aria-checked={style === "private"} aria-pressed={style === "private"} onClick={() => setSpendStyle("private")}>
-          Private
-        </button>
-      </div>
-      <p className="group-note" style={{ margin: "0 16px 22px" }}>
-        The default for sends from on-chain accounts. You can switch on each send. Private looks like a coinjoin and costs more in fees.
-      </p>
-
-      {hot.length > 0 && (
-        <>
-          <p className="group-label">Payjoin when receiving</p>
-          <div className="group">
-            {hot.map((a) => (
-              <PayjoinRow key={a.id} account={a} />
-            ))}
-          </div>
-          <p className="group-note">Payjoin-capable senders mix one of your coins into their payment, which breaks common chain analysis. Makes your receive QR longer, and needs at least one confirmed coin in the account.</p>
-        </>
-      )}
-
-      {!ecashOff && hub && (
-        <>
-          <p className="group-label">Private Lightning</p>
-          <div className="group">
-            {active.length > 1 ? (
-              <SelectRow label="Goes through" value={hub.id} onChange={(id) => void setEcash({ hub: id })} options={active.map((w) => ({ value: w.id, label: w.name, detail: w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]) }))} />
-            ) : (
-              <div className="cell">
-                <span className="grow">Goes through</span>
-                <span className="value">{hub.name}</span>
-              </div>
-            )}
-            <label className="cell">
-              <span className="grow">Private by default</span>
-              <input type="checkbox" role="switch" aria-label="Lightning payments start on Private" checked={!!privacy.lightningPrivate} onChange={(e) => void setEcash({ lightningPrivate: e.target.checked })} style={SWITCH} />
-            </label>
-          </div>
-          <p className="group-note">
-            {privacy.lightningPrivate
-              ? "Lightning payments and receives start on Private, through this ecash wallet. You can still pick Fast on each one."
-              : "Lightning payments and receives start on Fast. You can still pick Private on each one, which passes it through this ecash wallet."}
-          </p>
-        </>
-      )}
     </>
   );
 }

@@ -1337,11 +1337,69 @@ pub fn pool_for(servers: &[ServerUrl]) -> Result<Arc<Pool>> {
     Ok(pool)
 }
 
-/// Default servers for `network`, or `None` where there are none (use Esplora).
+/// A public server someone can pick by name (Settings, Bitcoin node).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicServer {
+    /// Who runs it.
+    pub name: &'static str,
+    pub url: &'static str,
+    /// It answered through Tor when last checked (see the list's note).
+    pub tor: bool,
+    /// An onion address: only reachable with Tor on.
+    pub onion: bool,
+}
+
+/// The public servers offered by name, in the order shown.
+///
+/// `tor` is from a real check on 2026-12-12: one connection to each through
+/// Tor, asking its version and the tip (`native/tor-bridge`'s
+/// `electrum-check`, run in CI). ACINQ's refused with "excessive resource
+/// usage", its limit on the addresses Tor users share. Re-run the check
+/// before changing this list.
+pub const PUBLIC_SERVERS: &[PublicServer] = &[
+    PublicServer { name: "Blockstream", url: "ssl://electrum.blockstream.info:50002", tor: true, onion: false },
+    PublicServer { name: "Bull Bitcoin", url: "ssl://fulcrum.bullbitcoin.com:50002", tor: true, onion: false },
+    PublicServer { name: "BlueWallet", url: "ssl://electrum2.bluewallet.io:443", tor: true, onion: false },
+    PublicServer { name: "ACINQ", url: "ssl://electrum.acinq.co:50002", tor: false, onion: false },
+    PublicServer { name: "Bitaroo", url: "ssl://electrum.bitaroo.net:50002", tor: true, onion: false },
+    PublicServer { name: "lu.ke", url: "ssl://bitcoin.lu.ke:50002", tor: true, onion: false },
+    PublicServer {
+        name: "Blockstream (onion)",
+        url: "tcp://explorerzydxu5ecjrkwceayqybizmpjjznk5izmitf2modhcusuqlid.onion:110",
+        tor: true,
+        onion: true,
+    },
+];
+
+/// The servers the wallet works through by itself while Tor is on: the ones
+/// that answered through Tor, Blockstream's onion address first (no exit
+/// node between you and it).
+pub const TOR_SERVERS: &[&str] = &[
+    "tcp://explorerzydxu5ecjrkwceayqybizmpjjznk5izmitf2modhcusuqlid.onion:110",
+    "ssl://fulcrum.bullbitcoin.com:50002",
+    "ssl://electrum2.bluewallet.io:443",
+    "ssl://electrum.blockstream.info:50002",
+    "ssl://electrum.bitaroo.net:50002",
+    "ssl://bitcoin.lu.ke:50002",
+];
+
+/// Is `url` one of the public servers offered by name?
+pub fn is_public_server(url: &str) -> bool {
+    PUBLIC_SERVERS.iter().any(|s| s.url == url)
+}
+
+/// The servers the wallet chooses from by itself on `network`, in order, or
+/// `None` where there are none (use Esplora). While Tor is on, the ones
+/// that work through it.
 pub fn default_servers(network: sessions_core::Network) -> Option<Vec<ServerUrl>> {
+    default_servers_for(network, sessions_tor::route::tor_wanted())
+}
+
+fn default_servers_for(network: sessions_core::Network, tor: bool) -> Option<Vec<ServerUrl>> {
     match network {
         sessions_core::Network::Bitcoin => Some(
-            MAINNET_SERVERS
+            if tor { TOR_SERVERS } else { MAINNET_SERVERS }
                 .iter()
                 .map(|s| ServerUrl::parse(s).expect("valid built-in server"))
                 .collect(),
@@ -1687,5 +1745,28 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b));
         assert!(!Arc::ptr_eq(&a, &c));
         assert!(Arc::ptr_eq(&a.lanes, &b.lanes));
+    }
+
+    #[test]
+    fn the_public_server_lists_hold_together() {
+        // Every offered server parses, round-trips to the same text (it is
+        // saved and compared as text), and is found by its address.
+        for p in PUBLIC_SERVERS {
+            let parsed = ServerUrl::parse(p.url).unwrap();
+            assert_eq!(parsed.to_string(), p.url, "{}", p.name);
+            assert_eq!(crate::socks::is_onion(&parsed.host), p.onion, "{}", p.name);
+            assert!(is_public_server(p.url));
+        }
+        assert!(!is_public_server("tcp://umbrel.local:50001"));
+        // Tor off: the list is what it always was.
+        let off: Vec<String> = default_servers_for(sessions_core::Network::Bitcoin, false).unwrap().iter().map(|s| s.to_string()).collect();
+        assert_eq!(off, MAINNET_SERVERS);
+        // Tor on: only servers that work through Tor, each one offered by name too.
+        let on: Vec<String> = default_servers_for(sessions_core::Network::Bitcoin, true).unwrap().iter().map(|s| s.to_string()).collect();
+        assert_eq!(on, TOR_SERVERS);
+        for url in TOR_SERVERS {
+            assert!(PUBLIC_SERVERS.iter().any(|p| p.url == *url && p.tor), "{url}");
+        }
+        assert!(default_servers_for(sessions_core::Network::Regtest, true).is_none());
     }
 }

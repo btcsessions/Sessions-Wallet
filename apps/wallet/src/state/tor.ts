@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { TorStatus } from "../api/types";
+import type { IconName } from "../components/Icon";
 import { flushPrefs, useWallet } from "./store";
 
 /**
@@ -51,3 +52,22 @@ export function torLine(on: boolean, s: TorStatus | null): string {
   if (s.state === "failed") return s.error ? `Couldn't connect: ${s.error}` : "Couldn't connect";
   return "Connected";
 }
+
+/**
+ * The parts of the wallet that open connections, and whether each goes
+ * through Tor when Tor is on. The one list behind the count on the Privacy
+ * page and the "What uses Tor" screen: change it here when a part is wired.
+ */
+export const TOR_PARTS: { icon: IconName; label: string; tor: boolean }[] = [
+  { icon: "link", label: "On-chain accounts", tor: true },
+  { icon: "server", label: "Your bitcoin node", tor: true },
+  { icon: "bolt", label: "Spending", tor: true },
+  { icon: "coins", label: "Ecash", tor: true },
+  { icon: "stack", label: "Backup and device sync", tor: true },
+  { icon: "bell", label: "Payment alerts", tor: true },
+  { icon: "plug", label: "Wallet Connect", tor: true },
+  { icon: "bag", label: "Gift cards, BTC Map, offers", tor: true },
+  { icon: "chart", label: "Prices", tor: true },
+  { icon: "people", label: "Group vaults", tor: false },
+  { icon: "user", label: "Sign-in pages", tor: false },
+];
