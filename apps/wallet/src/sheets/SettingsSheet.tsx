@@ -18,13 +18,13 @@ import { TradeSetting } from "../components/TradeSetting";
 import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
-import { PosSetting } from "../components/PosSetting";
+import { PosSetting, type PosPage } from "../components/PosSetting";
 import { PrivacySetting, usePayjoinCount, type PrivacyView } from "../components/PrivacySetting";
 import { posCurrency, posRoutes, usePos } from "../state/pos";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "backup" | "spend" | "trade" | "pos" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "backup" | "spend" | "trade" | "pos" | "pos-items" | "pos-currency" | "pos-payments" | "pos-device" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -40,6 +40,10 @@ const TITLES: Record<Page, string> = {
   spend: "Spend",
   trade: "Buy/Sell",
   pos: "Point of sale",
+  "pos-items": "Items",
+  "pos-currency": "Currency",
+  "pos-payments": "Payments go to",
+  "pos-device": "This device",
   ecash: "Ecash",
   advanced: "Advanced",
 };
@@ -124,11 +128,13 @@ export function SettingsSheet({ page: first }: { page?: string }) {
     });
 
   // The screens under Privacy step back to Privacy; everything else to the menu.
+  // The same for the screens under Point of sale.
   const under = page.startsWith("privacy-");
+  const parent: Page = under ? "privacy" : page.startsWith("pos-") ? "pos" : "menu";
   const back =
     page === "menu" ? undefined : (
-      <button className="text-button" onClick={() => go(under ? "privacy" : "menu")}>
-        <Icon name="back" size={18} /> {under ? "Privacy" : "Settings"}
+      <button className="text-button" onClick={() => go(parent)}>
+        <Icon name="back" size={18} /> {TITLES[parent]}
       </button>
     );
 
@@ -300,7 +306,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
 
       {page === "spend" && <SpendSetting />}
       {page === "trade" && <TradeSetting />}
-      {page === "pos" && <PosSetting />}
+      {(page === "pos" || page.startsWith("pos-")) && <PosSetting page={page as PosPage} go={go} />}
       {page === "ecash" && <EcashSetting />}
       {(page === "privacy" || under) && (
         <PrivacySetting view={under ? (page.slice("privacy-".length) as PrivacyView) : "main"} go={(v) => go(v === "main" ? "privacy" : (`privacy-${v}` as Page))} />

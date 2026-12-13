@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { SuccessCheck } from "../components/SuccessCheck";
 import { QR } from "../components/ui";
 import { errorText, formatSats } from "../format";
+import { ItemDialog, MAX_ITEMS } from "./ItemEditor";
 import { currencyDigits, money, posCurrency, posRoutes, usePos } from "../state/pos";
 import { useWallet } from "../state/store";
 import { LeaveTill } from "./LeaveTill";
@@ -55,6 +56,8 @@ export function PointOfSale() {
   const [custom, setCustom] = useState<Line[]>([]);
   const [paid, setPaid] = useState<Paid | null>(null);
   const [leaving, setLeaving] = useState(false);
+  /** The item being added (`"new"`) or changed, from the till itself. */
+  const [editing, setEditing] = useState<PosItem | "new" | null>(null);
 
   // Items removed in settings drop out of the order.
   const lines: Line[] = useMemo(
@@ -112,8 +115,11 @@ export function PointOfSale() {
           onClear={clear}
           onCharge={() => setView("checkout")}
           onSettings={() => setLeaving(true)}
+          onNewItem={() => setEditing("new")}
+          onEditItem={setEditing}
         />
       )}
+      {editing && <ItemDialog item={editing === "new" ? null : editing} currency={currency} onClose={() => setEditing(null)} />}
 
       {view === "order" && (
         <Order
@@ -171,6 +177,8 @@ function Sell({
   onClear,
   onCharge,
   onSettings,
+  onNewItem,
+  onEditItem,
 }: {
   items: PosItem[];
   qty: Record<string, number>;
@@ -188,7 +196,33 @@ function Sell({
   onClear: () => void;
   onCharge: () => void;
   onSettings: () => void;
+  onNewItem: () => void;
+  onEditItem: (i: PosItem) => void;
 }) {
+  // Holding an item changes it; a tap adds it to the order. The tap that
+  // ends a hold is swallowed.
+  const hold = useRef<{ timer: number; fired: boolean; x: number; y: number } | null>(null);
+  const holdStart = (i: PosItem, e: React.PointerEvent) => {
+    window.clearTimeout(hold.current?.timer);
+    const h = { timer: 0, fired: false, x: e.clientX, y: e.clientY };
+    h.timer = window.setTimeout(() => {
+      h.fired = true;
+      navigator.vibrate?.(12);
+      onEditItem(i);
+    }, 550);
+    hold.current = h;
+  };
+  const holdMove = (e: React.PointerEvent) => {
+    const h = hold.current;
+    // A scroll is not a hold.
+    if (h && !h.fired && Math.hypot(e.clientX - h.x, e.clientY - h.y) > 10) window.clearTimeout(h.timer);
+  };
+  const holdEnd = () => window.clearTimeout(hold.current?.timer);
+  const tap = (i: PosItem) => {
+    if (hold.current?.fired) return void (hold.current = null);
+    onAdd(i);
+  };
+
   return (
     <>
       <div className="segmented pos-tabs" role="radiogroup" aria-label="Ring up by">
@@ -215,7 +249,15 @@ function Sell({
             {items.map((i, n) => {
               const q = qty[i.id] ?? 0;
               return (
-                <button key={i.id} className={`pos-item${q ? " in" : ""}`} style={{ "--tint": TINTS[n % TINTS.length] } as React.CSSProperties} onClick={() => onAdd(i)} aria-label={`Add ${i.name}, ${fmt(i.price)}${q ? `. ${q} in the order` : ""}`}>
+                <button key={i.id} className={`pos-item${q ? " in" : ""}`} style={{ "--tint": TINTS[n % TINTS.length] } as React.CSSProperties}
+                  onClick={() => tap(i)}
+                  onPointerDown={(e) => holdStart(i, e)}
+                  onPointerMove={holdMove}
+                  onPointerUp={holdEnd}
+                  onPointerLeave={holdEnd}
+                  onPointerCancel={holdEnd}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-label={`Add ${i.name}, ${fmt(i.price)}${q ? `. ${q} in the order` : ""}`}>
                   <span className="pos-mono" aria-hidden>
                     {monogram(i.name)}
                   </span>
@@ -231,10 +273,24 @@ function Sell({
                 </button>
               );
             })}
+            {items.length < MAX_ITEMS && (
+              <button className="pos-item pos-item-add" onClick={onNewItem}>
+                <span className="pos-mono" aria-hidden>
+                  <Icon name="plus" size={18} />
+                </span>
+                <span className="pos-item-text">
+                  <span className="pos-item-name">Add item</span>
+                  <span className="pos-item-price">Hold one to change it</span>
+                </span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="pos-empty">
-            <p>No items yet. Add them in Point of sale settings, or use the keypad.</p>
+            <p>No items yet. Add what you sell often, or use the keypad for anything.</p>
+            <button className="btn small primary" onClick={onNewItem}>
+              <Icon name="plus" size={16} /> Add an item
+            </button>
             <button className="btn small" onClick={() => setTab("keypad")}>
               Use the keypad
             </button>
