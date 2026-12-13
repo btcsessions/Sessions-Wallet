@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    # `tor`: the branch Tor is being built on, so its app builds can be tested before main.
-    branches: [main, tor]
+    branches: [main]
   pull_request:
   # Run by hand from the Actions tab (e.g. to get a Mac build).
   workflow_dispatch:

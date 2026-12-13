@@ -99,7 +99,7 @@ export function PrivacySetting() {
         </label>
       </div>
       <p className="group-note">
-        Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device. <strong>Test build: Tor connects, but nothing in the wallet goes through it yet.</strong>
+        Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device. <strong>First step: Tor connects, but nothing in the wallet goes through it yet.</strong>
       </p>
 
       <p className="group-label">On-chain sends</p>

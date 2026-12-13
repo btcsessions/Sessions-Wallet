@@ -5,7 +5,7 @@ name: Tor bridge
 # fetch from an ordinary host, fetch from an onion service.
 on:
   push:
-    branches: [main, tor]
+    branches: [main]
     paths:
       - native/tor-bridge/**
       - scripts/build-tor-bridge.sh
