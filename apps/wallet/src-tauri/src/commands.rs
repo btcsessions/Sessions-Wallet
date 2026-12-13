@@ -1997,7 +1997,7 @@ pub async fn prefs(state: State<'_, AppState>) -> Result<serde_json::Value> {
 }
 
 #[tauri::command]
-pub async fn save_prefs(state: State<'_, AppState>, prefs: serde_json::Value) -> Result<()> {
+pub async fn save_prefs(app: tauri::AppHandle, state: State<'_, AppState>, prefs: serde_json::Value) -> Result<()> {
     if !prefs.is_object() {
         return Err(Error::Invalid("Preferences must be an object".into()));
     }
@@ -2025,6 +2025,9 @@ pub async fn save_prefs(state: State<'_, AppState>, prefs: serde_json::Value) ->
         let seed = guard.take().map(|u| u.seed).ok_or(Error::Locked)?;
         drop(guard);
         state.unlock_with(seed).await?;
+        // Group messaging can't change route while it runs: stop it rather
+        // than leave it connected the old way.
+        crate::group::tor_changed(&app).await;
     }
     Ok(())
 }

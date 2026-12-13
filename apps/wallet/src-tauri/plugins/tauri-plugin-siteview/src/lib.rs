@@ -63,8 +63,17 @@ mod android {
         /// Show `url` and stay on `hosts`. Comes back when the view closes:
         /// `true` if a page under `close_on_path` was reached (the view
         /// closes by itself then), `false` if the user closed it first.
-        pub async fn open(&self, url: &str, hosts: &[&str], close_on_path: &str) -> Result<bool, String> {
-            let args = serde_json::json!({ "url": url, "hosts": hosts.join(","), "closeOnPath": close_on_path });
+        ///
+        /// `tor_port`: send the view's traffic through Tor's SOCKS5 port on
+        /// this device. If the phone's web view can't do that, the page is
+        /// not opened at all.
+        pub async fn open(&self, url: &str, hosts: &[&str], close_on_path: &str, tor_port: Option<u16>) -> Result<bool, String> {
+            let args = serde_json::json!({
+                "url": url,
+                "hosts": hosts.join(","),
+                "closeOnPath": close_on_path,
+                "torPort": tor_port.unwrap_or(0),
+            });
             self.call::<Closed>("open", args, "Couldn't open the page").await.map(|c| c.reached)
         }
 

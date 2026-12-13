@@ -388,7 +388,15 @@ pub async fn freedomia_open(app: AppHandle, state: State<'_, AppState>, page: St
     {
         use tauri::Manager;
         let view = app.state::<tauri_plugin_siteview::SiteView<tauri::Wry>>();
-        let reached = view.open(&url, &["freedomia.io"], close_on).await.map_err(Error::Invalid)?;
+        // With Tor on, the page goes through Tor too, or doesn't open.
+        let tor_port = match sessions_tor::route::current() {
+            sessions_tor::route::Route::Direct => None,
+            sessions_tor::route::Route::Tor { port } => Some(port),
+            sessions_tor::route::Route::Blocked(why) => {
+                return Err(Error::Invalid(format!("Tor is on but isn't running, so Freedomia's page wasn't opened ({why})")));
+            }
+        };
+        let reached = view.open(&url, &["freedomia.io"], close_on, tor_port).await.map_err(Error::Invalid)?;
         state.freedomia.note(format!("view closed: {page}, dashboard reached: {reached}"));
         Ok(Opened { closed: true, reached })
     }

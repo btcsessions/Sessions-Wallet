@@ -31,6 +31,9 @@ import androidx.activity.result.ActivityResult
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -44,6 +47,9 @@ private const val EXTRA_URL = "url"
 private const val EXTRA_HOSTS = "hosts"
 private const val EXTRA_CLOSE_ON = "closeOnPath"
 private const val EXTRA_REACHED = "reached"
+private const val EXTRA_TOR_PORT = "torPort"
+private const val EXTRA_FAILED = "failed"
+private const val NO_TOR_HERE = "This phone's web view can't send a page through Tor, so the page wasn't opened. Turn Tor off in Settings, Privacy to sign in."
 
 /** `https` and one of the hosts, or a name under one of them. */
 private fun allowed(uri: Uri?, hosts: List<String>): Boolean {
@@ -63,6 +69,9 @@ class OpenArgs {
 
     /** Close by itself once a page whose path starts with this is reached ("" to stay open). */
     var closeOnPath: String = ""
+
+    /** Tor's SOCKS5 port on this device: the view's traffic goes through it. 0: connect as usual. */
+    var torPort: Int = 0
 }
 
 @InvokeArg
@@ -85,7 +94,13 @@ class SiteViewPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("That page can't be opened here")
             return
         }
+        if (args.torPort != 0 && !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            // Never a direct connection while Tor is on.
+            invoke.reject(NO_TOR_HERE)
+            return
+        }
         val intent = Intent(activity, SiteViewActivity::class.java).apply {
+            putExtra(EXTRA_TOR_PORT, args.torPort)
             putExtra(EXTRA_URL, args.url)
             putExtra(EXTRA_HOSTS, hosts.joinToString(","))
             putExtra(EXTRA_CLOSE_ON, args.closeOnPath)
@@ -100,6 +115,11 @@ class SiteViewPlugin(private val activity: Activity) : Plugin(activity) {
 
     @ActivityCallback
     private fun closed(invoke: Invoke, result: ActivityResult) {
+        val failed = result.data?.getStringExtra(EXTRA_FAILED)
+        if (failed != null) {
+            invoke.reject(failed)
+            return
+        }
         invoke.resolve(JSObject().put("reached", result.data?.getBooleanExtra(EXTRA_REACHED, false) ?: false))
     }
 
@@ -153,6 +173,8 @@ class SiteViewActivity : Activity() {
     private var hosts: List<String> = emptyList()
     private var closeOnPath = ""
     private var reached = false
+    private var proxied = false
+    private var failed: String? = null
     private var siteLabel: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
 
@@ -281,8 +303,43 @@ class SiteViewActivity : Activity() {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
         at(url)
-        view.loadUrl(url)
+        val torPort = intent.getIntExtra(EXTRA_TOR_PORT, 0)
+        if (torPort == 0) {
+            view.loadUrl(url)
+            return
+        }
+        // Tor is on: every web view in the app goes through Tor's port while
+        // this page is open, and the page loads only once that is in place.
+        // (The wallet's own screen loads nothing from the internet.)
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            failed = NO_TOR_HERE
+            done()
+            return
+        }
+        try {
+            val config = ProxyConfig.Builder().addProxyRule("socks://127.0.0.1:$torPort").build()
+            proxied = true
+            ProxyController.getInstance().setProxyOverride(config, { r -> handler.post(r) }, {
+                if (!isFinishing && !isDestroyed) view.loadUrl(url)
+            })
+        } catch (e: Exception) {
+            Log.w(TAG, "proxy override failed", e)
+            failed = NO_TOR_HERE
+            done()
+        }
     }
+
+    /** Back to connecting as usual once the page is gone. */
+    private fun unproxy() {
+        if (!proxied) return
+        proxied = false
+        try {
+            ProxyController.getInstance().clearProxyOverride({ r -> r.run() }, {})
+        } catch (e: Exception) {
+            Log.w(TAG, "clearing the proxy override failed", e)
+        }
+    }
+
 
     /** Show which site is on screen, and close once the sign-in has landed. */
     private fun at(url: String?) {
@@ -325,12 +382,16 @@ class SiteViewActivity : Activity() {
         } catch (e: Exception) {
             Log.w(TAG, "flush failed", e)
         }
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_REACHED, reached))
+        unproxy()
+        val result = Intent().putExtra(EXTRA_REACHED, reached)
+        failed?.let { result.putExtra(EXTRA_FAILED, it) }
+        setResult(RESULT_OK, result)
         finish()
     }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        unproxy()
         web?.let {
             it.stopLoading()
             (it.parent as? ViewGroup)?.removeView(it)

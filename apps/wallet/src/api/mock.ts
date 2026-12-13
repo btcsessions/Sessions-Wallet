@@ -1093,6 +1093,9 @@ export const mockApi: WalletApi = {
     if (st.inUse && st.state !== "ready") throw "No answer in time";
     return st.inUse ? { isTor: true, ip: "185.220.101.44" } : { isTor: false, ip: "203.0.113.7" };
   },
+  async groupTorRestart() {
+    return new URLSearchParams(location.search).has("grouprestart") && mockTor.since !== null;
+  },
   async publicServers() {
     return [
       { name: "Blockstream", url: "ssl://electrum.blockstream.info:50002", tor: true, onion: false },
@@ -1667,6 +1670,19 @@ export const mockApi: WalletApi = {
   },
   async setSecureScreen() {},
   async syncStatus() {
+    if (new URLSearchParams(location.search).has("tordevices")) {
+      const seenAt = Math.floor(Date.now() / 1000) - 3600;
+      const mine = mockTor.since === null ? "off" : "on";
+      return {
+        devices: [
+          { ...mockDevices[0], tor: mine },
+          { id: "mac1", name: "MacBook Pro", kind: "desktop", seenAt, thisDevice: false, tor: "on" },
+          { id: "pix7", name: "Pixel 7 Pro", kind: "phone", seenAt, thisDevice: false, tor: "failed" },
+          { id: "old1", name: "Old tablet", kind: "phone", seenAt, thisDevice: false },
+        ],
+        lastSyncAt: seenAt,
+      };
+    }
     return { devices: mockDevices, lastSyncAt: Math.floor(Date.now() / 1000) - 60 };
   },
   async removeLinkedDevice(id) {

@@ -8413,6 +8413,14 @@ body::before {
   color: var(--green);
 }
 
+.privacy-device.ok {
+  color: var(--green);
+}
+
+.privacy-device.bad {
+  color: var(--red);
+}
+
 .privacy-result.ok > svg {
   color: var(--green);
   flex: none;

@@ -1073,7 +1073,14 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     let me = b.device_id();
     devices.insert(
         me.clone(),
-        serde_json::json!({ "name": crate::link::device_name(), "kind": DEVICE_KIND, "seenAt": today }),
+        serde_json::json!({
+            "name": crate::link::device_name(),
+            "kind": DEVICE_KIND,
+            "seenAt": today,
+            // For the other devices' "What uses Tor" list: how this
+            // device's own Tor stood when it last synced.
+            "tor": tor_word(&sessions_tor::route::current()),
+        }),
     );
     devices.retain(|_, d| d["seenAt"].as_u64().is_some_and(|t| today.saturating_sub(t) < DEVICE_STALE_SECS));
     let removed = removed_devices(b, base.as_ref());
@@ -1235,6 +1242,15 @@ async fn newest_version(state: &AppState, keys: &StateKeys) -> Option<u64> {
     snapshot::decode(keys, &events).map(|s| s.version)
 }
 
+/// How a device's Tor stands, as it says in its own device record.
+fn tor_word(route: &sessions_tor::route::Route) -> &'static str {
+    match route {
+        sessions_tor::route::Route::Direct => "off",
+        sessions_tor::route::Route::Tor { .. } => "on",
+        sessions_tor::route::Route::Blocked(_) => "failed",
+    }
+}
+
 /// A device linked to this wallet.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1244,6 +1260,9 @@ pub struct LinkedDevice {
     pub kind: String,
     pub seen_at: Option<u64>,
     pub this_device: bool,
+    /// `on`, `off` or `failed`: its Tor when it last synced. `None` for a
+    /// device on a version that doesn't say (before 0.1.90).
+    pub tor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1435,6 +1454,12 @@ pub fn sync_status(state: &AppState) -> SyncStatus {
             name: d["name"].as_str().unwrap_or("Device").to_string(),
             kind: d["kind"].as_str().unwrap_or("").to_string(),
             seen_at: d["seenAt"].as_u64(),
+            // This device: as it is now. The others: as they last said.
+            tor: if id == me {
+                Some(tor_word(&sessions_tor::route::current()).to_string())
+            } else {
+                d["tor"].as_str().filter(|t| matches!(*t, "on" | "off" | "failed")).map(String::from)
+            },
             id,
         })
         .collect();
@@ -1445,6 +1470,7 @@ pub fn sync_status(state: &AppState) -> SyncStatus {
             kind: DEVICE_KIND.into(),
             seen_at: Some(now_secs()),
             this_device: true,
+            tor: Some(tor_word(&sessions_tor::route::current()).to_string()),
         });
     }
     devices.sort_by_key(|d| (!d.this_device, d.name.clone()));
@@ -1779,6 +1805,33 @@ mod tests {
         old["layouts"].as_object_mut().unwrap().remove("pos");
         apply(&a, &snap_of(old, 3)).await.unwrap();
         assert_eq!(pos_of(&a), now);
+    }
+
+    /// Each linked device says how its Tor stood when it last synced. One on
+    /// an older version says nothing, and nonsense counts as nothing.
+    #[tokio::test]
+    async fn linked_devices_say_how_their_tor_stands() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        let me = a.backup.device_id();
+        let today = now_secs() / 86_400 * 86_400;
+        a.backup.set_base(&serde_json::json!({
+            "devices": {
+                me.clone(): { "name": "Mac", "kind": "desktop", "seenAt": today },
+                "phone": { "name": "Phone", "kind": "mobile", "seenAt": today, "tor": "on" },
+                "spare": { "name": "Spare", "kind": "mobile", "seenAt": today, "tor": "failed" },
+                "tablet": { "name": "Tablet", "kind": "mobile", "seenAt": today },
+                "odd": { "name": "Odd", "kind": "mobile", "seenAt": today, "tor": "maybe" },
+            },
+        }));
+        let tor = |id: &str| sync_status(&a).devices.into_iter().find(|d| d.id == id).unwrap().tor;
+        assert_eq!(tor("phone").as_deref(), Some("on"));
+        assert_eq!(tor("spare").as_deref(), Some("failed"));
+        assert_eq!(tor("tablet"), None);
+        assert_eq!(tor("odd"), None);
+        // This device goes by its own route now, whatever its record says.
+        assert!(tor(&me).is_some());
     }
 
     /// A gone device comes off the list here, and the removal travels with

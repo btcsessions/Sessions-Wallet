@@ -84,6 +84,7 @@ export const tauriApi: WalletApi = {
   setPayjoinReceive: (account, enabled) => invoke("set_payjoin_receive", { account, enabled }),
   torStatus: () => invoke("tor_status"),
   torCheck: () => invoke("tor_check"),
+  groupTorRestart: () => invoke("group_tor_restart"),
   publicServers: () => invoke("public_servers"),
   cosignerKey: () => invoke("cosigner_key"),
   sync: (full) => invoke("sync", { full: full ?? false }),

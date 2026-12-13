@@ -975,6 +975,8 @@ export interface LinkedDevice {
   kind: "phone" | "desktop" | string;
   seenAt: number | null;
   thisDevice: boolean;
+  /** Its Tor when it last synced. Missing: a version that doesn't say (before 0.1.90). */
+  tor?: "on" | "off" | "failed" | null;
 }
 
 export interface SyncStatus {

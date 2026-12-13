@@ -4,7 +4,7 @@ import type { AccountInfo, TorCheck, TorStatus } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
-import { setTor, torLine, torPending, TOR_PARTS, useTorStatus } from "../state/tor";
+import { deviceTor, setTor, torLine, torPending, TOR_PARTS, useGroupTorRestart, useLinkedDevices, useTorStatus } from "../state/tor";
 import { Icon, type IconName } from "./Icon";
 import { SelectRow } from "./ui";
 
@@ -211,10 +211,19 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
     }
   };
   const through = TOR_PARTS.filter((p) => p.tor);
+  const direct = TOR_PARTS.filter((p) => !p.tor);
+  const groupRestart = useGroupTorRestart();
+  const devices = useLinkedDevices(`${view}:${tor?.inUse}:${tor?.state}`);
+  const restartNotice = groupRestart && (
+    <p className="notice" role="status">
+      <strong>Restart the app for group vaults.</strong> They're paused until you close Sessions Wallet completely and open it again, so they pick up the Tor change.
+    </p>
+  );
 
   if (view === "tor")
     return (
       <>
+        {restartNotice}
         <TorTest on={torOn} />
         <p className="group-label">Through Tor</p>
         <div className="group">
@@ -228,17 +237,42 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
             </div>
           ))}
         </div>
-        <p className="group-label">Not yet</p>
-        <div className="group">
-          {TOR_PARTS.filter((p) => !p.tor).map((p) => (
-            <div className="cell privacy-part direct" key={p.label}>
-              <Icon name={p.icon} size={18} />
-              <span className="grow">{p.label}</span>
-              <span className="value">Direct</span>
+        {direct.length > 0 && (
+          <>
+            <p className="group-label">Not yet</p>
+            <div className="group">
+              {direct.map((p) => (
+                <div className="cell privacy-part direct" key={p.label}>
+                  <Icon name={p.icon} size={18} />
+                  <span className="grow">{p.label}</span>
+                  <span className="value">Direct</span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        <p className="group-note">A node on your own network always connects directly.</p>
+          </>
+        )}
+        {torOn && devices.length > 1 && (
+          <>
+            <p className="group-label">Your devices</p>
+            <div className="group">
+              {devices.map((d) => {
+                const t = deviceTor(d);
+                return (
+                  <div className="cell privacy-part" key={d.id}>
+                    <Icon name={d.kind === "desktop" ? "desktop" : "phone"} size={18} />
+                    <span className="grow">
+                      {d.name}
+                      {d.thisDevice ? " (this device)" : ""}
+                    </span>
+                    <span className={`value privacy-device ${t.tone}`}>{t.text}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="group-note">Each device runs its own Tor. The others show how they stood when they last synced.</p>
+          </>
+        )}
+        <p className="group-note">A node on your own network always connects directly. Links that open in your browser use your browser's connection, not the wallet's.</p>
       </>
     );
 
@@ -290,6 +324,7 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
 
   return (
     <>
+      {restartNotice}
       <div className="group privacy-tor">
         <label className="cell">
           <span className={`settings-icon privacy-tor-icon${torOn ? " on" : ""}`} aria-hidden>

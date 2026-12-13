@@ -191,6 +191,8 @@ export interface WalletApi {
   torStatus(): Promise<import("./types").TorStatus>;
   /** Ask the Tor Project's check page, through the wallet's own route, whether traffic arrives through Tor. */
   torCheck(): Promise<import("./types").TorCheck>;
+  /** Group vaults are stopped until the app restarts, because Tor was switched after they started. */
+  groupTorRestart(): Promise<boolean>;
   /** The public servers that can be picked by name (pass one's `url` to `useNode`). */
   publicServers(): Promise<import("./types").PublicServer[]>;
   /** Coins in an on-chain account (advanced: coin control). */

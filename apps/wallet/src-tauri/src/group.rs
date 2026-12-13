@@ -189,12 +189,89 @@ pub(crate) fn marmot(app: &AppHandle) -> tauri::State<'_, Marmot<Wry>> {
     app.state::<Marmot<Wry>>()
 }
 
+/// How group messaging was first started in this run of the app: `None`
+/// inside is direct, a port is through Tor on that port. The messaging
+/// library reads its route once, when it first starts, and keeps it until
+/// the app closes.
+static GROUP_ROUTE: std::sync::Mutex<Option<Option<u16>>> = std::sync::Mutex::new(None);
+
+const TOR_RESTART: &str =
+    "Group vaults pick up a Tor change when the app restarts. Close Sessions Wallet completely and open it again.";
+
+/// What the wallet's route asks of group messaging: `Ok(None)` direct,
+/// `Ok(Some(port))` through Tor. An error when Tor is on but isn't running.
+fn wanted_route() -> Result<Option<u16>> {
+    match sessions_tor::route::current() {
+        sessions_tor::route::Route::Direct => Ok(None),
+        sessions_tor::route::Route::Tor { port } => Ok(Some(port)),
+        sessions_tor::route::Route::Blocked(why) => Err(Error::Invalid(format!(
+            "Tor is on but isn't running, so group vaults are paused ({why})"
+        ))),
+    }
+}
+
+/// Group messaging started one way and Tor now says another.
+fn route_differs(started: Option<Option<u16>>, wanted: Option<u16>) -> bool {
+    started.is_some_and(|had| had != wanted)
+}
+
+/// Point group messaging the way the wallet's route says, before it starts.
+/// Its relays then go through Tor's port (by name, so the relay's address is
+/// looked up by Tor, not on this device). Once started it can't change
+/// route, so a later Tor change is refused until the app restarts: never a
+/// direct connection while Tor is on.
+fn follow_tor() -> Result<()> {
+    let wanted = wanted_route()?;
+    let mut started = GROUP_ROUTE.lock().unwrap_or_else(|e| e.into_inner());
+    if route_differs(*started, wanted) {
+        return Err(Error::Invalid(TOR_RESTART.into()));
+    }
+    if started.is_none() {
+        if let Some(port) = wanted {
+            // Read by the messaging library (MDK's process proxy policy) the
+            // first time it connects. With a name and password it hands the
+            // relay's name to the proxy and never looks it up itself.
+            std::env::set_var("WN_SOCKS5_PROXY", format!("127.0.0.1:{port}"));
+            std::env::set_var("WN_SOCKS5_USERNAME", "sessions-groups");
+            std::env::set_var("WN_SOCKS5_PASSWORD", "sessions-groups");
+        }
+        *started = Some(wanted);
+    }
+    Ok(())
+}
+
+/// Tor was switched on or off: if group messaging is running the old way,
+/// stop it now. It stays stopped until the app restarts.
+pub(crate) async fn tor_changed(app: &AppHandle) {
+    let stale = match wanted_route() {
+        Ok(wanted) => route_differs(*GROUP_ROUTE.lock().unwrap_or_else(|e| e.into_inner()), wanted),
+        // Tor on but not running: nothing of ours may connect.
+        Err(_) => GROUP_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
+    };
+    if stale {
+        let m = marmot(app);
+        if m.available() {
+            let _ = m.stop().await;
+        }
+    }
+}
+
+/// Group vaults are waiting for the app to restart after a Tor change.
+#[tauri::command]
+pub fn group_tor_restart() -> bool {
+    match wanted_route() {
+        Ok(wanted) => route_differs(*GROUP_ROUTE.lock().unwrap_or_else(|e| e.into_inner()), wanted),
+        Err(_) => false,
+    }
+}
+
 /// Start the group runtime as this wallet (idempotent). Returns our key.
 pub(crate) async fn ready(app: &AppHandle, state: &AppState) -> Result<String> {
     let m = marmot(app);
     if !m.available() {
         return Err(Error::Invalid(tauri_plugin_marmot::UNAVAILABLE.into()));
     }
+    follow_tor()?;
     let key = group_join::wallet_key(state).await?;
     let root = state.paths.root.join("groups");
     std::fs::create_dir_all(&root).map_err(|e| Error::Storage(e.to_string()))?;
@@ -1254,6 +1331,20 @@ mod tests {
         // What a member said about themselves wins.
         assert_eq!(names.get("b").map(String::as_str), Some("Spare"));
         assert!(!names.contains_key("c") && !names.contains_key("d"));
+    }
+
+    #[test]
+    fn a_tor_change_after_starting_needs_a_restart() {
+        // Not started yet: whatever Tor says is fine.
+        assert!(!route_differs(None, None));
+        assert!(!route_differs(None, Some(9150)));
+        // Started and unchanged.
+        assert!(!route_differs(Some(None), None));
+        assert!(!route_differs(Some(Some(9150)), Some(9150)));
+        // Started direct, Tor now on; started on Tor, now off or on another port.
+        assert!(route_differs(Some(None), Some(9150)));
+        assert!(route_differs(Some(Some(9150)), None));
+        assert!(route_differs(Some(Some(9150)), Some(9151)));
     }
 
     #[test]

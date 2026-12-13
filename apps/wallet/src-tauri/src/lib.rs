@@ -178,6 +178,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             tor::tor_status,
             tor::tor_check,
+            group::group_tor_restart,
             spend::spend_state,
             spend::bitrefill_sign_in,
             spend::bitrefill_finish_sign_in,
