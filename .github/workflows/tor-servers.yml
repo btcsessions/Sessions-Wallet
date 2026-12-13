@@ -1,0 +1,21 @@
+name: Electrum servers through Tor
+
+# Asks each public Electrum server on the list for its version through Tor:
+# one light connection each. Run by hand when the list needs checking.
+on:
+  push:
+    branches: [server-check]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/tor-bridge
+      - name: Ask each server through Tor
+        working-directory: native/tor-bridge
+        run: cargo run --release --locked --bin electrum-check
