@@ -91,7 +91,7 @@ impl Relays {
             .max_frame_size(Some(1 << 20));
         let (ws, _) = timeout_at(
             deadline,
-            tokio_tungstenite::connect_async_tls_with_config(
+            sessions_tor::socks::connect_ws(
                 url,
                 Some(config),
                 true,

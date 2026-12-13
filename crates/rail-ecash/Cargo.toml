@@ -8,6 +8,8 @@ license.workspace = true
 rust-version = "1.89"
 
 [dependencies]
+# Whether connections go directly or through Tor.
+sessions-tor.workspace = true
 sessions-core = { workspace = true }
 async-trait.workspace = true
 tokio.workspace = true

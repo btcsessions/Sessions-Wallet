@@ -335,7 +335,7 @@ async fn session(weak: &Weak<EcashAccount>, live: &Live, url: &str) -> End {
     let config = WebSocketConfig::default()
         .max_message_size(Some(1 << 20))
         .max_frame_size(Some(1 << 20));
-    let connect = tokio_tungstenite::connect_async_tls_with_config(
+    let connect = sessions_tor::socks::connect_ws(
         url,
         Some(config),
         false,

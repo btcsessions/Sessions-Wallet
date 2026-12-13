@@ -284,36 +284,7 @@ impl ServerUrl {
     }
 }
 
-/// A private, loopback, link-local or CGNAT (Tailscale) address.
-pub fn is_local_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || (v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]))
-        }
-        std::net::IpAddr::V6(v6) => {
-            v6.is_loopback()
-                || (v6.segments()[0] & 0xfe00) == 0xfc00
-                || (v6.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
-/// On your own network: a `.local`/`.lan`/`.home` name, a bare name,
-/// localhost, or a private, loopback, link-local or CGNAT (Tailscale) address.
-pub fn is_local_host(host: &str) -> bool {
-    let h = host.trim_end_matches('.').to_ascii_lowercase();
-    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
-        return is_local_ip(ip);
-    }
-    h == "localhost"
-        || !h.contains('.')
-        || [".local", ".lan", ".home", ".internal", ".home.arpa", ".localdomain"]
-            .iter()
-            .any(|s| h.ends_with(s))
-}
+pub use sessions_tor::socks::{is_local_host, is_local_ip};
 
 /// The servers to use, in order, and which one is working.
 #[derive(Debug)]

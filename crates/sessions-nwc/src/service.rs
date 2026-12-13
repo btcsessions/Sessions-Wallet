@@ -419,7 +419,7 @@ async fn connect(url: &str, config: &ServiceConfig) -> Result<Ws, String> {
         .max_frame_size(Some(1 << 20));
     let (ws, _) = timeout(
         config.connect_timeout,
-        tokio_tungstenite::connect_async_tls_with_config(
+        sessions_tor::socks::connect_ws(
             url,
             Some(ws_config),
             true,

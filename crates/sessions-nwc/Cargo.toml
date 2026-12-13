@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Whether connections go directly or through Tor.
+sessions-tor.workspace = true
 sessions-backup.workspace = true
 async-trait.workspace = true
 serde.workspace = true

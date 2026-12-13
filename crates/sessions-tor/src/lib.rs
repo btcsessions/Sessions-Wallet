@@ -12,6 +12,7 @@
 //! it can be tested anywhere.
 
 pub mod route;
+pub mod socks;
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;

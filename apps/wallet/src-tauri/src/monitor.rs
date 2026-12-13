@@ -440,7 +440,7 @@ type Ws =
 
 async fn connect(url: &str) -> Result<Ws, ConnectError> {
     use tokio_tungstenite::tungstenite::Error;
-    match tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url)).await {
+    match tokio::time::timeout(CONNECT_TIMEOUT, sessions_tor::socks::connect_ws(url, None, false, None)).await {
         Err(_) => Err(ConnectError::Other("timed out".into())),
         Ok(Ok((ws, _))) => Ok(ws),
         Ok(Err(Error::Http(resp))) if resp.status().is_client_error() => {

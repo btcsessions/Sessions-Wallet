@@ -5648,6 +5648,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessions-core",
+ "sessions-tor",
  "tokio",
  "tokio-tungstenite 0.28.0",
  "tracing",
@@ -6609,6 +6610,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessions-core",
+ "sessions-tor",
  "sha2",
  "tokio",
  "tokio-tungstenite 0.28.0",
@@ -6674,6 +6676,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessions-backup",
+ "sessions-tor",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
@@ -6707,11 +6710,13 @@ dependencies = [
 name = "sessions-tor"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "libloading 0.8.9",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-tungstenite 0.28.0",
  "tracing",
 ]
 
