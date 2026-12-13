@@ -145,6 +145,26 @@ fn check(port: u16, url: &str, tls: &Arc<rustls::ClientConfig>) -> Result<String
     ask(rustls::StreamOwned::new(conn, tcp)).map_err(|e| format!("TLS: {e}"))
 }
 
+/// A web page through Tor: its status line, how much came back, and how long each step took.
+fn web(port: u16, url: &str, tls: &Arc<rustls::ClientConfig>) -> Result<String, String> {
+    let rest = url.strip_prefix("https://").ok_or("needs https://")?;
+    let (host, path) = rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p));
+    let t = Instant::now();
+    let tcp = socks(port, host, 443)?;
+    let connected = t.elapsed();
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
+    let conn = rustls::ClientConnection::new(tls.clone(), name).map_err(|e| e.to_string())?;
+    let mut s = rustls::StreamOwned::new(conn, tcp);
+    s.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: SessionsWallet\r\nAccept: */*\r\nConnection: close\r\n\r\n").as_bytes())
+        .map_err(|e| format!("TLS: {e}"))?;
+    let mut body = Vec::new();
+    let _ = s.read_to_end(&mut body);
+    let text = String::from_utf8_lossy(&body);
+    let status = text.lines().next().unwrap_or("no answer").to_string();
+    let tail: String = text.split("\r\n\r\n").nth(1).unwrap_or("").chars().take(120).collect();
+    Ok(format!("{status} | {} bytes | connect {connected:.1?}, total {:.1?} | {tail}", body.len(), t.elapsed()))
+}
+
 fn main() {
     let dir = std::env::temp_dir().join(format!("electrum-check-{}", std::process::id()));
     let t0 = Instant::now();
@@ -176,6 +196,16 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let list: Vec<&str> = if args.is_empty() { SERVERS.to_vec() } else { args.iter().map(String::as_str).collect() };
     let mut ok = 0;
+    for url in list.iter().filter(|u| u.starts_with("https://")) {
+        // Three times, to see how the timing varies.
+        for _ in 0..3 {
+            match web(port, url, &tls) {
+                Ok(what) => println!("WEB   {url}  {what}"),
+                Err(e) => println!("WEB   {url}  FAILED: {e}"),
+            }
+        }
+    }
+    let list: Vec<&str> = list.into_iter().filter(|u| !u.starts_with("https://")).collect();
     for url in &list {
         // Twice at most: a first circuit to an onion service sometimes fails.
         let t = Instant::now();
