@@ -1362,3 +1362,78 @@ async fn tokens_belong_to_one_mint() {
     assert_eq!(balance(b2.as_ref()).await, 300);
     assert_eq!(balance(a2.as_ref()).await, 0);
 }
+
+
+// ---------- Tor ----------
+
+#[test]
+fn reads_the_host_out_of_a_mint_address() {
+    for (url, host) in [
+        ("https://mint.minibits.cash/Bitcoin", "mint.minibits.cash"),
+        ("https://mint.example.com:3338", "mint.example.com"),
+        ("http://abcdefghijklmnop.onion/", "abcdefghijklmnop.onion"),
+        ("  https://user@mint.example.com/x?y#z ", "mint.example.com"),
+        ("http://[2001:db8::1]:3338/", "2001:db8::1"),
+        ("mint.example.com", "mint.example.com"),
+    ] {
+        assert_eq!(mint_host(url), host, "{url}");
+    }
+}
+
+/// With Tor on, the library's requests to a mint go out through Tor's port,
+/// naming the mint by host; with Tor on but not running they don't go out.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mint_client_goes_through_tor_when_it_is_on() {
+    use cdk::wallet::HttpTransport as Transport;
+    use sessions_tor::route::{self, Route};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    // A stand-in mint: records each request's first line, answers with JSON.
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mint_port = l.local_addr().unwrap().port();
+    let asked: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let log = log.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let first = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+                log.lock().unwrap().push(first);
+                let body = r#"{"name":"stand-in","nuts":{}}"#;
+                let _ = s
+                    .write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes())
+                    .await;
+            });
+        }
+    });
+    let (socks_port, seen) = sessions_tor::socks::tests::proxy(mint_port, true, None);
+    let mint = "http://mint.example.com:3338";
+
+    route::set(Route::Tor { port: socks_port });
+    assert_eq!(sessions_tor::socks::via(&mint_host(mint)).unwrap(), sessions_tor::socks::Via::Tor(socks_port));
+    let transport = tor_transport::TorTransport::new().unwrap();
+    let client = cdk::wallet::BaseHttpClient::with_transport(MintUrl::from_str(mint).unwrap(), transport.clone(), None);
+    let info = client.get_mint_info().await;
+    assert_eq!(seen.lock().unwrap().first().map(|s| (s.0.clone(), s.1)), Some(("mint.example.com".to_string(), 3338)), "{info:?}");
+    assert!(asked.lock().unwrap().first().is_some_and(|l| l.starts_with("GET /v1/info")), "{:?} {info:?}", asked.lock().unwrap());
+    assert_eq!(info.expect("the stand-in's answer is read").name.as_deref(), Some("stand-in"));
+
+    // A POST with a JSON body, as swaps and melts are sent.
+    let answer: serde_json::Value = transport
+        .http_post(format!("{mint}/v1/swap").parse().unwrap(), None, &serde_json::json!({ "inputs": [] }))
+        .await
+        .unwrap();
+    assert_eq!(answer["name"], "stand-in");
+    assert!(asked.lock().unwrap()[1].starts_with("POST /v1/swap"));
+
+    // Tor wanted but not running: nothing goes out, least of all directly.
+    route::set(Route::Blocked("not running".into()));
+    assert!(sessions_tor::socks::via(&mint_host(mint)).is_err());
+    assert!(client.get_mint_info().await.is_err());
+    assert_eq!(asked.lock().unwrap().len(), 2, "nothing more reached the mint");
+
+    route::set(Route::Direct);
+    assert_eq!(sessions_tor::socks::via(&mint_host(mint)).unwrap(), sessions_tor::socks::Via::Direct);
+}

@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# A stand-in SOCKS5 server for other crates' tests.
+testing = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -15,7 +19,7 @@ libloading = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["socks"] }
 # Sockets and websockets through Tor (see src/socks.rs). The same version and
 # TLS as the crates that open them.
-tokio = { workspace = true, features = ["net", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]

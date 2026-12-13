@@ -45,6 +45,17 @@ fn rail_err(e: impl std::fmt::Display) -> Error {
     Error::rail(RAIL, e)
 }
 
+/// The host name in a mint's address (`https://mint.example.com/Bitcoin` → `mint.example.com`).
+fn mint_host(url: &str) -> String {
+    let rest = url.trim().split_once("://").map_or(url.trim(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or("").to_string(),
+        None => authority.split(':').next().unwrap_or("").to_string(),
+    }
+}
+
 /// Everything needed to open (or create) an ecash account.
 pub struct EcashConfig {
     pub id: AccountId,
@@ -223,10 +234,21 @@ impl EcashAccount {
         seed.zeroize();
         let connector: Arc<dyn MintConnector + Send + Sync> = match client {
             Some(c) => c,
-            None => Arc::new(cdk::HttpClient::new(
-                MintUrl::from_str(&config.mint_url).map_err(rail_err)?,
-                None,
-            )),
+            None => {
+                let url = MintUrl::from_str(&config.mint_url).map_err(rail_err)?;
+                // With Tor on (and a mint that isn't on your own network),
+                // the library gets the wallet's own web transport, which goes
+                // through Tor. Otherwise its own client, exactly as before.
+                // If Tor is wanted and isn't running, the mint stays closed.
+                match sessions_tor::socks::via(&mint_host(&config.mint_url)).map_err(rail_err)? {
+                    sessions_tor::socks::Via::Tor(_) => Arc::new(cdk::wallet::BaseHttpClient::with_transport(
+                        url,
+                        tor_transport::TorTransport::new().map_err(rail_err)?,
+                        None,
+                    )),
+                    sessions_tor::socks::Via::Direct => Arc::new(cdk::HttpClient::new(url, None)),
+                }
+            }
         };
         builder = builder.shared_client(connector.clone());
         let wallet = builder.build().map_err(rail_err)?;
@@ -816,6 +838,7 @@ mod fake_mint;
 mod live;
 mod multi;
 mod repair;
+mod tor_transport;
 pub use multi::EcashWallet;
 pub use repair::{MintContact, MAX_SLOT, SLOT};
 #[cfg(test)]

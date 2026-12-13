@@ -22,6 +22,12 @@ serde_json.workspace = true
 # No `mint` feature: it pulls cdk-signatory -> cdk-sqlite -> rusqlite, which
 # clashes with the Spark SDK's libsqlite3-sys.
 cdk = { version = "=0.18.2", default-features = false, features = ["wallet"] }
+# Only for its transport interface: with Tor on, the wallet supplies its own
+# web transport (src/tor_transport.rs). No features: the library's own
+# client is built exactly as before.
+cdk-http-client = { version = "=0.18.2", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+url = "2"
 cdk-redb = { version = "=0.18.2", default-features = false, features = ["wallet"] }
 # Same major as cdk-redb's own redb; used only to pre-create a table cdk-redb
 # 0.18.2 forgets to create (see `ensure_redb_tables`).
@@ -34,6 +40,7 @@ webpki-roots = "1"
 futures-util = "0.3"
 
 [dev-dependencies]
+sessions-tor = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }
 # A local NUT-17 server for the websocket tests.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }

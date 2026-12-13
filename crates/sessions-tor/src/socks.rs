@@ -270,18 +270,18 @@ where
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, feature = "testing"))]
+pub mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
-    type Seen = Arc<Mutex<Vec<(String, u16, Option<String>)>>>;
+    pub type Seen = Arc<Mutex<Vec<(String, u16, Option<String>)>>>;
 
     /// A SOCKS5 server on a thread: records (host, port, username) and
     /// connects every request to `to`. `auth`: insist on a username.
     /// `fail`: answer with this error code instead.
-    fn proxy(to: u16, auth: bool, fail: Option<u8>) -> (u16, Seen) {
+    pub fn proxy(to: u16, auth: bool, fail: Option<u8>) -> (u16, Seen) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let seen: Seen = Arc::default();
@@ -336,6 +336,7 @@ mod tests {
     }
 
     /// Echoes one line back, upper-cased.
+    #[cfg(test)]
     fn shout() -> u16 {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
@@ -353,6 +354,7 @@ mod tests {
         port
     }
 
+    #[cfg(test)]
     #[test]
     fn which_way_each_kind_of_server_goes() {
         let tor = Route::Tor { port: 9 };
@@ -373,6 +375,7 @@ mod tests {
         assert!(decide(&blocked, "abcdefghijklmnop.onion").is_err());
     }
 
+    #[cfg(test)]
     #[test]
     fn a_connection_through_the_proxy_names_the_server_and_carries_data() {
         let far = shout();
@@ -388,6 +391,7 @@ mod tests {
         }
     }
 
+    #[cfg(test)]
     #[test]
     fn a_refusal_is_an_error_in_plain_words() {
         let (port, _) = proxy(1, true, Some(4));
@@ -398,6 +402,7 @@ mod tests {
         assert!(e.to_string().contains("couldn't reach Tor"), "{e}");
     }
 
+    #[cfg(test)]
     #[tokio::test]
     async fn the_async_connection_does_the_same() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -413,6 +418,7 @@ mod tests {
         assert!(connect_async(port, "electrum.example.com", 50002).await.unwrap_err().to_string().contains("refused"));
     }
 
+    #[cfg(test)]
     #[tokio::test]
     async fn a_websocket_goes_through_the_proxy_when_tor_is_on() {
         use futures_util::{SinkExt, StreamExt};
