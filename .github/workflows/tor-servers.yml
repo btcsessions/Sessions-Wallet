@@ -18,4 +18,4 @@ jobs:
           workspaces: native/tor-bridge
       - name: Ask each server through Tor
         working-directory: native/tor-bridge
-        run: cargo run --release --locked --bin electrum-check -- https://mempool.space/api/v1/prices https://mempool.space/api/v1/fees/recommended https://blockstream.info/api/blocks/tip/height https://check.torproject.org/api/ip
+        run: cargo run --release --locked --bin electrum-check -- http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/prices http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/fees/recommended http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/blocks/tip/height https://mempool.space/api/v1/prices
