@@ -5664,6 +5664,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessions-core",
+ "sessions-tor",
  "tempfile",
  "tokio",
  "tracing",
@@ -5684,6 +5685,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sessions-core",
+ "sessions-tor",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -5704,6 +5706,7 @@ dependencies = [
  "serde_json",
  "sessions-core",
  "sessions-nwc",
+ "sessions-tor",
  "tempfile",
  "tokio",
  "tracing",
@@ -6693,6 +6696,7 @@ dependencies = [
  "serde_json",
  "sessions-backup",
  "sessions-core",
+ "sessions-tor",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6704,8 +6708,10 @@ name = "sessions-tor"
 version = "0.1.0"
 dependencies = [
  "libloading 0.8.9",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
 ]
 

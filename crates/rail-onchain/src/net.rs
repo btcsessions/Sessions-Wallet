@@ -66,7 +66,7 @@ pub type ChangeHook = Arc<dyn Fn(&AccountId) + Send + Sync>;
 ///   until it times out.
 /// * A User-Agent: some servers stall requests that come without one.
 pub fn client(url: &str) -> Result<AsyncClient> {
-    let http = reqwest::Client::builder()
+    let http = sessions_tor::route::http(reqwest::Client::builder()
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .connect_timeout(Duration::from_secs(8))
         .http1_only()
@@ -76,7 +76,7 @@ pub fn client(url: &str) -> Result<AsyncClient> {
         // No version: one less detail to tell users apart by.
         .user_agent("SessionsWallet")
         .dns_resolver(Arc::new(PreferIpv4))
-        .build()
+        ).build()
         .map_err(err)?;
     Ok(AsyncClient::from_client(url.to_string(), http))
 }

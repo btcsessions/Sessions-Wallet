@@ -35,11 +35,11 @@ const FRESH_SECS: u64 = 365 * 24 * 60 * 60;
 /// Same stack as the rest of Spend, with a longer wait (the first download
 /// is a few megabytes) and a User-Agent BTC Map can reach us through.
 pub fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    sessions_tor::route::http(reqwest::Client::builder()
         .user_agent(concat!("SessionsWallet/", env!("CARGO_PKG_VERSION"), " (+https://github.com/btcsessions/Sessions-Wallet)"))
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(90))
-        .build()
+        ).build()
         .map_err(SpendError::from)
 }
 

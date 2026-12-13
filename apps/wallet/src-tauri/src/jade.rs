@@ -135,9 +135,9 @@ pub async fn relay(request: &Value) -> Result<(String, Value)> {
         ));
     }
     let data = params.get("data").cloned().unwrap_or(Value::Null);
-    let client = reqwest::Client::builder()
+    let client = sessions_tor::route::http(reqwest::Client::builder()
         .timeout(TIMEOUT)
-        .build()
+        ).build()
         .map_err(|e| Error::Invalid(e.to_string()))?;
     let res = client
         .post(&url)

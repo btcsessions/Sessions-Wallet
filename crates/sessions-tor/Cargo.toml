@@ -11,3 +11,10 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 libloading = "0.8"
+# Only to point HTTP clients at Tor (see src/route.rs); TLS comes from whoever builds the client.
+reqwest = { version = "0.12", default-features = false, features = ["socks"] }
+
+[dev-dependencies]
+# With TLS, as every real build of the wallet has it (without it reqwest refuses non-http proxy addresses).
+reqwest = { version = "0.12", default-features = false, features = ["socks", "rustls-tls"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util", "sync"] }

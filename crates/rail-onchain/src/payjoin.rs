@@ -103,7 +103,7 @@ pub struct ReqwestHttp(reqwest::Client);
 
 impl Default for ReqwestHttp {
     fn default() -> Self {
-        Self(reqwest::Client::new())
+        Self(sessions_tor::route::client())
     }
 }
 

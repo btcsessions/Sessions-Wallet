@@ -376,6 +376,19 @@ impl AppState {
 
     pub async fn unlock_with(&self, seed: Seed) -> Result<()> {
         let config = Config::load(&self.paths.config())?.unwrap_or_else(|| Config::new(NETWORK));
+        // Direct or through Tor: decided here, from the wallet's setting,
+        // before any account opens a connection. If Tor is wanted and can't
+        // start, connections that follow the route fail; they don't go direct.
+        let tor_on = config
+            .prefs
+            .pointer("/privacy/tor")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        match tokio::task::spawn_blocking(move || sessions_tor::apply(tor_on)).await {
+            Ok(sessions_tor::route::Route::Blocked(why)) => tracing::warn!("Tor is on but didn't start: {why}"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("Tor: {e}"),
+        }
         self.alerts.reset();
         self.alerts
             .apply(crate::alerts::Settings::from_prefs(&config.prefs), false);

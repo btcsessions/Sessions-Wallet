@@ -25,11 +25,11 @@ pub struct Answer {
 }
 
 pub fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    sessions_tor::route::http(reqwest::Client::builder()
         .user_agent(concat!("SessionsWallet/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(45))
-        .build()
+        ).build()
         .map_err(SpendError::from)
 }
 

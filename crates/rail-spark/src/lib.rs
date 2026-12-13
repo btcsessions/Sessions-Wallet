@@ -147,6 +147,17 @@ impl SparkAccount {
 
         let mut sdk_config = breez_sdk_spark::default_config(network);
         sdk_config.api_key = (!api_key.is_empty()).then_some(api_key);
+        // With Tor on, everything the SDK opens (HTTP and gRPC) goes through
+        // it, and the SDK never falls back to a direct connection. If Tor is
+        // wanted but isn't running, Spending stays closed.
+        sdk_config.proxy = sessions_tor::route::socks_addr()
+            .map_err(|e| Error::rail(RAIL, e))?
+            .map(|(host, port)| breez_sdk_spark::ProxyConfig {
+                host,
+                port,
+                username: None,
+                password: None,
+            });
         // The SDK's default only auto-claims deposits at <= 1 sat/vB, which would
         // leave Savings -> Spending moves stuck whenever fees are higher. Claim at
         // the network's recommended rate (+1 sat/vB) so moves complete on their own.

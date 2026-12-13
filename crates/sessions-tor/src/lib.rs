@@ -11,6 +11,8 @@
 //! own job. It is a crate of its own, without the app's windowing code, so
 //! it can be tested anywhere.
 
+pub mod route;
+
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -37,6 +39,7 @@ pub const FILE: &str = "libtor_bridge.so";
 
 /// What the Privacy page shows.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct TorStatus {
     /// Is the Tor library in this build at all? `false`: the switch can't work here.
     pub available: bool,
@@ -48,11 +51,14 @@ pub struct TorStatus {
     pub port: Option<u16>,
     /// Why it failed or is held up, in plain words.
     pub error: Option<String>,
+    /// Are the wallet's connections set to go through Tor right now? That is
+    /// decided at unlock, so it can differ from the setting until the next one.
+    pub in_use: bool,
 }
 
 impl TorStatus {
     fn off(available: bool, error: Option<String>) -> Self {
-        TorStatus { available, state: "off".into(), progress: 0, port: None, error }
+        TorStatus { available, state: "off".into(), progress: 0, port: None, error, in_use: route::tor_wanted() }
     }
 }
 
@@ -138,7 +144,7 @@ impl Tor {
             return TorStatus::off(false, None);
         }
         match self.call("status", serde_json::Value::Null).and_then(|v| serde_json::from_value::<BridgeStatus>(v).map_err(|e| e.to_string())) {
-            Ok(s) => TorStatus { available: true, state: s.state, progress: s.progress, port: s.port, error: s.error },
+            Ok(s) => TorStatus { available: true, state: s.state, progress: s.progress, port: s.port, error: s.error, in_use: route::tor_wanted() },
             Err(e) => TorStatus::off(true, Some(e)),
         }
     }
@@ -165,15 +171,55 @@ impl Tor {
     }
 }
 
+/// The program's one Tor, once the app has said where the library is.
+static GLOBAL: OnceLock<Arc<Tor>> = OnceLock::new();
+
+/// Called once at start-up by the app.
+pub fn install(tor: Arc<Tor>) {
+    let _ = GLOBAL.set(tor);
+}
+
+/// Set the wallet's route for this unlock: `on` starts Tor and sends
+/// connections through it; off stops it and connects directly. If Tor is
+/// wanted and can't be started, connections are blocked, not sent directly.
+/// Quick: starting returns as soon as the local port is open.
+pub fn apply(on: bool) -> route::Route {
+    let next = apply_with(GLOBAL.get().map(|t| t.as_ref()), on);
+    route::set(next.clone());
+    next
+}
+
+fn apply_with(tor: Option<&Tor>, on: bool) -> route::Route {
+    if !on {
+        if let Some(tor) = tor {
+            let _ = tor.stop();
+        }
+        return route::Route::Direct;
+    }
+    let Some(tor) = tor else {
+        return route::Route::Blocked(MISSING.to_string());
+    };
+    match tor.start() {
+        Ok(TorStatus { port: Some(port), .. }) => route::Route::Tor { port },
+        Ok(s) => route::Route::Blocked(s.error.unwrap_or_else(|| "it didn't open its port".to_string())),
+        Err(e) => route::Route::Blocked(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_build_without_the_library_says_so_and_stays_off() {
+        let _turn = route::tests::TURN.blocking_lock();
         let tor = Tor::new(vec![PathBuf::from("/nowhere/at/all/libtor_bridge.so")], std::env::temp_dir().join("sw-tor-none"));
         assert_eq!(tor.status(), TorStatus::off(false, None));
         assert_eq!(tor.start().unwrap_err(), MISSING);
+        // Wanted but not there: blocked, never direct. Not wanted: direct.
+        assert_eq!(apply_with(Some(&tor), true), route::Route::Blocked(MISSING.to_string()));
+        assert_eq!(apply_with(None, true), route::Route::Blocked(MISSING.to_string()));
+        assert_eq!(apply_with(Some(&tor), false), route::Route::Direct);
         assert_eq!(tor.stop().unwrap(), TorStatus::off(false, None));
         assert!(tor.proxy().is_none());
     }
@@ -184,6 +230,7 @@ mod tests {
     #[test]
     fn the_real_library_loads_starts_and_stops() {
         let Ok(path) = std::env::var("SESSIONS_TOR_BRIDGE_TEST") else { return };
+        let _turn = route::tests::TURN.blocking_lock();
         let dir = std::env::temp_dir().join(format!("sw-tor-{}", std::process::id()));
         let tor = Tor::new(vec![PathBuf::from(path)], dir.clone());
         assert_eq!(tor.status(), TorStatus::off(true, None));
@@ -197,6 +244,11 @@ mod tests {
         assert_eq!(tor.start().expect("again").port, s.port);
         assert_eq!(tor.stop().expect("stops").state, "off");
         eprintln!("stopped");
+        // Unlocking with Tor on gives its port as the route; with it off, direct and stopped.
+        let on = apply_with(Some(&tor), true);
+        assert!(matches!(on, route::Route::Tor { port } if port > 0), "{on:?}");
+        assert_eq!(apply_with(Some(&tor), false), route::Route::Direct);
+        assert_eq!(tor.status().state, "off");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1358,4 +1358,6 @@ export interface TorStatus {
   progress: number;
   port: number | null;
   error: string | null;
+  /** Are the wallet's connections going through Tor right now? Decided at unlock, so it can lag the setting. */
+  inUse: boolean;
 }

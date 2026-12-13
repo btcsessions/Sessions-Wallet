@@ -790,7 +790,7 @@ pub async fn btc_price(state: State<'_, AppState>, currency: String) -> Result<O
             .unwrap_or_else(|| "https://mempool.space/api".into())
     };
     let url = format!("{}/v1/prices", base.trim_end_matches('/'));
-    let res = reqwest::Client::new()
+    let res = sessions_tor::route::client()
         .get(url)
         .timeout(std::time::Duration::from_secs(8))
         .send()

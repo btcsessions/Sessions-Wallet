@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Whether connections go directly or through Tor.
+sessions-tor.workspace = true
 sessions-core = { workspace = true }
 # The app's Electrum connection, as the SDK's chain backend.
 rail-onchain = { workspace = true }

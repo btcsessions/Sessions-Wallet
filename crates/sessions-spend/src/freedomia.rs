@@ -78,7 +78,7 @@ impl From<reqwest::Error> for FreedomiaError {
 /// request is sent to the sign-in page, and that must read as "signed out",
 /// not as a page of HTML.
 pub fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    sessions_tor::route::http(reqwest::Client::builder()
         .user_agent(concat!(
             "Mozilla/5.0 (compatible; SessionsWallet/",
             env!("CARGO_PKG_VERSION"),
@@ -87,7 +87,7 @@ pub fn client() -> Result<reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(25))
-        .build()
+        ).build()
         .map_err(FreedomiaError::from)
 }
 

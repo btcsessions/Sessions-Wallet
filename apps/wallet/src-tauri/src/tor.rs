@@ -1,5 +1,7 @@
-//! Tor in the app: where the Tor library is on each platform, and the two
-//! commands the Privacy page uses. The loading itself is `sessions-tor`.
+//! Tor in the app: where the Tor library is on each platform, and the status
+//! command the Privacy page uses. The loading itself is `sessions-tor`; Tor
+//! is started and stopped when the wallet is unlocked (`state.rs`), from the
+//! wallet's setting, so nothing connects before the route is decided.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,7 +34,10 @@ pub fn new<R: Runtime>(app: &tauri::AppHandle<R>, data_dir: &Path) -> Arc<Tor> {
             candidates.push(res.join("frameworks").join(FILE));
         }
     }
-    Arc::new(Tor::new(candidates, data_dir.join("tor")))
+    let tor = Arc::new(Tor::new(candidates, data_dir.join("tor")));
+    // The same Tor is what unlocking starts (`sessions_tor::apply`).
+    sessions_tor::install(tor.clone());
+    tor
 }
 
 /// Where Tor stands, for the Privacy page.
@@ -40,13 +45,4 @@ pub fn new<R: Runtime>(app: &tauri::AppHandle<R>, data_dir: &Path) -> Arc<Tor> {
 pub async fn tor_status(tor: State<'_, Arc<Tor>>) -> Result<TorStatus, String> {
     let tor = tor.inner().clone();
     tauri::async_runtime::spawn_blocking(move || tor.status()).await.map_err(|e| e.to_string())
-}
-
-/// Turn Tor on or off on this device.
-#[tauri::command]
-pub async fn tor_set(tor: State<'_, Arc<Tor>>, on: bool) -> Result<TorStatus, String> {
-    let tor = tor.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || if on { tor.start() } else { tor.stop() })
-        .await
-        .map_err(|e| e.to_string())?
 }

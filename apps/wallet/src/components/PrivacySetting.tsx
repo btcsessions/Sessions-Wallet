@@ -4,7 +4,8 @@ import type { AccountInfo } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
-import { setTor, torLine, useTorStatus } from "../state/tor";
+import { setTor, torLine, torPending, useTorStatus } from "../state/tor";
+import { Icon } from "./Icon";
 import { SelectRow } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
@@ -85,6 +86,11 @@ export function PrivacySetting() {
 
   const tor = useTorStatus();
   const torOn = !!privacy.tor;
+  const lockNow = async () => {
+    await (await api()).lock();
+    useWallet.getState().close();
+    useWallet.getState().setStatus("locked");
+  };
 
   return (
     <>
@@ -95,12 +101,33 @@ export function PrivacySetting() {
             <span className="row-title">Use Tor</span>
             <span className="row-sub">{torLine(torOn, tor)}</span>
           </span>
-          <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => setTor(e.target.checked)} style={SWITCH} />
+          <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => void setTor(e.target.checked)} style={SWITCH} />
         </label>
+        {torPending(torOn, tor) && (
+          <button className="cell" onClick={() => void lockNow()}>
+            <span className="grow" style={{ color: "var(--accent)" }}>
+              Lock now to apply
+            </span>
+            <Icon name="lock" size={16} />
+          </button>
+        )}
       </div>
-      <p className="group-note">
-        Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device. <strong>First step: Tor connects, but nothing in the wallet goes through it yet.</strong>
-      </p>
+      <p className="group-note">Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device, each from its next unlock.</p>
+      <div className="group">
+        <div className="cell">
+          <span className="grow gift-lines">
+            <span className="row-title">Goes through Tor</span>
+            <span className="row-sub">Spending: payments and balance. Prices, BTC Map, gift cards, Hodl Hodl offers, payjoin. An Esplora server of your own.</span>
+          </span>
+        </div>
+        <div className="cell">
+          <span className="grow gift-lines">
+            <span className="row-title">Not yet</span>
+            <span className="row-sub">Electrum servers, the default for on-chain accounts and for Spending’s deposit checks. Ecash mints. Backup and device sync. Payment alerts. Wallet Connect. Group vaults. Sign-in pages.</span>
+          </span>
+        </div>
+      </div>
+      <p className="group-note">With Tor on, the "Not yet" parts still connect directly for now.</p>
 
       <p className="group-label">On-chain sends</p>
       <div className="segmented" role="radiogroup" aria-label="Default for on-chain sends" style={{ marginBottom: 6 }}>

@@ -35,9 +35,9 @@ struct StatusResp {
 
 impl Esplora {
     pub fn new(base: &str, timeout: Duration) -> Self {
-        let http = reqwest::Client::builder()
+        let http = sessions_tor::route::http(reqwest::Client::builder()
             .timeout(timeout)
-            .build()
+            ).build()
             .unwrap_or_default();
         Self {
             http,

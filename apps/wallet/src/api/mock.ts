@@ -40,6 +40,8 @@ let status: "empty" | "locked" | "unlocked" = "empty";
 /** Like the real thing: what `unlock` does once the passcode is right. */
 function markUnlocked() {
   status = "unlocked";
+  const on = !!(mockPrefs as { privacy?: { tor?: boolean } } | null)?.privacy?.tor;
+  mockTor.since = on ? (mockTor.since ?? Date.now()) : null;
 }
 
 let mockBiometric = false;
@@ -309,7 +311,7 @@ let mockDeposits: Deposit[] = [
     refundTxid: null,
   },
 ];
-/** Pretend Tor: takes four seconds to connect. */
+/** Pretend Tor: takes four seconds to connect. Like the real one, it follows the setting when the wallet is unlocked. */
 const mockTor: { since: number | null } = { since: null };
 const mockPayjoin = new Set<string>();
 
@@ -1078,13 +1080,9 @@ export const mockApi: WalletApi = {
     else mockPayjoin.delete(account);
   },
   async torStatus() {
-    if (mockTor.since === null) return { available: true, state: "off", progress: 0, port: null, error: null };
+    if (mockTor.since === null) return { available: true, state: "off", progress: 0, port: null, error: null, inUse: false };
     const progress = Math.min(100, Math.floor((Date.now() - mockTor.since) / 40));
-    return { available: true, state: progress >= 100 ? "ready" : "starting", progress, port: 19050, error: null };
-  },
-  async torSet(on) {
-    mockTor.since = on ? (mockTor.since ?? Date.now()) : null;
-    return this.torStatus();
+    return { available: true, state: progress >= 100 ? "ready" : "starting", progress, port: 19050, error: null, inUse: true };
   },
   async removeAccount(id) {
     if (privatePin !== null && privateSet().some((a) => a.id === id)) {

@@ -92,7 +92,7 @@ impl From<reqwest::Error> for HodlError {
 /// Same stack as the rest of Spend. Redirects are not followed: a bearer
 /// token must never be carried to another address.
 pub fn client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+    sessions_tor::route::http(reqwest::Client::builder()
         .user_agent(concat!(
             "Mozilla/5.0 (compatible; SessionsWallet/",
             env!("CARGO_PKG_VERSION"),
@@ -101,7 +101,7 @@ pub fn client() -> Result<reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(30))
-        .build()
+        ).build()
         .map_err(HodlError::from)
 }
 

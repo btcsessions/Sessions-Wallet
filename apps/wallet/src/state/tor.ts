@@ -1,44 +1,19 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { TorStatus } from "../api/types";
-import { useWallet } from "./store";
+import { flushPrefs, useWallet } from "./store";
 
 /**
  * Tor is one setting for the whole wallet (`synced.privacy.tor`), so every
- * linked device follows it; each device runs its own Tor. This keeps this
- * device's Tor in step with the setting: on unlock, when the switch is
- * flipped here, and when another device flips it.
+ * linked device follows it; each device runs its own Tor. The wallet reads
+ * the setting when it is unlocked and starts Tor before anything connects,
+ * so a change takes effect at the next unlock, here and on each device.
  */
-export function watchTor(): () => void {
-  let applied: boolean | null = null;
-  const apply = () => {
-    const { status, synced } = useWallet.getState();
-    if (status !== "unlocked") {
-      applied = null;
-      return;
-    }
-    const want = !!synced.privacy.tor;
-    if (want === applied) return;
-    // Never started and not wanted: leave the Tor library unloaded.
-    if (!want && applied === null) {
-      applied = false;
-      return;
-    }
-    applied = want;
-    void api()
-      .then((a) => a.torSet(want))
-      .catch(() => {
-        applied = null;
-      });
-  };
-  apply();
-  return useWallet.subscribe(apply);
-}
-
-/** Turn Tor on or off for the wallet (all linked devices). */
-export function setTor(on: boolean): void {
+export async function setTor(on: boolean): Promise<void> {
   const { synced, setSynced } = useWallet.getState();
   setSynced("privacy", { ...synced.privacy, tor: on });
+  // On disk now: the next unlock reads it from there.
+  await flushPrefs();
 }
 
 /** This device's Tor, checked every second while a screen shows it. */
@@ -61,9 +36,15 @@ export function useTorStatus(): TorStatus | null {
   return status;
 }
 
+/** The setting was changed and the wallet hasn't been unlocked since. */
+export function torPending(on: boolean, s: TorStatus | null): boolean {
+  return !!s && s.available && s.inUse !== on;
+}
+
 /** One line on where Tor stands, for the switch's row. */
 export function torLine(on: boolean, s: TorStatus | null): string {
-  if (s && !s.available) return "Not in this build of the app";
+  if (s && !s.available) return on ? "On, but Tor isn't in this build of the app: connections are blocked" : "Not in this build of the app";
+  if (torPending(on, s)) return on ? "Starts when you next unlock" : "Stops when you next unlock";
   if (!on) return "Off";
   if (!s || s.state === "off") return "Starting…";
   if (s.state === "starting") return s.error ? `Connecting… ${s.error}` : `Connecting… ${s.progress}%`;

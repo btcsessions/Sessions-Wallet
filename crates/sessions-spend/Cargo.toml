@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Whether connections go directly or through Tor.
+sessions-tor.workspace = true
 sessions-core.workspace = true
 # Authenticated encryption (the same sealing the backup uses).
 sessions-backup.workspace = true
