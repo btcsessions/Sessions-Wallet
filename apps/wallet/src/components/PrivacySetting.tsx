@@ -4,8 +4,7 @@ import type { AccountInfo } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { useWallet } from "../state/store";
-import { setTor, torLine, torPending, useTorStatus } from "../state/tor";
-import { Icon } from "./Icon";
+import { setTor, torLine, useTorStatus } from "../state/tor";
 import { SelectRow } from "./ui";
 
 const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
@@ -86,11 +85,6 @@ export function PrivacySetting() {
 
   const tor = useTorStatus();
   const torOn = !!privacy.tor;
-  const lockNow = async () => {
-    await (await api()).lock();
-    useWallet.getState().close();
-    useWallet.getState().setStatus("locked");
-  };
 
   return (
     <>
@@ -103,16 +97,8 @@ export function PrivacySetting() {
           </span>
           <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => void setTor(e.target.checked)} style={SWITCH} />
         </label>
-        {torPending(torOn, tor) && (
-          <button className="cell" onClick={() => void lockNow()}>
-            <span className="grow" style={{ color: "var(--accent)" }}>
-              Lock now to apply
-            </span>
-            <Icon name="lock" size={16} />
-          </button>
-        )}
       </div>
-      <p className="group-note">Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device, each from its next unlock.</p>
+      <p className="group-note">Hides your internet address from the servers the wallet talks to. Slower. Applies to every linked device.</p>
       <div className="group">
         <div className="cell">
           <span className="grow gift-lines">

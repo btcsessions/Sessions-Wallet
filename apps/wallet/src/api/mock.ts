@@ -735,6 +735,9 @@ export const mockApi: WalletApi = {
   },
   async savePrefs(p) {
     mockPrefs = structuredClone(p);
+    // Like the real wallet: a change to the Tor setting takes effect at once.
+    const on = !!(mockPrefs as { privacy?: { tor?: boolean } } | null)?.privacy?.tor;
+    mockTor.since = on ? (mockTor.since ?? Date.now()) : null;
     mockBackupSoon();
   },
   async unlock(passcode) {

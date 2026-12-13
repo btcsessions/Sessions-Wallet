@@ -2005,12 +2005,24 @@ pub async fn save_prefs(state: State<'_, AppState>, prefs: serde_json::Value) ->
     if u.config.prefs == prefs {
         return Ok(());
     }
+    let tor_on = |p: &serde_json::Value| p.pointer("/privacy/tor").and_then(|v| v.as_bool()).unwrap_or(false);
+    let tor_changed = tor_on(&u.config.prefs) != tor_on(&prefs);
     u.config.prefs = prefs;
     state
         .alerts
         .apply(crate::alerts::Settings::from_prefs(&u.config.prefs), true);
     state.apply_ecash_prefs(u).await;
-    state.save_config(&u.config)
+    state.save_config(&u.config)?;
+    if tor_changed {
+        // Tor on or off: reopen every account now, so Tor starts (or stops)
+        // and every connection is made again the new way. Locking can't be
+        // relied on for this: with payment alerts watching in the background
+        // a lock only locks the screen, and the wallet stays open.
+        let seed = guard.take().map(|u| u.seed).ok_or(Error::Locked)?;
+        drop(guard);
+        state.unlock_with(seed).await?;
+    }
+    Ok(())
 }
 
 /// Payment alerts: what the phone allows, and whether the watch service runs.

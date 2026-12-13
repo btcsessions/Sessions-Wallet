@@ -1,6 +1,7 @@
 //! Tor in the app: where the Tor library is on each platform, and the status
 //! command the Privacy page uses. The loading itself is `sessions-tor`; Tor
-//! is started and stopped when the wallet is unlocked (`state.rs`), from the
+//! is started and stopped whenever the wallet's accounts are opened (`state.rs`
+//! `unlock_with`: at unlock, and again when the setting changes), from the
 //! wallet's setting, so nothing connects before the route is decided.
 
 use std::path::{Path, PathBuf};
