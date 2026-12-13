@@ -91,6 +91,32 @@ fn encode_handle(psbt: &Psbt, payjoin_uri: Option<&str>) -> String {
     }
 }
 
+/// mempool.space's onion address (its own `Onion-Location` header names it).
+pub const MEMPOOL_ONION: &str = "http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion";
+
+/// The address to use for `url` on the wallet's current route.
+///
+/// mempool.space refuses connections that arrive from Tor (checked through
+/// real Tor on 2026-12-13: every request failed to connect, while the same
+/// paths on its onion address answered in under a second). So while Tor is
+/// on, its web address is swapped for its onion address: prices, fee
+/// estimates, the Esplora API and the live-update websocket all hang off it.
+/// Any other address is returned as it is.
+pub fn tor_url(url: &str) -> String {
+    tor_url_for(url, sessions_tor::route::tor_wanted())
+}
+
+fn tor_url_for(url: &str, tor: bool) -> String {
+    const WEB: &str = "https://mempool.space";
+    let u = url.trim();
+    let is_mempool = u.len() >= WEB.len() && u[..WEB.len()].eq_ignore_ascii_case(WEB) && matches!(u.as_bytes().get(WEB.len()), None | Some(b'/'));
+    if tor && is_mempool {
+        format!("{MEMPOOL_ONION}{}", &u[WEB.len()..])
+    } else {
+        url.to_string()
+    }
+}
+
 pub fn default_esplora(network: Network) -> &'static str {
     match network {
         Network::Bitcoin => "https://mempool.space/api",
@@ -1353,6 +1379,21 @@ impl OnchainAccount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mempool_space_is_reached_at_its_onion_address_only_while_tor_is_on() {
+        let onion = MEMPOOL_ONION;
+        // Tor on: the web address becomes the onion address, path kept.
+        assert_eq!(tor_url_for("https://mempool.space/api", true), format!("{onion}/api"));
+        assert_eq!(tor_url_for(" https://Mempool.Space/testnet/api/ ", true), format!("{onion}/testnet/api/"));
+        assert_eq!(tor_url_for("https://mempool.space", true), onion);
+        // Tor off: untouched.
+        assert_eq!(tor_url_for("https://mempool.space/api", false), "https://mempool.space/api");
+        // Anything else is never rewritten, whatever it looks like.
+        for other in ["https://mempool.space.evil.example/api", "https://blockstream.info/api", "http://umbrel.local:3006/api", "https://mempool.spacex/api"] {
+            assert_eq!(tor_url_for(other, true), other);
+        }
+    }
     use sessions_core::keystore::Seed;
 
     const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";

@@ -78,7 +78,8 @@ pub fn client(url: &str) -> Result<AsyncClient> {
         .dns_resolver(Arc::new(PreferIpv4))
         ).build()
         .map_err(err)?;
-    Ok(AsyncClient::from_client(url.to_string(), http))
+    // While Tor is on, mempool.space is reached at its onion address.
+    Ok(AsyncClient::from_client(crate::tor_url(url), http))
 }
 
 /// System DNS, with IPv4 addresses tried before IPv6 ones.

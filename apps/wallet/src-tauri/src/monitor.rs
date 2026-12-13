@@ -352,7 +352,7 @@ impl Monitor {
                     None
                 }
             },
-            (ChainServer::Esplora(url), Ok(rt)) => ws_url(url)
+            (ChainServer::Esplora(url), Ok(rt)) => ws_url(&rail_onchain::tor_url(url))
                 .map(|ws| rt.spawn(run(ws, shared.clone(), extras.clone(), tx.clone(), rx))),
             _ => None,
         };

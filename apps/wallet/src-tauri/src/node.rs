@@ -173,7 +173,7 @@ pub async fn chain_status(app: AppHandle, state: State<'_, AppState>) -> Result<
             })
         }
         ChainServer::Esplora(url) => {
-            let tip = format!("{}/blocks/tip/height", url.trim_end_matches('/'));
+            let tip = format!("{}/blocks/tip/height", rail_onchain::tor_url(&url).trim_end_matches('/'));
             let r = async {
                 let resp = sessions_tor::route::http(reqwest::Client::builder()
                     .timeout(std::time::Duration::from_secs(10))

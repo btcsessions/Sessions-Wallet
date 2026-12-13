@@ -789,10 +789,14 @@ pub async fn btc_price(state: State<'_, AppState>, currency: String) -> Result<O
             .clone()
             .unwrap_or_else(|| "https://mempool.space/api".into())
     };
+    // While Tor is on, mempool.space is asked at its onion address (it
+    // refuses Tor exits), and gets longer to answer.
+    let base = rail_onchain::tor_url(&base);
+    let wait = if sessions_tor::route::tor_wanted() { 25 } else { 8 };
     let url = format!("{}/v1/prices", base.trim_end_matches('/'));
     let res = sessions_tor::route::client()
         .get(url)
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(wait))
         .send()
         .await
         .and_then(|r| r.error_for_status());
