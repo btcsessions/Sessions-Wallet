@@ -103,6 +103,9 @@ async fn tcp(server: &ServerUrl) -> std::io::Result<tokio::net::TcpStream> {
         }
         return Ok(s);
     }
+    if let crate::socks::Via::Tor(socks_port) = crate::socks::via(&server.host)? {
+        return crate::socks::connect_async(socks_port, &server.host, server.port).await;
+    }
     let mut addrs: Vec<std::net::SocketAddr> =
         tokio::net::lookup_host((server.host.as_str(), server.port))
             .await?
@@ -149,7 +152,9 @@ impl PushConn {
         patient: bool,
     ) -> Result<(PushConn, mpsc::UnboundedReceiver<Notification>), String> {
         let (first_reply, _) = crate::electrum::patience(patient);
-        let io = tokio::time::timeout(CONNECT_TIMEOUT, connect_stream(server))
+        // Through Tor a connection takes longer to open.
+        let wait = if matches!(crate::socks::via(&server.host), Ok(crate::socks::Via::Tor(_))) { crate::socks::TOR_CONNECT } else { CONNECT_TIMEOUT };
+        let io = tokio::time::timeout(wait, connect_stream(server))
             .await
             .map_err(|_| "timed out connecting".to_string())?
             .map_err(|e| e.to_string())?;

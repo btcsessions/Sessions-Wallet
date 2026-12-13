@@ -117,17 +117,17 @@ export function PrivacySetting() {
         <div className="cell">
           <span className="grow gift-lines">
             <span className="row-title">Goes through Tor</span>
-            <span className="row-sub">Spending: payments and balance. Prices, BTC Map, gift cards, Hodl Hodl offers, payjoin. An Esplora server of your own.</span>
+            <span className="row-sub">On-chain accounts and your bitcoin node, including onion addresses. Spending. Prices, BTC Map, gift cards, Hodl Hodl offers, payjoin.</span>
           </span>
         </div>
         <div className="cell">
           <span className="grow gift-lines">
             <span className="row-title">Not yet</span>
-            <span className="row-sub">Electrum servers, the default for on-chain accounts and for Spending’s deposit checks. Ecash mints. Backup and device sync. Payment alerts. Wallet Connect. Group vaults. Sign-in pages.</span>
+            <span className="row-sub">Ecash mints. Backup and device sync. Payment alerts. Wallet Connect. Group vaults. Sign-in pages.</span>
           </span>
         </div>
       </div>
-      <p className="group-note">With Tor on, the "Not yet" parts still connect directly for now.</p>
+      <p className="group-note">With Tor on, the "Not yet" parts still connect directly for now. A node on your own network (like umbrel.local) is always reached directly.</p>
 
       <p className="group-label">On-chain sends</p>
       <div className="segmented" role="radiogroup" aria-label="Default for on-chain sends" style={{ marginBottom: 6 }}>

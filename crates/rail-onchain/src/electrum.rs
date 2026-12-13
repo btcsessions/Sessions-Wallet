@@ -244,9 +244,14 @@ impl ServerUrl {
         // is plain TCP, as Umbrel and Start9 show it; so is port 50001 (and
         // testnet's 60001) anywhere. Electrum's ":s" still asks for SSL.
         let local = is_local_host(&host);
-        if guessing && (local || matches!(port, 50001 | 60001)) {
+        // An onion address is plain TCP too unless it says otherwise: Tor
+        // already encrypts the whole way to the server.
+        let onion = crate::socks::is_onion(&host);
+        if guessing && (local || onion || matches!(port, 50001 | 60001)) {
             tls = false;
         }
+        // A bare onion address: the usual plain port.
+        let port = if guessing && onion && !port_given { 50001 } else { port };
         if port == 0 {
             return Err(bad("has an invalid port"));
         }
@@ -256,11 +261,6 @@ impl ServerUrl {
             || host.contains('@')
         {
             return Err(bad("isn't valid"));
-        }
-        if host.ends_with(".onion") {
-            return Err(Error::Invalid(
-                "Onion (Tor) Electrum servers aren't supported yet".into(),
-            ));
         }
         Ok(Typed {
             server: ServerUrl { host, port, tls },
@@ -496,6 +496,15 @@ fn tcp_connect(server: &ServerUrl, timeout: Duration) -> std::io::Result<TcpStre
         }
         return Ok(s);
     }
+    // Through Tor when the wallet is on Tor (and always for an onion
+    // address); a server on your own network is reached directly.
+    if let crate::socks::Via::Tor(socks_port) = crate::socks::via(&server.host)? {
+        let dialled = Instant::now();
+        let s = crate::socks::connect(socks_port, &server.host, server.port, timeout.max(crate::socks::TOR_CONNECT))
+            .inspect_err(|e| crate::netlog::note(format!("{}: no connection through Tor after {} ms: {e}", server.host, dialled.elapsed().as_millis())))?;
+        crate::netlog::note(format!("{}: connected through Tor in {} ms", server.host, dialled.elapsed().as_millis()));
+        return Ok(s);
+    }
     let mdns_name = server.host.ends_with(".local");
     let mdns = || -> Vec<SocketAddr> {
         crate::mdns::resolve(&server.host, Duration::from_millis(1500))
@@ -602,7 +611,12 @@ pub fn patience(patient: bool) -> (Duration, Duration) {
 /// first answer instead of [`CONNECT_TIMEOUT`]. Reaching it at all (TCP)
 /// is quick either way.
 pub fn open_with(server: &ServerUrl, patient: bool) -> std::result::Result<Opened, EError> {
-    let (first_reply, call) = patience(patient);
+    let (mut first_reply, mut call) = patience(patient);
+    // Every answer through Tor crosses several hops: give each longer.
+    if matches!(crate::socks::via(&server.host), Ok(crate::socks::Via::Tor(_))) {
+        first_reply = first_reply.max(crate::socks::TOR_REPLY);
+        call = call.max(crate::socks::TOR_REPLY);
+    }
     open_within(server, first_reply, call)
 }
 
@@ -1493,7 +1507,7 @@ mod tests {
         assert_eq!(url("https://umbrel.local:50002"), ssl("umbrel.local", 50002));
         assert_eq!(url("http://node.example.com:50002"), ssl("node.example.com", 50002));
         // Still refused.
-        for s in ["", "http://", "ftp://example.com", "abc.onion:50001", "host:notaport"] {
+        for s in ["", "http://", "ftp://example.com", "host:notaport"] {
             assert!(ServerUrl::parse(s).is_err(), "{s}");
         }
     }
@@ -1586,8 +1600,13 @@ mod tests {
         ] {
             assert!(ServerUrl::parse(bad).is_err(), "{bad:?} should be refused");
         }
-        let onion = ServerUrl::parse("ssl://abcdefghijklmnop.onion:50002").unwrap_err();
-        assert!(onion.to_string().contains("Onion"));
+        // Onion addresses are accepted: plain TCP unless SSL is asked for.
+        let onion = ServerUrl::parse("abcdefghijklmnop.onion").unwrap();
+        assert_eq!((onion.host.as_str(), onion.port, onion.tls), ("abcdefghijklmnop.onion", 50001, false));
+        let onion = ServerUrl::parse("abcdefghijklmnop.onion:50002").unwrap();
+        assert_eq!((onion.port, onion.tls), (50002, false));
+        let onion = ServerUrl::parse("ssl://abcdefghijklmnop.onion:50002").unwrap();
+        assert!(onion.tls);
     }
 
     #[test]

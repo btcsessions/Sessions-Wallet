@@ -264,7 +264,7 @@ export interface Settings {
    * Your own Electrum server: `ssl://host:50002`, `tcp://host:50001`, or
    * `host:port` (TLS). Wins over `esploraUrl`; null = the public servers.
    * On save: leave out to keep it as is, null or "" to clear. Saved in its
-   * full form (e.g. `ssl://host:50002`). Onion addresses are refused.
+   * full form (e.g. `ssl://host:50002`). Onion addresses need Tor on (Settings, Privacy).
    */
   electrumUrl?: string | null;
   /** Read only: the server in use now (`ssl://host:port`, or an Esplora URL); null before the first connection. */

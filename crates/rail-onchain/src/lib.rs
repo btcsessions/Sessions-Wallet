@@ -24,6 +24,7 @@ pub mod net;
 pub mod payjoin;
 pub mod privacy;
 pub mod push;
+mod socks;
 pub mod trezor;
 
 use std::path::PathBuf;
