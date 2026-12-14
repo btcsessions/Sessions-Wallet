@@ -1140,30 +1140,23 @@ export interface FreedomiaView {
 
 // Bitcoin Well: buying and selling by Interac e-Transfer (Buy/Sell screen).
 
-/** What's kept on this device, copied by the user from their Bitcoin Well account. */
+/** What's kept on this device for Bitcoin Well. Nothing here comes from Bitcoin Well itself. */
 export interface BitcoinWellView {
-  /** A welltag has been saved. */
+  /** A welltag has been saved: selling is set up. (Buying needs no set-up.) */
   setUp: boolean;
   welltag: string;
   /** The Lightning address that sells whatever is paid to it. */
   sellAddress: string | null;
-  /** The e-Transfer recipient for buying. */
-  sendTo: string | null;
-  question: string | null;
-  answer: string | null;
-  message: string | null;
-  /** The user's bank's sign-in page. */
-  bankLink: string | null;
+  /** The Lightning address the user said Bitcoin Well sends e-Transfer buys to. Their word: the wallet can't check it. */
+  buysTo: string | null;
+  /** The name of the banking app picked on this phone. */
+  bankApp: string | null;
 }
 
-/** The set-up form, as typed. */
-export interface BitcoinWellEdit {
-  welltag: string;
-  sendTo: string;
-  question: string;
-  answer: string;
-  message: string;
-  bankLink: string;
+/** An app on the phone that can be opened (for picking the banking app). */
+export interface PhoneApp {
+  package: string;
+  label: string;
 }
 
 // Hodl Hodl: buying from another person, coins held in escrow (Buy/Sell screen).

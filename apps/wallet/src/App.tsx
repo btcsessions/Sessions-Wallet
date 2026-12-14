@@ -130,7 +130,7 @@ function ActiveSheet() {
     case "btcmap-place":
       return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
     case "bitcoinwell":
-      return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} />;
+      return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} then={sheet.then} />;
     case "hodlhodl":
       return <HodlHodlSheet key={`${sheet.page ?? ""}:${sheet.offer ?? ""}:${sheet.trade ?? ""}`} page={sheet.page} offer={sheet.offer} trade={sheet.trade} />;
   }

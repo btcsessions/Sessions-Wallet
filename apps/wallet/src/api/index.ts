@@ -73,7 +73,7 @@ import type {
   HodlOffer,
   HodlTrade,
   HodlView,
-  BitcoinWellEdit,
+  PhoneApp,
   BtcNearby,
   BtcPlaceDetails,
   SpendOrder,
@@ -551,14 +551,20 @@ export interface WalletApi {
   // Bitcoin Well (Buy/Sell screen). Nothing here asks anything of Bitcoin Well.
   /** The welltag and e-Transfer details kept on this device. */
   bitcoinwellState(): Promise<BitcoinWellView>;
-  /** Keep what the form holds, in place of what was here. */
-  bitcoinwellSave(edit: BitcoinWellEdit): Promise<BitcoinWellView>;
-  /** Forget Bitcoin Well on this device. */
+  /** Keep the welltag (selling). The whole sell address can be given. */
+  bitcoinwellSave(welltag: string): Promise<BitcoinWellView>;
+  /** Forget the welltag on this device. What's kept for buying stays. */
   bitcoinwellForget(): Promise<BitcoinWellView>;
-  /** Open the saved bank link in the browser (or the bank's app). */
-  bitcoinwellOpenBank(): Promise<void>;
-  /** Open Bitcoin Well's own site in the browser, to copy the details from. */
-  bitcoinwellOpenSite(): Promise<void>;
+  /** The user says Bitcoin Well now sends buys to this Lightning address (null: go through that step again). */
+  bitcoinwellBuysTo(address: string | null): Promise<BitcoinWellView>;
+  /** The apps on this phone that can be opened, by name. Empty on a computer. Never kept or sent anywhere. */
+  bitcoinwellApps(): Promise<PhoneApp[]>;
+  /** Remember the banking app (null: forget it). */
+  bitcoinwellBankApp(app: PhoneApp | null): Promise<BitcoinWellView>;
+  /** Open the banking app picked. If it's gone from the phone, it's forgotten and this fails saying so. */
+  bitcoinwellOpenBank(): Promise<BitcoinWellView>;
+  /** Open Bitcoin Well's buy page, or its Wallets page, in the browser. */
+  bitcoinwellOpenSite(page: "buy" | "wallets"): Promise<void>;
 
   // Hodl Hodl (Buy/Sell screen): buying from another person through its API.
   hodlState(): Promise<HodlView>;

@@ -1,41 +1,47 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../api";
-import type { BitcoinWellView, LightningAddress } from "../api/types";
+import type { BitcoinWellView, LightningAddress, PhoneApp } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
 import { Icon } from "../components/Icon";
-import { Sheet, useBusy, useSecureScreen } from "../components/ui";
+import { Sheet, useBusy } from "../components/ui";
+import { isMobile } from "../hw/trezor";
 import { useWallet } from "../state/store";
 import { useTrade } from "../state/trade";
 
 const SELL_HOST = "sell.btcw.app";
 
-/** One line of the e-Transfer details, with a button that copies it. */
-function CopyRow({ label, value, shown, mono, what }: { label: string; value: string; shown?: string; mono?: boolean; what: string }) {
-  const notify = useWallet((s) => s.notify);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      notify("ok", `${what} copied`);
-    } catch {
-      notify("error", "Couldn't copy. Open Edit to see and select it.");
-    }
-  };
+/** One numbered step: a dot (a number, or a tick once done), a line down to the next, and what it holds. */
+function Step({ n, state, title, action, last, children }: { n: number; state: "done" | "on" | "off"; title: string; action?: ReactNode; last?: boolean; children?: ReactNode }) {
   return (
-    <div className="cell bw-row">
-      <span className="grow bw-row-text">
-        <span className="row-sub">{label}</span>
-        <span className={`bw-row-value ${mono ? "num" : ""}`}>{shown ?? value}</span>
+    <li className={`bw-step ${state}${last ? " last" : ""}`}>
+      <span className="bw-step-rail" aria-hidden>
+        <span className="bw-step-dot num">{state === "done" ? <Icon name="check" size={16} stroke={2.6} /> : n}</span>
+        {!last && <span className="bw-step-line" />}
       </span>
-      <button className="icon-button" aria-label={`Copy ${what.toLowerCase()}`} onClick={() => void copy()}>
-        <Icon name="copy" size={19} />
-      </button>
-    </div>
+      <div className="bw-step-body">
+        <div className="bw-step-head">
+          <h3 className="bw-step-title">
+            <span className="visually-hidden">Step {n}: </span>
+            {title}
+          </h3>
+          {action}
+        </div>
+        {children}
+      </div>
+    </li>
   );
 }
 
-/** Buy: the e-Transfer details to copy into the bank, and the way to the bank. */
-function Buy({ well, onEdit }: { well: BitcoinWellView; onEdit: () => void }) {
-  const { accounts, open } = useWallet();
+/**
+ * Buy: three steps. (1) Once: tell Bitcoin Well to send e-Transfer buys to
+ * this wallet's Lightning address. The wallet can't see Bitcoin Well's side,
+ * so the tick is the user's word. (2) Read the e-Transfer instructions on
+ * Bitcoin Well's own buy page. (3) Send the e-Transfer from the bank's app
+ * (phones only).
+ */
+function Buy({ well, onPickBank }: { well: BitcoinWellView; onPickBank: () => void }) {
+  const { accounts, open, notify } = useWallet();
+  const { setBuysTo, openBank } = useTrade();
   const [busy, run] = useBusy();
   const spending = accounts.find((a) => a.rail === "spark");
   // The address Bitcoin Well must have on file for the sats to land here.
@@ -55,105 +61,237 @@ function Buy({ well, onEdit }: { well: BitcoinWellView; onEdit: () => void }) {
     };
   }, [spending?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const openBank = () => run(async () => (await api()).bitcoinwellOpenBank());
+  const mine = address?.address.toLowerCase() ?? null;
+  const done = !!mine && well.buysTo === mine;
+  // Ticked before, for an address that isn't this wallet's any more.
+  const stale = !!mine && !!well.buysTo && well.buysTo !== mine ? well.buysTo : null;
+  const phone = isMobile();
+  const spendingName = spending?.name ?? "Spending";
+
+  const copy = async () => {
+    if (!mine) return;
+    try {
+      await navigator.clipboard.writeText(mine);
+      notify("ok", "Lightning address copied");
+    } catch {
+      notify("error", "Couldn't copy. Press and hold the address to select it.");
+    }
+  };
+  const site = (page: "buy" | "wallets") => run(async () => (await api()).bitcoinwellOpenSite(page));
 
   return (
     <>
-      <ol className="fr-points bw-steps" aria-label="How buying works">
-        <li>
-          <span className="fr-point b" aria-hidden>
-            <Icon name="copy" size={22} stroke={1.9} />
-          </span>
-          <span>Copy</span>
-        </li>
-        <li>
-          <span className="fr-point c" aria-hidden>
-            <Icon name="bank" size={24} stroke={1.9} />
-          </span>
-          <span>Send e-Transfer</span>
-        </li>
-        <li>
-          <span className="fr-point a bw-filled" aria-hidden>
-            <Icon name="bolt" size={22} />
-          </span>
-          <span>Sats arrive</span>
-        </li>
+      <ol className="bw-steps3">
+        {done ? (
+          <Step
+            n={1}
+            state="done"
+            title={`Buys arrive in ${spendingName}`}
+            action={
+              <button className="text-button bw-step-action" disabled={busy} onClick={() => run(() => setBuysTo(null))}>
+                Change
+              </button>
+            }
+          >
+            <p className="bw-step-sub num">{mine}</p>
+          </Step>
+        ) : (
+          <Step n={1} state="on" title="Send your buys to this wallet">
+            {address === undefined ? (
+              <p className="bw-step-sub">Looking up your Lightning address…</p>
+            ) : !mine ? (
+              <>
+                <p className="bw-step-sub">Once only. First, give {spendingName} an address.</p>
+                <div className="bw-box bw-box-pad">
+                  <span className="bw-box-title">No Lightning address yet</span>
+                  <span className="bw-step-sub">{spending ? `${spendingName} needs one for buys to land here.` : "Add a Spending account first: buys land there."}</span>
+                  {spending && (
+                    <button className="btn primary bw-step-btn" onClick={() => open({ name: "account", id: spending.id })}>
+                      Claim your address
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="bw-step-sub">{stale ? `Your Lightning address has changed. Bitcoin Well still has ${stale}: give it the new one.` : "Once only. Tell Bitcoin Well where e-Transfer buys should land."}</p>
+                <div className="bw-box">
+                  <div className="bw-address">
+                    <span className="bw-address-text">
+                      <span className="bw-address-label">Your Lightning address</span>
+                      <span className="bw-address-value num">{mine}</span>
+                    </span>
+                    <button className="icon-button" aria-label="Copy your Lightning address" onClick={() => void copy()}>
+                      <Icon name="copy" size={19} />
+                    </button>
+                  </div>
+                  <ol className="bw-how">
+                    <li>
+                      <span>Copy the address above.</span>
+                    </li>
+                    <li>
+                      <span>
+                        In Bitcoin Well, open Wallets, tap <strong>Add wallet</strong>, paste it, and name it Sessions Wallet.
+                      </span>
+                    </li>
+                    <li>
+                      <span>
+                        At the top, switch <strong>Primary</strong> to <strong>e-Transfer</strong>.
+                      </span>
+                    </li>
+                    <li>
+                      <span>
+                        Set its <strong>Lightning</strong> wallet to Sessions Wallet.
+                      </span>
+                    </li>
+                  </ol>
+                </div>
+                <div className="bw-step-row">
+                  <button className="btn bw-step-btn" disabled={busy} onClick={() => site("wallets")}>
+                    Open Wallets
+                    <Icon name="external" size={14} />
+                  </button>
+                  <button className="btn primary bw-step-btn" disabled={busy} onClick={() => run(() => setBuysTo(mine))}>
+                    Done
+                    <Icon name="check" size={15} stroke={2.6} />
+                  </button>
+                </div>
+              </>
+            )}
+          </Step>
+        )}
+
+        <Step n={2} state={done ? "on" : "off"} title="Get your e-Transfer instructions" last={false}>
+          {done && (
+            <>
+              <p className="bw-step-sub">Bitcoin Well shows who to send to, the question and the answer.</p>
+              <button className="btn primary block bw-step-main" disabled={busy} onClick={() => site("buy")}>
+                Open Bitcoin Well
+                <Icon name="external" size={16} />
+              </button>
+            </>
+          )}
+        </Step>
+
+        <Step n={3} state={done ? "on" : "off"} title="Send the e-Transfer" last>
+          {done && (
+            <>
+              <p className="bw-step-sub">From your bank, using those details.</p>
+              {phone &&
+                (well.bankApp ? (
+                  <>
+                    <button className="btn block bw-step-main bw-bank" disabled={busy} onClick={() => run(() => openBank())}>
+                      <span className="bw-app-mono num" aria-hidden>
+                        {well.bankApp.trim().charAt(0).toUpperCase()}
+                      </span>
+                      <span className="bw-bank-name">Open {well.bankApp}</span>
+                    </button>
+                    <button className="text-button bw-other-app" onClick={onPickBank}>
+                      Use a different app
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn block bw-step-main" onClick={onPickBank}>
+                    <Icon name="bank" size={18} />
+                    Choose your banking app
+                  </button>
+                ))}
+            </>
+          )}
+        </Step>
       </ol>
 
-      {well.sendTo ? (
-        <div className="group">
-          <CopyRow label="Send to" value={well.sendTo} mono what="Address" />
-          {well.question && <CopyRow label="Security question" value={well.question} what="Question" />}
-          {well.answer && <CopyRow label="Answer" value={well.answer} shown="••••••••••" mono what="Answer" />}
-          {well.message && <CopyRow label="Message" value={well.message} mono what="Message" />}
-        </div>
-      ) : (
-        <>
-          <div className="group">
-            <button className="cell" onClick={onEdit}>
-              <span className="grow">Add your e-Transfer details</span>
-              <Icon name="chevron" size={16} />
-            </button>
-          </div>
-          <p className="group-note">They're on Bitcoin Well's Buy page, under Interac e-Transfer. Copy them in once and they stay here.</p>
-        </>
-      )}
-
-      <div className="group">
-        <div className="cell">
-          <span className="grow">Arrives in</span>
-          <span className="value bw-arrives">
-            <i aria-hidden />
-            {spending?.name ?? "Spending"}
-          </span>
-        </div>
-        {address ? (
-          <CopyRow label="At your Lightning address" value={address.address} mono what="Lightning address" />
-        ) : (
-          address === null &&
-          spending && (
-            <button className="cell" onClick={() => open({ name: "account", id: spending.id })}>
-              <span className="grow">Get a Lightning address first</span>
-              <Icon name="chevron" size={16} />
-            </button>
-          )
-        )}
-      </div>
-      <p className="group-note">
-        {address === null ? "Bitcoin Well sends what you buy to a Lightning address. Claim one in Spending, then save it in your Bitcoin Well account." : "Bitcoin Well sends what you buy to the Lightning address saved in your Bitcoin Well account. Make sure it's this one."}
-      </p>
-
-      {well.bankLink ? (
-        <button className="btn primary block" disabled={busy} onClick={openBank}>
-          Open banking app
-          <Icon name="external" size={16} />
-        </button>
-      ) : (
-        <button className="btn block" onClick={onEdit}>
-          Add your bank's link
-        </button>
-      )}
-      <p className="fr-note" style={{ textAlign: "center" }}>
-        Send the e-Transfer from your bank with exactly these details.
+      <p className="fr-note bw-foot">
+        {done
+          ? `Sats land in ${spendingName} a few minutes after the e-Transfer is accepted.`
+          : mine
+            ? "The wallet can't see your Bitcoin Well settings, so it takes your word for step 1."
+            : "If your address changes later, this step opens again: Bitcoin Well would still be sending to the old one."}
       </p>
     </>
   );
 }
 
-/** Set up, or change: the welltag and what Bitcoin Well's buy page shows, typed in once. */
-function Setup({ well, onSaved, onCancel }: { well: BitcoinWellView | null; onSaved: () => void; onCancel: () => void }) {
+/** Pick the app you bank with, from the apps on this phone. Once: the wallet remembers it. */
+function BankPicker({ onDone }: { onDone: () => void }) {
+  const { setBankApp } = useTrade();
+  const [apps, setApps] = useState<PhoneApp[] | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [find, setFind] = useState("");
+  const [busy, run] = useBusy();
+  useEffect(() => {
+    let alive = true;
+    api()
+      .then((a) => a.bitcoinwellApps())
+      .then((list) => alive && setApps(list))
+      .catch((e) => alive && setFailed(e instanceof Error ? e.message : String(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const shown = useMemo(() => {
+    const q = find.trim().toLowerCase();
+    return (apps ?? []).filter((a) => !q || a.label.toLowerCase().includes(q));
+  }, [apps, find]);
+
+  return (
+    <Sheet
+      title="Banking app"
+      onClose={onDone}
+      left={
+        <button className="text-button" onClick={onDone}>
+          Cancel
+        </button>
+      }
+      right={<></>}
+    >
+      <p className="fr-note bw-lede">Pick the app you bank with. The wallet remembers it for next time.</p>
+      <label className="bw-search">
+        <Icon name="search" size={18} />
+        <span className="visually-hidden">Search your apps</span>
+        <input value={find} placeholder="Search your apps" autoComplete="off" autoCorrect="off" spellCheck={false} onChange={(e) => setFind(e.target.value)} />
+      </label>
+      {failed ? (
+        <p className="empty" role="alert">
+          {failed}
+        </p>
+      ) : apps === null ? (
+        <p className="empty">Reading your apps…</p>
+      ) : shown.length === 0 ? (
+        <p className="empty">{apps.length ? "No app by that name." : "No apps found on this device."}</p>
+      ) : (
+        <div className="group bw-apps">
+          {shown.map((a) => (
+            <button
+              className="cell"
+              key={a.package}
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  await setBankApp(a);
+                  onDone();
+                })
+              }
+            >
+              <span className="bw-app-mono num" aria-hidden>
+                {a.label.trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="grow bw-app-name">{a.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="fr-note bw-foot">The list of your apps stays on this phone.</p>
+    </Sheet>
+  );
+}
+
+/** Selling: the welltag, typed in once. Buying needs nothing here. */
+function SellSetup({ well, onSaved, onCancel }: { well: BitcoinWellView | null; onSaved: () => void; onCancel: () => void }) {
   const { saveWell, forgetWell } = useTrade();
   const { notify, close } = useWallet();
   const [welltag, setWelltag] = useState(well?.welltag ?? "");
-  const [sendTo, setSendTo] = useState(well?.sendTo ?? "");
-  const [question, setQuestion] = useState(well?.question ?? "");
-  const [answer, setAnswer] = useState(well?.answer ?? "");
-  const [message, setMessage] = useState(well?.message ?? "");
-  const [bankLink, setBankLink] = useState(well?.bankLink ?? "");
   const [busy, run] = useBusy();
-  // The security answer is on screen here: keep it out of screenshots. (The
-  // buy page shows it as dots, so that one can be captured.)
-  useSecureScreen(true);
 
   // A whole sell address pasted in: keep the name.
   const typeTag = (v: string) => {
@@ -163,118 +301,81 @@ function Setup({ well, onSaved, onCancel }: { well: BitcoinWellView | null; onSa
   const ready = welltag.trim() !== "";
   const save = () =>
     run(async () => {
-      await saveWell({ welltag, sendTo, question, answer, message, bankLink });
-      notify("ok", well?.setUp ? "Saved" : "Bitcoin Well is set up");
+      await saveWell(welltag);
+      notify("ok", well?.setUp ? "Saved" : "Selling is set up");
       onSaved();
     });
-  const openSite = () => run(async () => (await api()).bitcoinwellOpenSite());
   const remove = () =>
     run(async () => {
-      if (!(await confirmDialog("Remove Bitcoin Well from this device? Your welltag and e-Transfer details are removed from the wallet. Your Bitcoin Well account isn't touched.", { ok: "Remove" }))) return;
+      if (!(await confirmDialog("Remove your sell address from this device? Your Bitcoin Well account isn't touched, and buying carries on as it is.", { ok: "Remove" }))) return;
       await forgetWell();
-      notify("ok", "Bitcoin Well removed from this device");
+      notify("ok", "Sell address removed from this device");
       close();
     });
-  const field = { autoComplete: "off", autoCapitalize: "off", autoCorrect: "off", spellCheck: false, style: { textAlign: "right" as const } };
 
   return (
     <Sheet
-      title="Bitcoin Well"
+      title="Sell"
       left={
         <button className="text-button" onClick={onCancel}>
           Cancel
         </button>
       }
-      right={
-        <button className="text-button strong" disabled={!ready || busy} onClick={save}>
-          Save
-        </button>
-      }
+      right={<></>}
     >
-      <h2 className="fr-heading bw-heading">{well?.setUp ? "Your details" : "Set up once"}</h2>
-      <p className="fr-note bw-lede">Copy these from your Bitcoin Well account. Nothing is sent to Bitcoin Well from here.</p>
-      <button className="btn small bw-site" disabled={busy} onClick={openSite}>
-        Open Bitcoin Well
-        <Icon name="external" size={14} />
-      </button>
+      <h2 className="fr-heading bw-heading">Your sell address</h2>
+      <p className="fr-note bw-lede">Anything you send to it, Bitcoin Well sells and pays to your bank by e-Transfer.</p>
 
-      <p className="group-label">Selling</p>
+      <p className="group-label">Your welltag</p>
       <div className="group">
         <label className="cell">
           <span className="visually-hidden">Welltag</span>
-          <input value={welltag} onChange={(e) => typeTag(e.target.value)} placeholder="yourwelltag" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={90} />
+          <input value={welltag} onChange={(e) => typeTag(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ready && !busy && save()} placeholder="yourwelltag" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={90} />
           <span className="value">@{SELL_HOST}</span>
         </label>
       </div>
-      <p className="group-note">Your sell address, from Bitcoin Well's Sell page under Lightning. Sats paid to it are sold and sent to your bank by e-Transfer.</p>
-
-      <p className="group-label">Buying</p>
-      <div className="group">
-        <label className="cell">
-          <span className="grow">Send to</span>
-          <input {...field} inputMode="email" placeholder="The e-Transfer address" maxLength={200} value={sendTo} onChange={(e) => setSendTo(e.target.value.trim())} />
-        </label>
-        <label className="cell">
-          <span className="grow">Question</span>
-          <input {...field} placeholder="Security question" maxLength={200} value={question} onChange={(e) => setQuestion(e.target.value)} />
-        </label>
-        <label className="cell">
-          <span className="grow">Answer</span>
-          <input {...field} placeholder="Security answer" maxLength={200} value={answer} onChange={(e) => setAnswer(e.target.value)} />
-        </label>
-        <label className="cell">
-          <span className="grow">Message</span>
-          <input {...field} placeholder="If it asks for one" maxLength={200} value={message} onChange={(e) => setMessage(e.target.value)} />
-        </label>
-      </div>
-      <p className="group-note">From Bitcoin Well's Buy page, under Interac e-Transfer. Leave these empty if you only sell.</p>
-
-      <p className="group-label">Your bank</p>
-      <div className="group">
-        <label className="cell">
-          <span className="grow">Link</span>
-          <input {...field} inputMode="url" placeholder="Your bank's sign-in page" maxLength={600} value={bankLink} onChange={(e) => setBankLink(e.target.value.trim())} />
-        </label>
-      </div>
-      <p className="group-note">For the "Open banking app" button. It opens this address: in your bank's app if the app takes its bank's links, otherwise in the browser.</p>
+      <p className="group-note">It's the @name at the top of Bitcoin Well.</p>
 
       <button className="btn primary block" disabled={!ready || busy} onClick={save}>
         {well?.setUp ? "Save changes" : "Save"}
       </button>
-      <p className="fr-note" style={{ textAlign: "center" }}>
-        Sealed on this device. Not backed up or synced.
-      </p>
+      <p className="fr-note bw-foot">Buying needs no set-up here. This is only for selling.</p>
       {well?.setUp && (
         <button className="btn block bw-remove" disabled={busy} onClick={remove}>
-          Remove Bitcoin Well from this device
+          Remove your sell address from this device
         </button>
       )}
     </Sheet>
   );
 }
 
-/** Bitcoin Well: the buy details, or the set-up form. */
-export function BitcoinWellSheet({ page }: { page?: "buy" | "setup" }) {
+/**
+ * Bitcoin Well. `buy`: the three steps (and the banking app picker).
+ * `setup`: the welltag, for selling; `then: "sell"` carries on to the pay
+ * sheet once it's saved (the tile's Sell button, the first time).
+ */
+export function BitcoinWellSheet({ page, then }: { page?: "buy" | "setup"; then?: "sell" }) {
   const well = useTrade((s) => s.well);
+  const loadWell = useTrade((s) => s.load);
   const close = useWallet((s) => s.close);
-  const first = page === "buy" && well?.setUp ? "buy" : "setup";
-  const [at, setAt] = useState<"buy" | "setup">(first);
-  if (at === "setup" || !well?.setUp) {
-    // Came here from the buy page: go back to it. Otherwise this was the way in.
-    const back = first === "buy" && !!well?.setUp;
-    // Set up on the way to buying: carry on to the details.
-    return <Setup well={well} onSaved={() => (back || page === "buy" ? setAt("buy") : close())} onCancel={() => (back ? setAt("buy") : close())} />;
-  }
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    if (!well) void loadWell().catch(() => {});
+  }, [well, loadWell]);
+
+  if (page === "setup") return <SellSetup well={well} onSaved={() => (then === "sell" ? useTrade.getState().sell() : close())} onCancel={close} />;
+  if (picking) return <BankPicker onDone={() => setPicking(false)} />;
   return (
     <Sheet
       title="Buy"
-      right={
-        <button className="text-button" onClick={() => setAt("setup")}>
-          Edit
+      left={
+        <button className="text-button" onClick={close}>
+          Close
         </button>
       }
+      right={<></>}
     >
-      <Buy well={well} onEdit={() => setAt("setup")} />
+      {well ? <Buy well={well} onPickBank={() => setPicking(true)} /> : <p className="empty">One moment…</p>}
     </Sheet>
   );
 }

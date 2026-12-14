@@ -484,7 +484,18 @@ let spendSignedIn = false;
 let freedomia: FreedomiaView = { signedIn: false, cards: [], total: null, updatedAt: 0 };
 const freedomiaListeners = new Set<(r: { reached: boolean }) => void>();
 // Bitcoin Well, pretend: whatever the form saved, checked roughly the way the app checks it.
-const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, sendTo: null, question: null, answer: null, message: null, bankLink: null };
+const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, buysTo: null, bankApp: null };
+/** Pretend apps on a pretend phone (a computer has none; the preview shows them on a phone-sized screen). */
+const MOCK_APPS = [
+  { package: "ca.example.alpinecu", label: "Alpine Credit Union" },
+  { package: "com.example.calendar", label: "Calendar" },
+  { package: "com.example.camera", label: "Camera" },
+  { package: "com.example.maps", label: "Maps" },
+  { package: "ca.example.northerntrust", label: "Northern Trust Mobile" },
+  { package: "com.example.photos", label: "Photos" },
+  { package: "ca.example.prairiebank", label: "Prairie Bank" },
+  { package: "org.example.signal", label: "Signal" },
+];
 let bitcoinwell: BitcoinWellView = NO_WELL;
 
 // Hodl Hodl in the preview: a few sellers and a trade that moves along by itself.
@@ -2325,33 +2336,42 @@ export const mockApi: WalletApi = {
   async bitcoinwellState() {
     return bitcoinwell;
   },
-  async bitcoinwellSave(edit) {
+  async bitcoinwellSave(typedTag) {
     await sleep(200);
-    const typed = edit.welltag.trim().replace(/^lightning:/i, "");
+    const typed = typedTag.trim().replace(/^lightning:/i, "");
     const [name, host] = typed.split("@");
     if (host !== undefined && host.toLowerCase() !== "sell.btcw.app") throw new Error("That isn't a Bitcoin Well sell address. It ends in @sell.btcw.app");
     if (!name) throw new Error("Enter your welltag: the name before @sell.btcw.app in your Bitcoin Well sell address");
     if (!/^[a-z0-9._-]{1,64}$/i.test(name)) throw new Error("A welltag is letters, numbers, dots, dashes and underscores, with no spaces");
-    const line = (v: string) => v.trim() || null;
-    const sendTo = line(edit.sendTo);
-    if (sendTo && !/^[^@\s]+@[^@\s]+\.[^@\s.]+$/.test(sendTo)) throw new Error('"Send to" is an email address, like the one on Bitcoin Well\'s buy page');
-    let bankLink = line(edit.bankLink);
-    if (bankLink && !bankLink.includes("://")) bankLink = `https://${bankLink}`;
-    if (bankLink && !/^https:\/\/[^\s/@]+\.[^\s@]+$/.test(bankLink)) throw new Error("The bank link must start with https://");
     const welltag = name.toLowerCase();
-    bitcoinwell = { setUp: true, welltag, sellAddress: `${welltag}@sell.btcw.app`, sendTo, question: line(edit.question), answer: line(edit.answer), message: line(edit.message), bankLink };
+    bitcoinwell = { ...bitcoinwell, setUp: true, welltag, sellAddress: `${welltag}@sell.btcw.app` };
     return bitcoinwell;
   },
   async bitcoinwellForget() {
-    bitcoinwell = NO_WELL;
+    bitcoinwell = { ...bitcoinwell, setUp: false, welltag: "", sellAddress: null };
     return bitcoinwell;
   },
-  async bitcoinwellOpenSite() {
-    window.open("https://bitcoinwell.com", "_blank", "noopener");
+  async bitcoinwellBuysTo(address) {
+    await sleep(150);
+    if (address !== null && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(address.trim())) throw new Error("That isn't a Lightning address");
+    bitcoinwell = { ...bitcoinwell, buysTo: address ? address.trim().toLowerCase() : null };
+    return bitcoinwell;
+  },
+  async bitcoinwellApps() {
+    await sleep(250);
+    return typeof innerWidth !== "undefined" && innerWidth < 720 ? structuredClone(MOCK_APPS) : [];
+  },
+  async bitcoinwellBankApp(app) {
+    bitcoinwell = { ...bitcoinwell, bankApp: app ? app.label : null };
+    return bitcoinwell;
+  },
+  async bitcoinwellOpenSite(page) {
+    window.open(page === "wallets" ? "https://app.bitcoinwell.com/account-settings/wallet-management" : "https://app.bitcoinwell.com/v2/buy", "_blank", "noopener");
   },
   async bitcoinwellOpenBank() {
-    if (!bitcoinwell.bankLink) throw new Error("Add your bank's sign-in page first");
-    window.open(bitcoinwell.bankLink, "_blank", "noopener");
+    if (!bitcoinwell.bankApp) throw new Error("Pick your banking app first");
+    await sleep(150);
+    return bitcoinwell;
   },
   async hodlState() {
     return hodl;

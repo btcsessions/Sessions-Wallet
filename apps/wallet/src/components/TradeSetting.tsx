@@ -10,7 +10,7 @@ const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent
 
 /** Settings: the Buy/Sell tab, and what's kept for Bitcoin Well. */
 export function TradeSetting() {
-  const { enabled, setEnabled, well, load, forgetWell, hodl, setHodl, loadHodl } = useTrade();
+  const { enabled, setEnabled, well, load, forgetWell, setBankApp, hodl, setHodl, loadHodl } = useTrade();
   const accounts = useWallet((s) => s.accounts);
   const notify = useWallet((s) => s.notify);
   const open = useWallet((s) => s.open);
@@ -23,9 +23,9 @@ export function TradeSetting() {
 
   const remove = () =>
     run(async () => {
-      if (!(await confirmDialog("Remove Bitcoin Well from this device? Your welltag and e-Transfer details are removed from the wallet. Your Bitcoin Well account isn't touched.", { ok: "Remove" }))) return;
+      if (!(await confirmDialog("Remove your sell address from this device? Your Bitcoin Well account isn't touched, and buying carries on as it is.", { ok: "Remove" }))) return;
       await forgetWell();
-      notify("ok", "Bitcoin Well removed from this device");
+      notify("ok", "Sell address removed from this device");
     });
 
   const disconnect = () =>
@@ -52,19 +52,25 @@ export function TradeSetting() {
           <p className="group-label">Bitcoin Well</p>
           <div className="group">
             <button className="cell" onClick={() => open({ name: "bitcoinwell", page: "setup" })}>
-              <span className="grow">{well?.setUp ? "Welltag and e-Transfer details" : "Set up"}</span>
+              <span className="grow">{well?.setUp ? "Sell address" : "Set up selling"}</span>
               {well?.setUp && <span className="value num">{well.welltag}</span>}
               <Icon name="chevron" size={16} />
             </button>
             {well?.setUp && (
               <button className="cell" disabled={busy} onClick={remove}>
-                <span className="grow">Remove from this device</span>
+                <span className="grow">Remove sell address</span>
                 <Icon name="chevron" size={16} />
+              </button>
+            )}
+            {well?.bankApp && (
+              <button className="cell" disabled={busy} onClick={() => run(() => setBankApp(null))}>
+                <span className="grow">Forget banking app</span>
+                <span className="value">{well.bankApp}</span>
               </button>
             )}
           </div>
           <p className="group-note">
-            Buying and selling by Interac e-Transfer, for Bitcoin Well accounts in Canada. You copy your welltag and e-Transfer details in once; the wallet keeps them sealed on this device and never contacts Bitcoin Well. Selling pays your Bitcoin Well sell address from Spending.
+            Buying and selling by Interac e-Transfer, for Bitcoin Well accounts in Canada. Buying needs no set-up. Selling pays your Bitcoin Well sell address from Spending. The wallet never contacts Bitcoin Well; what it keeps stays sealed on this device.
           </p>
 
           <p className="group-label">Hodl Hodl</p>

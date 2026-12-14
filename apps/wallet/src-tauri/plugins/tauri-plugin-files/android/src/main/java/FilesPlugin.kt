@@ -10,6 +10,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
@@ -21,6 +22,11 @@ class FileArgs {
     var filename: String = "export.txt"
     var mime: String = "text/plain"
     var content: String = ""
+}
+
+@InvokeArg
+class AppArgs {
+    var packageName: String = ""
 }
 
 /** Wallet exports: share a file to another app, or save it where the user picks. */
@@ -88,6 +94,55 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             Log.w(TAG, "save failed", e)
             invoke.reject("Couldn't save the file: ${e.message}")
+        }
+    }
+
+    /**
+     * The apps on this phone that have a launcher icon, by name, so the user
+     * can pick the one they bank with. Needs no permission: the manifest's
+     * <queries> entry for the launcher intent makes them visible. The list
+     * goes back to the wallet's own screen and nowhere else.
+     */
+    @Command
+    fun apps(invoke: Invoke) {
+        try {
+            val pm = activity.packageManager
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val seen = HashSet<String>()
+            val list = JSArray()
+            for (found in pm.queryIntentActivities(launcher, 0)) {
+                val pkg = found.activityInfo?.packageName ?: continue
+                if (pkg == activity.packageName || !seen.add(pkg)) continue
+                val label = try {
+                    found.loadLabel(pm).toString()
+                } catch (e: Exception) {
+                    pkg
+                }
+                list.put(JSObject().put("package", pkg).put("label", label))
+            }
+            invoke.resolve(JSObject().put("apps", list))
+        } catch (e: Exception) {
+            Log.w(TAG, "listing apps failed", e)
+            invoke.reject("Couldn't list the apps: ${e.message}")
+        }
+    }
+
+    /** Open an app by its package name. `done: false`: it isn't on the phone. */
+    @Command
+    fun openApp(invoke: Invoke) {
+        val args = invoke.parseArgs(AppArgs::class.java)
+        try {
+            val launch = activity.packageManager.getLaunchIntentForPackage(args.packageName)
+            if (launch == null) {
+                invoke.resolve(JSObject().put("done", false))
+                return
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            activity.startActivity(launch)
+            invoke.resolve(JSObject().put("done", true))
+        } catch (e: Exception) {
+            Log.w(TAG, "opening an app failed", e)
+            invoke.reject("Couldn't open the app: ${e.message}")
         }
     }
 }

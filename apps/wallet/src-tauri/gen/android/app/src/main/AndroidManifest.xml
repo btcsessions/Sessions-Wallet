@@ -19,6 +19,18 @@
     <!-- BitBox02 over USB. Optional: phones without USB host still install. -->
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- Bitcoin Well's "Open banking app": the user picks their bank's app
+         from the apps on the phone, once. This makes apps with a launcher
+         icon visible to the wallet (their names, and opening one) without
+         any permission. The list is shown on the wallet's own screen and
+         goes nowhere else. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- No cloud/device-transfer backup: wallet files include ecash tokens
          (bearer money) and swap state. The recovery phrase is the backup. -->
     <application

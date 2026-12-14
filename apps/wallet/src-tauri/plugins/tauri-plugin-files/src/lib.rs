@@ -3,8 +3,12 @@
 //! Android: "Share" opens the share sheet (send it to Signal, Drive, Files…);
 //! "Save" opens the system save-as screen. Desktop: saved to the Downloads
 //! folder (share does the same).
+//!
+//! Also here, because it is the same kind of hand-off to another app: the
+//! apps on the phone that can be opened, and opening one (Bitcoin Well's
+//! "Open banking app"). Android only; a computer has neither.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{Manager, Runtime};
 
@@ -38,6 +42,21 @@ struct Done {
     done: bool,
 }
 
+/// An app on the phone that has a launcher icon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneApp {
+    /// `ca.example.bank`.
+    pub package: String,
+    /// Its name as the phone shows it.
+    pub label: String,
+}
+
+#[derive(Deserialize)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct Apps {
+    apps: Vec<PhoneApp>,
+}
+
 /// What happened: `Ok(true)` saved or shared, `Ok(false)` the user backed
 /// out, `Err` with a plain message.
 pub type Outcome = Result<bool, String>;
@@ -66,6 +85,34 @@ impl<R: Runtime> Files<R> {
 
     pub async fn save(&self, filename: &str, mime: &str, content: &str) -> Outcome {
         self.call("save", filename, mime, content).await
+    }
+
+    /// The apps on the phone with a launcher icon (this one left out).
+    pub async fn apps(&self) -> Result<Vec<PhoneApp>, String> {
+        self.handle
+            .run_mobile_plugin_async::<Apps>("apps", serde_json::json!({}))
+            .await
+            .map(|a| a.apps)
+            .map_err(|e| match e {
+                tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => {
+                    r.message.unwrap_or_else(|| "the phone didn't answer".into())
+                }
+                other => other.to_string(),
+            })
+    }
+
+    /// Open an app by its package name. `Ok(false)`: it isn't installed.
+    pub async fn open_app(&self, package: &str) -> Outcome {
+        self.handle
+            .run_mobile_plugin_async::<Done>("openApp", serde_json::json!({ "packageName": package }))
+            .await
+            .map(|d| d.done)
+            .map_err(|e| match e {
+                tauri::plugin::mobile::PluginInvokeError::InvokeRejected(r) => {
+                    r.message.unwrap_or_else(|| "the phone didn't open it".into())
+                }
+                other => other.to_string(),
+            })
     }
 }
 
@@ -100,5 +147,14 @@ impl<R: Runtime> Files<R> {
 
     pub async fn share(&self, filename: &str, mime: &str, content: &str) -> Outcome {
         self.save(filename, mime, content).await
+    }
+
+    /// A computer has no list of apps to pick a bank's from.
+    pub async fn apps(&self) -> Result<Vec<PhoneApp>, String> {
+        Ok(Vec::new())
+    }
+
+    pub async fn open_app(&self, _package: &str) -> Outcome {
+        Err("that only works on a phone".into())
     }
 }

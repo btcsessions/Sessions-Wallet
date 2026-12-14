@@ -1,30 +1,34 @@
 //! Bitcoin Well: buying and selling bitcoin in Canada by Interac e-Transfer.
 //!
 //! Bitcoin Well has no public API, and nothing here asks anything of it.
-//! What the wallet keeps is what the user copies out of their own Bitcoin
-//! Well account, once:
+//! What the wallet keeps, on this device only:
 //!
-//! * their **welltag**. Selling is paying the Lightning address
-//!   `<welltag>@sell.btcw.app`: Bitcoin Well sells whatever arrives there
-//!   and sends the dollars by e-Transfer (their help pages, 2026-12-04;
-//!   Canadian accounts only).
-//! * their **e-Transfer details** for buying: who to send to, the security
-//!   question and answer, and the message. Bitcoin Well shows these on its
-//!   buy page; they differ per account, so none is written into the wallet.
-//! * optionally a **link to their bank's sign-in page**, for the "Open
-//!   banking app" button.
+//! * the user's **welltag**, for selling. Selling is paying the Lightning
+//!   address `<welltag>@sell.btcw.app`: Bitcoin Well sells whatever arrives
+//!   there and sends the dollars by e-Transfer (their help pages,
+//!   2026-12-04; Canadian accounts only).
+//! * for buying, **which Lightning address the user says they gave Bitcoin
+//!   Well** for e-Transfer buys (so the wallet can tell when its own
+//!   address has changed since), and **which app on the phone is their
+//!   bank's**, for the "Open banking app" button.
+//!
+//! Until 0.1.90 the user also pasted in their e-Transfer details (recipient,
+//! security question, answer, message) and a link to their bank. Those are
+//! gone: the details are read on Bitcoin Well's own buy page each time.
+//! [`had_pasted_details`] finds a file from then so it can be rewritten
+//! without them.
 //!
 //! Every field is checked for shape only. Whether a welltag exists is found
 //! out by paying it: the pay sheet asks the address itself.
 
 use serde::{Deserialize, Serialize};
 
-/// Bitcoin Well's own site, where the user copies their details from.
-pub const SITE: &str = "https://bitcoinwell.com";
+/// Bitcoin Well's buy page: the e-Transfer instructions are shown there.
+pub const BUY_PAGE: &str = "https://app.bitcoinwell.com/v2/buy";
+/// Bitcoin Well's "Wallets" page: where the address buys are sent to is set.
+pub const WALLETS_PAGE: &str = "https://app.bitcoinwell.com/account-settings/wallet-management";
 /// The host of every sell address.
 pub const SELL_HOST: &str = "sell.btcw.app";
-/// The longest a line of the e-Transfer details may be.
-const MAX_LINE: usize = 200;
 
 /// What can be wrong with what was typed.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -35,12 +39,10 @@ pub enum BitcoinWellError {
     BadWelltag,
     #[error("That isn't a Bitcoin Well sell address. It ends in @sell.btcw.app")]
     OtherHost,
-    #[error("\"Send to\" is an email address, like the one on Bitcoin Well's buy page")]
-    BadEmail,
-    #[error("The bank link must start with https://")]
-    BadLink,
-    #[error("{0} is too long")]
-    TooLong(&'static str),
+    #[error("That isn't a Lightning address")]
+    BadAddress,
+    #[error("That app can't be used")]
+    BadApp,
 }
 
 pub type Result<T, E = BitcoinWellError> = std::result::Result<T, E>;
@@ -51,52 +53,96 @@ impl From<BitcoinWellError> for sessions_core::Error {
     }
 }
 
+/// The app the user banks with, picked from the apps on their phone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BankApp {
+    /// Its Android package name, `ca.example.bank`.
+    pub package: String,
+    /// Its name as the phone shows it.
+    pub label: String,
+}
+
 /// What's kept on this device.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Details {
-    /// Lower case, without the host. Empty: not set up.
+    /// Lower case, without the host. Empty: selling isn't set up.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub welltag: String,
-    /// The e-Transfer recipient (an email address).
+    /// The Lightning address the user says Bitcoin Well sends e-Transfer
+    /// buys to. Their word: the wallet can't see Bitcoin Well's side.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub send_to: Option<String>,
+    pub buys_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub question: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub answer: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    /// The user's bank's sign-in page.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bank_link: Option<String>,
+    pub bank_app: Option<BankApp>,
 }
 
 impl Details {
+    /// Selling is set up.
     pub fn is_set_up(&self) -> bool {
         !self.welltag.is_empty()
+    }
+
+    /// Nothing is kept: no file is needed.
+    pub fn is_empty(&self) -> bool {
+        *self == Details::default()
     }
 
     /// The Lightning address that sells whatever is paid to it.
     pub fn sell_address(&self) -> Option<String> {
         self.is_set_up().then(|| format!("{}@{SELL_HOST}", self.welltag))
     }
+}
 
-    /// There is enough here to send an e-Transfer with.
-    pub fn can_buy(&self) -> bool {
-        self.send_to.is_some()
+/// What a file from 0.1.90 or earlier could hold that isn't kept any more.
+const PASTED: [&str; 5] = ["sendTo", "question", "answer", "message", "bankLink"];
+
+/// The saved file (as JSON) still has pasted e-Transfer details or a bank
+/// link from before 0.1.91 in it: it's to be written again without them.
+pub fn had_pasted_details(saved: &serde_json::Value) -> bool {
+    PASTED.iter().any(|k| saved.get(k).is_some())
+}
+
+/// A Lightning address as the wallet gives it: `name@host.tld`, lower case.
+pub fn lightning_address(typed: &str) -> Result<String> {
+    let a = typed.trim().to_ascii_lowercase();
+    let ok = match a.split_once('@') {
+        Some((name, host)) => {
+            !name.is_empty()
+                && a.len() <= 200
+                && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_' | '+'))
+                && host.contains('.')
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+                && host.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-'))
+        }
+        None => false,
+    };
+    if ok {
+        Ok(a)
+    } else {
+        Err(BitcoinWellError::BadAddress)
     }
 }
 
-/// What the form sends. Everything as typed.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Edit {
-    pub welltag: String,
-    pub send_to: String,
-    pub question: String,
-    pub answer: String,
-    pub message: String,
-    pub bank_link: String,
+/// An app picked from the phone's list: a real-looking package name and a
+/// name to show (control characters dropped, kept short).
+pub fn bank_app(package: &str, label: &str) -> Result<BankApp> {
+    let package = package.trim();
+    let ok = (3..=255).contains(&package.len())
+        && package.contains('.')
+        && !package.starts_with('.')
+        && !package.ends_with('.')
+        && package.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+    if !ok {
+        return Err(BitcoinWellError::BadApp);
+    }
+    let label: String = label.trim().chars().filter(|c| !c.is_control()).take(80).collect();
+    Ok(BankApp {
+        package: package.to_string(),
+        label: if label.is_empty() { package.to_string() } else { label },
+    })
 }
 
 /// A welltag from what was typed: the tag alone, or the whole sell address
@@ -127,71 +173,9 @@ pub fn welltag(typed: &str) -> Result<String> {
     Ok(name)
 }
 
-/// One line of the e-Transfer details: trimmed, or nothing when left empty.
-fn line(typed: &str, what: &'static str) -> Result<Option<String>> {
-    let typed: String = typed.trim().chars().filter(|c| !c.is_control()).collect();
-    if typed.chars().count() > MAX_LINE {
-        return Err(BitcoinWellError::TooLong(what));
-    }
-    Ok((!typed.is_empty()).then_some(typed))
-}
-
-fn email(typed: &str) -> Result<Option<String>> {
-    let Some(typed) = line(typed, "\"Send to\"")? else {
-        return Ok(None);
-    };
-    let ok = match typed.split_once('@') {
-        Some((name, host)) => !name.is_empty() && host.contains('.') && !host.starts_with('.') && !host.ends_with('.') && !host.contains('@') && !typed.chars().any(char::is_whitespace),
-        None => false,
-    };
-    if !ok {
-        return Err(BitcoinWellError::BadEmail);
-    }
-    Ok(Some(typed))
-}
-
-/// A page to open in the browser: HTTPS, nothing odd in it.
-pub fn link_ok(link: &str) -> bool {
-    let Some(rest) = link.strip_prefix("https://") else {
-        return false;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    link.len() <= 600 && !link.chars().any(|c| c.is_whitespace() || c.is_control()) && !authority.is_empty() && !authority.contains('@') && authority.contains('.')
-}
-
-fn link(typed: &str) -> Result<Option<String>> {
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return Ok(None);
-    }
-    // A bank's address typed without the https:// in front.
-    let whole = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
-    if !link_ok(&whole) {
-        return Err(BitcoinWellError::BadLink);
-    }
-    Ok(Some(whole))
-}
-
-/// The details to keep, from what the form holds. The welltag is needed;
-/// the rest can be filled in later.
-pub fn details(edit: &Edit) -> Result<Details> {
-    Ok(Details {
-        welltag: welltag(&edit.welltag)?,
-        send_to: email(&edit.send_to)?,
-        question: line(&edit.question, "The security question")?,
-        answer: line(&edit.answer, "The answer")?,
-        message: line(&edit.message, "The message")?,
-        bank_link: link(&edit.bank_link)?,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn edit(welltag: &str) -> Edit {
-        Edit { welltag: welltag.into(), ..Edit::default() }
-    }
 
     #[test]
     fn a_welltag_alone_or_the_whole_sell_address() {
@@ -220,72 +204,80 @@ mod tests {
 
     #[test]
     fn the_sell_address_is_the_welltag_at_bitcoin_wells_host() {
-        let d = details(&edit("Satoshi123@sell.btcw.app")).unwrap();
+        let d = Details { welltag: welltag("Satoshi123@sell.btcw.app").unwrap(), ..Details::default() };
         assert!(d.is_set_up());
         assert_eq!(d.sell_address().as_deref(), Some("satoshi123@sell.btcw.app"));
-        assert!(!d.can_buy());
         assert_eq!(Details::default().sell_address(), None);
         assert!(!Details::default().is_set_up());
+        assert!(Details::default().is_empty() && !d.is_empty());
     }
 
     #[test]
-    fn the_etransfer_details_are_kept_as_typed_and_trimmed() {
-        let d = details(&Edit {
-            welltag: "satoshi123".into(),
-            send_to: "  buy@example.ca ".into(),
-            question: " What is your Welltag? ".into(),
-            answer: "Blue Heron 42".into(),
-            message: "satoshi123\n".into(),
-            bank_link: "".into(),
-        })
-        .unwrap();
-        assert_eq!(d.send_to.as_deref(), Some("buy@example.ca"));
-        assert_eq!(d.question.as_deref(), Some("What is your Welltag?"));
-        // Capitals and spaces inside an answer matter to the bank.
-        assert_eq!(d.answer.as_deref(), Some("Blue Heron 42"));
-        assert_eq!(d.message.as_deref(), Some("satoshi123"));
-        assert_eq!(d.bank_link, None);
-        assert!(d.can_buy());
+    fn the_pages_opened_are_bitcoin_wells_own() {
+        assert_eq!(BUY_PAGE, "https://app.bitcoinwell.com/v2/buy");
+        assert_eq!(WALLETS_PAGE, "https://app.bitcoinwell.com/account-settings/wallet-management");
     }
 
     #[test]
-    fn empty_lines_are_nothing_and_long_ones_are_refused() {
-        let d = details(&Edit { welltag: "a".into(), send_to: "  ".into(), question: "\t".into(), ..Edit::default() }).unwrap();
-        assert_eq!((d.send_to, d.question, d.answer, d.message), (None, None, None, None));
-        let long = "x".repeat(201);
-        assert_eq!(details(&Edit { welltag: "a".into(), answer: long.clone(), ..Edit::default() }), Err(BitcoinWellError::TooLong("The answer")));
-        assert_eq!(details(&Edit { welltag: "a".into(), message: long, ..Edit::default() }), Err(BitcoinWellError::TooLong("The message")));
-        // The welltag is the one thing that's needed.
-        assert_eq!(details(&Edit { send_to: "buy@example.ca".into(), ..Edit::default() }), Err(BitcoinWellError::NoWelltag));
-    }
-
-    #[test]
-    fn send_to_is_an_email_address() {
-        for bad in ["buy", "buy@", "@example.ca", "buy@example", "buy @example.ca", "buy@example.ca.", "a@b@example.ca"] {
-            assert_eq!(details(&Edit { welltag: "a".into(), send_to: bad.into(), ..Edit::default() }), Err(BitcoinWellError::BadEmail), "{bad}");
+    fn a_lightning_address_is_a_name_at_a_host() {
+        assert_eq!(lightning_address(" Sessions@Breez.tips ").unwrap(), "sessions@breez.tips");
+        assert_eq!(lightning_address("a.b-c_d+1@pay.example.com").unwrap(), "a.b-c_d+1@pay.example.com");
+        for bad in ["", "sessions", "@breez.tips", "sessions@", "sessions@breez", "sessions@.tips", "sessions@breez.", "two words@breez.tips", "a@b@breez.tips", "sessions@breez.tips/x", "lightning:sessions@breez.tips"] {
+            assert_eq!(lightning_address(bad), Err(BitcoinWellError::BadAddress), "{bad:?}");
         }
+        assert!(lightning_address(&format!("{}@breez.tips", "a".repeat(200))).is_err());
     }
 
     #[test]
-    fn the_bank_link_is_https_and_can_be_typed_without_it() {
-        let with = |l: &str| details(&Edit { welltag: "a".into(), bank_link: l.into(), ..Edit::default() });
-        assert_eq!(with("https://bank.example.ca/login").unwrap().bank_link.as_deref(), Some("https://bank.example.ca/login"));
-        assert_eq!(with(" bank.example.ca ").unwrap().bank_link.as_deref(), Some("https://bank.example.ca"));
-        for bad in ["http://bank.example.ca", "javascript://alert(1)", "https://", "https://user@bank.example.ca", "https://bank example.ca", "bank", "intent://bank.example.ca"] {
-            assert_eq!(with(bad), Err(BitcoinWellError::BadLink), "{bad}");
+    fn a_bank_app_is_a_package_and_a_name() {
+        let a = bank_app("ca.example.bank", "  Prairie Bank\n").unwrap();
+        assert_eq!((a.package.as_str(), a.label.as_str()), ("ca.example.bank", "Prairie Bank"));
+        // No name: the package stands in.
+        assert_eq!(bank_app("ca.example.bank", " ").unwrap().label, "ca.example.bank");
+        assert_eq!(bank_app("ca.example.bank", &"x".repeat(300)).unwrap().label.chars().count(), 80);
+        for bad in ["", "bank", ".ca.bank", "ca.bank.", "ca.example.bank;rm", "ca/example", "https://bank.example.ca", "ca.example bank", "intent:#Intent;end"] {
+            assert_eq!(bank_app(bad, "Bank"), Err(BitcoinWellError::BadApp), "{bad:?}");
         }
-        assert!(!link_ok(&format!("https://bank.example.ca/{}", "a".repeat(600))));
     }
 
     #[test]
     fn what_is_kept_reads_back_and_older_files_still_open() {
-        let d = details(&Edit { welltag: "satoshi123".into(), send_to: "buy@example.ca".into(), answer: "x".into(), ..Edit::default() }).unwrap();
+        let d = Details {
+            welltag: "satoshi123".into(),
+            buys_to: Some("sessions@breez.tips".into()),
+            bank_app: Some(bank_app("ca.example.bank", "Prairie Bank").unwrap()),
+        };
         let json = serde_json::to_string(&d).unwrap();
-        assert_eq!(json, r#"{"welltag":"satoshi123","sendTo":"buy@example.ca","answer":"x"}"#);
+        assert_eq!(json, r#"{"welltag":"satoshi123","buysTo":"sessions@breez.tips","bankApp":{"package":"ca.example.bank","label":"Prairie Bank"}}"#);
         assert_eq!(serde_json::from_str::<Details>(&json).unwrap(), d);
+        // Buying alone (no welltag) is kept too.
+        let buy_only = Details { buys_to: Some("sessions@breez.tips".into()), ..Details::default() };
+        assert_eq!(serde_json::to_string(&buy_only).unwrap(), r#"{"buysTo":"sessions@breez.tips"}"#);
         // A field a later version adds, or one missing, doesn't stop it opening.
         let d: Details = serde_json::from_str(r#"{"welltag":"a","later":1}"#).unwrap();
         assert_eq!(d.welltag, "a");
         assert_eq!(serde_json::from_str::<Details>("{}").unwrap(), Details::default());
+    }
+
+    /// A file from 0.1.90: the welltag is kept, the pasted e-Transfer
+    /// details and the bank link are not read, and it's known to need
+    /// writing again.
+    #[test]
+    fn a_file_from_before_drops_the_pasted_details() {
+        let old = r#"{"welltag":"satoshi123","sendTo":"buy@example.ca","question":"What is your Welltag?","answer":"Blue Heron 42","message":"satoshi123","bankLink":"https://bank.example.ca/login"}"#;
+        let value: serde_json::Value = serde_json::from_str(old).unwrap();
+        assert!(had_pasted_details(&value));
+        let d: Details = serde_json::from_value(value).unwrap();
+        assert_eq!(d, Details { welltag: "satoshi123".into(), ..Details::default() });
+        let again = serde_json::to_string(&d).unwrap();
+        assert_eq!(again, r#"{"welltag":"satoshi123"}"#);
+        for gone in ["Blue Heron", "example.ca", "question", "bankLink"] {
+            assert!(!again.contains(gone));
+        }
+        // One with only a bank link, or only an answer, counts too; a new one doesn't.
+        assert!(had_pasted_details(&serde_json::json!({ "welltag": "a", "bankLink": "https://x.ca" })));
+        assert!(had_pasted_details(&serde_json::json!({ "welltag": "a", "answer": "x" })));
+        assert!(!had_pasted_details(&serde_json::from_str(&again).unwrap()));
+        assert!(!had_pasted_details(&serde_json::json!({ "buysTo": "a@b.c", "bankApp": { "package": "a.b", "label": "B" } })));
     }
 }

@@ -26,7 +26,8 @@ function Coin() {
 /**
  * The Buy/Sell screen's Bitcoin Well tile. Large: two cards side by side,
  * Buy (from your bank) and Sell (to your bank). Small: the same two as
- * round buttons. Until a welltag is saved, both open the set-up form.
+ * round buttons. Buy needs no set-up; until a welltag is saved, Sell asks
+ * for it first.
  */
 export function BitcoinWellModule({ module }: ModuleProps) {
   const { well, buy, sell } = useTrade();
@@ -46,13 +47,13 @@ export function BitcoinWellModule({ module }: ModuleProps) {
         </div>
         <div className="big-stat">Buy &amp; sell</div>
         <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
-          {setUp ? "By e-Transfer" : "Set up once"}
+          By e-Transfer
         </div>
         <div className="tile-actions">
-          <button className="round-action bw-buy" data-tile-open={setUp ? undefined : true} aria-label={setUp ? "Buy bitcoin by e-Transfer" : "Set up Bitcoin Well"} onClick={buy}>
+          <button className="round-action bw-buy" aria-label="Buy bitcoin by e-Transfer" onClick={buy}>
             <Icon name="down" size={18} stroke={2.4} />
           </button>
-          <button className="round-action" aria-label={setUp ? "Sell bitcoin to your bank" : "Set up Bitcoin Well to sell"} onClick={sell}>
+          <button className="round-action" aria-label={setUp ? "Sell bitcoin to your bank" : "Set up selling to your bank"} onClick={sell}>
             <Icon name="up" size={18} stroke={2.2} />
           </button>
         </div>
@@ -67,10 +68,10 @@ export function BitcoinWellModule({ module }: ModuleProps) {
           <Icon name="bank" size={16} />
           Bitcoin Well
         </span>
-        {setUp ? <span className="gift-count num bw-tag">{well?.welltag}</span> : <span className="gift-count">Set up once</span>}
+        {setUp && <span className="gift-count num bw-tag">{well?.welltag}</span>}
       </div>
       <div className="bw-pair">
-        <button className="bw-card buy" data-tile-open={setUp ? undefined : true} onClick={buy}>
+        <button className="bw-card buy" onClick={buy}>
           <Note />
           <span className="bw-word">Buy</span>
           <span className="bw-sub">From your bank</span>

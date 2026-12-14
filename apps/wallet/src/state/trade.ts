@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api";
-import type { BitcoinWellEdit, BitcoinWellView, HodlView, InstalledModule } from "../api/types";
+import type { BitcoinWellView, HodlView, InstalledModule, PhoneApp } from "../api/types";
 import { useSpend, type ScreenModule } from "./spend";
 import { useWallet } from "./store";
 
@@ -75,11 +75,19 @@ interface TradeState {
   well: BitcoinWellView | null;
   /** Read what's kept on this device. */
   load(): Promise<void>;
-  saveWell(edit: BitcoinWellEdit): Promise<BitcoinWellView>;
+  /** Keep the welltag: selling is set up. */
+  saveWell(welltag: string): Promise<BitcoinWellView>;
+  /** Forget the welltag on this device. */
   forgetWell(): Promise<void>;
-  /** Sell: the normal pay sheet on the sell address, from Spending. */
+  /** The user says Bitcoin Well sends buys to this address now (null: do that step again). */
+  setBuysTo(address: string | null): Promise<void>;
+  /** The banking app picked (null: pick another). */
+  setBankApp(app: PhoneApp | null): Promise<void>;
+  /** Open the banking app. If it's gone from the phone, what's kept is read again and this throws. */
+  openBank(): Promise<void>;
+  /** Sell: the normal pay sheet on the sell address, from Spending; the welltag form when there's none yet. */
   sell(): void;
-  /** Buy: the e-Transfer details, or the set-up form when there's no welltag yet. */
+  /** Buy: the three steps. Needs no set-up. */
   buy(): void;
 
   /** Hodl Hodl, as kept on this device (`null`: not read yet). */
@@ -142,25 +150,40 @@ export const useTrade = create<TradeState>((set, get) => ({
   async load() {
     set({ well: await (await api()).bitcoinwellState() });
   },
-  async saveWell(edit) {
-    const well = await (await api()).bitcoinwellSave(edit);
+  async saveWell(welltag) {
+    const well = await (await api()).bitcoinwellSave(welltag);
     set({ well });
     return well;
   },
   async forgetWell() {
     set({ well: await (await api()).bitcoinwellForget() });
   },
+  async setBuysTo(address) {
+    set({ well: await (await api()).bitcoinwellBuysTo(address) });
+  },
+  async setBankApp(app) {
+    set({ well: await (await api()).bitcoinwellBankApp(app) });
+  },
+  async openBank() {
+    const a = await api();
+    try {
+      set({ well: await a.bitcoinwellOpenBank() });
+    } catch (e) {
+      // An app that's been uninstalled is forgotten by the wallet: show that.
+      set({ well: await a.bitcoinwellState() });
+      throw e;
+    }
+  },
   sell() {
     const wallet = useWallet.getState();
     const address = get().well?.sellAddress;
     if (!address) {
-      wallet.open({ name: "bitcoinwell", page: "setup" });
+      wallet.open({ name: "bitcoinwell", page: "setup", then: "sell" });
       return;
     }
     wallet.open({ name: "pay", prefill: address, from: wallet.accounts.find((a) => a.rail === "spark")?.id });
   },
   buy() {
-    // Not set up yet: the sheet shows the form first, then carries on to the details.
     useWallet.getState().open({ name: "bitcoinwell", page: "buy" });
   },
 
