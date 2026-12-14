@@ -26,6 +26,7 @@ pub mod btcmap;
 pub mod cards;
 pub mod freedomia;
 pub mod hodlhodl;
+pub mod hodlsign;
 pub mod mcp;
 pub mod oauth;
 pub mod toon;

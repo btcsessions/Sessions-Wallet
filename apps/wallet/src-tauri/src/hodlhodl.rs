@@ -32,7 +32,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sessions_core::{AccountId, Error, Method, RailKind, Result};
-use sessions_spend::hodlhodl::{self, Contract, HodlError, Message, NewContract, Offer, Release, Search};
+use sessions_spend::hodlhodl::{self, Contract, HodlError, Message, MyInstruction, NewContract, Offer, PayoutKind, Release, Search};
+use sessions_spend::hodlsign;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -63,6 +64,8 @@ struct Heard {
     trades: HashMap<String, (Instant, Contract)>,
     list: Option<(Instant, Vec<Contract>)>,
     chats: HashMap<String, (Instant, Vec<Message>)>,
+    /// The account's escrow key was asked for and there was none: don't ask again until reconnecting.
+    no_xpub: bool,
 }
 
 static HEARD: std::sync::LazyLock<std::sync::Mutex<Heard>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(Heard::default()));
@@ -104,6 +107,13 @@ struct Kept {
     currency: Option<String>,
     /// Newest first.
     trades: Vec<Started>,
+    /// The account's escrow key (public half), as Hodl Hodl gives it: each
+    /// trade's escrow must hold a child of it for the coins to be the user's
+    /// to move. Needed for selling.
+    xpub: Option<String>,
+    /// That xpub has been seen to be the one the user's payment password
+    /// opens (at a release). From then on another one is refused.
+    xpub_proved: bool,
 }
 
 fn load(state: &AppState, key: &sessions_spend::cards::CardKey) -> Kept {
@@ -165,6 +175,10 @@ pub struct TradeView {
     pub address_ours: Option<bool>,
     /// The account that address belongs to.
     pub account: Option<String>,
+    /// `true`: one of the escrow's three keys is this account's own for this
+    /// trade. `false`: none is. `None`: can't tell yet (no escrow, or the
+    /// account's key isn't known here). A seller only locks coins on `true`.
+    pub key_ours: Option<bool>,
 }
 
 fn same_address(a: &str, b: &str) -> bool {
@@ -181,6 +195,10 @@ fn trade_view(kept: &Kept, contract: Contract) -> TradeView {
         },
         _ => (None, None),
     };
+    let key_ours = match (&contract.escrow.address, &contract.escrow.witness_script, contract.escrow.index, &kept.xpub) {
+        (Some(address), Some(script), Some(index), Some(xpub)) if escrow_ok == Some(true) => Some(hodlsign::check_own_escrow(address, script, xpub, index, bitcoin::Network::Bitcoin).is_ok()),
+        _ => None,
+    };
     let started = kept.trades.iter().find(|t| t.id == contract.id);
     let address_ours = started.and_then(|t| t.address.as_deref()).map(|ours| contract.release_address.as_deref().is_some_and(|theirs| same_address(ours, theirs)));
     TradeView {
@@ -188,6 +206,7 @@ fn trade_view(kept: &Kept, contract: Contract) -> TradeView {
         escrow_note,
         address_ours,
         account: started.and_then(|t| t.account.clone()),
+        key_ours,
         contract,
     }
 }
@@ -262,15 +281,20 @@ pub async fn connect(state: &AppState, base: &str, form: &Connect) -> Result<Vie
         if k.login.as_deref() != Some(me.login.as_str()) {
             k.trades.clear();
         }
+        if k.login.as_deref() != Some(me.login.as_str()) || k.xpub != me.xpub {
+            k.xpub_proved = false;
+        }
         k.api_key = api_key;
         k.signature_key = signature_key;
         k.login = Some(me.login);
+        k.xpub = me.xpub;
     })
     .await?;
     heard(|h| {
         h.trades.clear();
         h.list = None;
         h.chats.clear();
+        h.no_xpub = false;
     });
     Ok(view_of(state, &kept))
 }
@@ -324,7 +348,7 @@ static LAST_OFFERS: std::sync::Mutex<Option<(bool, usize)>> = std::sync::Mutex::
 pub async fn offers(base: &str, key: Option<&str>, search: &Search) -> Result<Vec<Offer>> {
     let key = key.filter(|k| !k.is_empty());
     let cents = search.amount.filter(|a| a.is_finite() && *a > 0.0).map(|a| (a * 100.0).round() as u64);
-    let slot = format!("{}:{}:{}", if key.is_some() { "key" } else { "" }, search.currency, cents.map_or(String::new(), |c| c.to_string()));
+    let slot = format!("{}:{}:{}:{}", if key.is_some() { "key" } else { "" }, search.side(), search.currency, cents.map_or(String::new(), |c| c.to_string()));
     if let Some(list) = heard(|h| h.offers.get(&slot).filter(|(at, _)| at.elapsed() < OFFERS_FOR).map(|(_, list)| list.clone())) {
         return Ok(list);
     }
@@ -447,15 +471,29 @@ pub async fn start(state: &AppState, base: &str, offer_id: &str, instruction_id:
 /// wallet's check, Hodl Hodl is told so (once): that is what lets the
 /// seller deposit.
 pub async fn trade(state: &AppState, base: &str, id: &str) -> Result<TradeView> {
-    let kept = kept(state).await?;
-    let api_key = connected(&kept)?;
+    let mut kept = kept(state).await?;
+    let api_key = connected(&kept)?.to_string();
+    let api_key = api_key.as_str();
     if let Some(contract) = heard(|h| h.trades.get(id).filter(|(at, _)| at.elapsed() < TRADE_EVERY).map(|(_, c)| c.clone())) {
         return Ok(trade_view(&kept, contract));
     }
     let http = hodlhodl::client()?;
     let mut contract = hodlhodl::get(&http, base, api_key, id).await?;
+    // Only a seller's trade needs the account's escrow key looked up.
+    if contract.role == "seller" && kept.xpub.is_none() {
+        kept = with_xpub(state, base).await?;
+    }
     let checked = trade_view(&kept, contract.clone());
-    let to_confirm = contract.role == "buyer" && contract.status == "pending" && !contract.escrow.you_confirmed && checked.escrow_ok == Some(true) && checked.address_ours != Some(false);
+    // A buyer confirms an escrow that checks out and pays to the address this
+    // wallet gave; a seller, one that checks out and holds their own key.
+    let to_confirm = contract.status == "pending"
+        && !contract.escrow.you_confirmed
+        && checked.escrow_ok == Some(true)
+        && match contract.role.as_str() {
+            "buyer" => checked.address_ours != Some(false),
+            "seller" => checked.key_ours == Some(true),
+            _ => false,
+        };
     if to_confirm {
         contract = hodlhodl::confirm(&http, base, api_key, id).await?;
     }
@@ -479,6 +517,279 @@ pub async fn trades(state: &AppState, base: &str) -> Result<Vec<TradeView>> {
     }
     heard(|h| h.list = Some((Instant::now(), list.clone())));
     Ok(list.into_iter().map(|c| trade_view(&kept, c)).collect())
+}
+
+// ── selling ─────────────────────────────────────────────────────────────────
+
+/// What's kept, with the account's escrow key looked up if it isn't known
+/// yet (an install connected before 0.1.91 never asked for it). One request,
+/// once.
+async fn with_xpub(state: &AppState, base: &str) -> Result<Kept> {
+    let before = kept(state).await?;
+    if before.xpub.is_some() || before.api_key.is_empty() || heard(|h| h.no_xpub) {
+        return Ok(before);
+    }
+    let Ok(me) = hodlhodl::me(&hodlhodl::client()?, base, &before.api_key).await else {
+        return Ok(before);
+    };
+    if me.xpub.is_none() {
+        heard(|h| h.no_xpub = true);
+        return Ok(before);
+    }
+    let (after, _) = change(state, |k| k.xpub = me.xpub).await?;
+    Ok(after)
+}
+
+/// The user's own saved payment details on Hodl Hodl: what a buyer is shown
+/// to pay them by. Asked for when a buyer's offer is opened.
+pub async fn my_instructions(state: &AppState, base: &str) -> Result<Vec<MyInstruction>> {
+    let kept = kept(state).await?;
+    let api_key = connected(&kept)?;
+    Ok(hodlhodl::my_instructions(&hodlhodl::client()?, base, api_key).await?)
+}
+
+/// Start a trade as the seller: sell `value_cents` of the offer's currency
+/// to the buyer who made `offer_id`, to be paid by the user's own saved
+/// payment details `instruction_id`.
+pub async fn sell_start(state: &AppState, base: &str, offer_id: &str, instruction_id: &str, value_cents: u64) -> Result<TradeView> {
+    let before = with_xpub(state, base).await?;
+    let api_key = connected(&before)?.to_string();
+    if before.xpub.is_none() {
+        return Err(Error::Invalid("Your Hodl Hodl account has no payment password yet. Create one on Hodl Hodl (Profile, then Trading Settings) before selling".into()));
+    }
+    let http = hodlhodl::client()?;
+    let offer = hodlhodl::one_offer(&http, base, Some(&api_key), offer_id).await?;
+    if offer.side != "buy" {
+        return Err(Error::Invalid("That offer is someone selling bitcoin. Open it from Buy".into()));
+    }
+    let value = value_cents as f64 / 100.0;
+    if value_cents == 0 || value < offer.min || (offer.max > 0.0 && value > offer.max) {
+        return Err(Error::Invalid(format!("This offer is for {:.2} to {:.2} {}", offer.min, offer.max, offer.currency)));
+    }
+    let mine = hodlhodl::my_instructions(&http, base, &api_key).await?;
+    let instruction = mine.iter().find(|i| i.id == instruction_id).ok_or_else(|| Error::Invalid("Those payment details aren't in your Hodl Hodl account any more. Pick again".into()))?;
+    if !offer.methods.iter().any(|m| m.id == instruction.method_id) {
+        return Err(Error::Invalid("This buyer doesn't pay that way. Pick payment details of a kind they take".into()));
+    }
+    let request_key: String = {
+        use rand::RngCore;
+        let mut bytes = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    };
+    let new = NewContract {
+        offer_id: offer.id.clone(),
+        offer_version: offer.version.clone(),
+        instruction_id: instruction.id.clone(),
+        instruction_version: instruction.version.clone(),
+        value_cents,
+        request_key,
+        release: None,
+    };
+    let contract = match hodlhodl::create(&http, base, &api_key, &new).await {
+        Ok(c) => c,
+        Err(HodlError::Offline(why)) => {
+            heard(|h| h.list = None);
+            return Err(Error::Invalid(format!("Couldn't tell whether the trade started ({why}). Look under Trades before trying again")));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let id = contract.id.clone();
+    let (after, _) = change(state, |k| {
+        k.trades.retain(|t| t.id != id);
+        k.trades.insert(0, Started { id: id.clone(), address: None, account: None, at: crate::backup::now_secs() });
+        k.trades.truncate(MAX_TRADES);
+        k.currency = Some(offer.currency.clone());
+    })
+    .await?;
+    heard(|h| {
+        h.list = None;
+        h.trades.insert(id, (Instant::now(), contract.clone()));
+    });
+    Ok(trade_view(&after, contract))
+}
+
+/// What a seller sends to lock the coins: where, and how much is still due.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lock {
+    /// The escrow's address.
+    pub address: String,
+    pub sats: u64,
+    /// `bitcoin:<address>?amount=<btc>`, for the pay sheet.
+    pub request: String,
+}
+
+/// Whether a seller may lock coins in this trade's escrow now, and with
+/// what. Decided on a fresh answer: Hodl Hodl must be waiting for the
+/// deposit, the escrow must be a plain 2-of-3 at its address, and one of
+/// its keys must be this account's own (so the coins can come back out with
+/// the user's signature).
+fn lock_of(view: &TradeView) -> Result<Lock> {
+    let c = &view.contract;
+    if c.role != "seller" {
+        return Err(Error::Invalid("You're the buyer in this trade: there's nothing for you to lock".into()));
+    }
+    if c.status != "depositing" {
+        return Err(Error::Invalid(match c.status.as_str() {
+            "pending" => "Not yet: the escrow isn't confirmed by both sides. Don't send coins until it says to".into(),
+            _ => "This trade isn't waiting for your coins any more. Don't send any".to_string(),
+        }));
+    }
+    if view.escrow_ok != Some(true) {
+        return Err(Error::Invalid(view.escrow_note.clone().unwrap_or_else(|| "This trade's escrow couldn't be checked. Don't send coins to it".into())));
+    }
+    match view.key_ours {
+        Some(true) => {}
+        Some(false) => return Err(Error::Invalid("This wallet can't find your key among this escrow's three. Don't send coins to it from here. Finish this trade on Hodl Hodl's site, or cancel it".into())),
+        None => return Err(Error::Invalid("This wallet couldn't check that one of the escrow's keys is yours. Don't send coins to it from here".into())),
+    }
+    let address = c.escrow.address.clone().ok_or_else(|| Error::Invalid("This trade has no escrow address yet".into()))?;
+    let sats = c.volume_sat.saturating_sub(c.escrow.deposited_sat);
+    if sats == 0 {
+        return Err(Error::Invalid("The coins are already on their way to the escrow. Wait for them to confirm".into()));
+    }
+    let btc = format!("{}.{:08}", sats / 100_000_000, sats % 100_000_000);
+    Ok(Lock { request: format!("bitcoin:{address}?amount={btc}"), address, sats })
+}
+
+pub async fn lock(state: &AppState, base: &str, id: &str) -> Result<Lock> {
+    let kept = with_xpub(state, base).await?;
+    let api_key = connected(&kept)?;
+    let contract = hodlhodl::get(&hodlhodl::client()?, base, api_key, id).await?;
+    heard(|h| {
+        h.trades.insert(id.to_string(), (Instant::now(), contract.clone()));
+    });
+    lock_of(&trade_view(&kept, contract))
+}
+
+/// Which payout this user is to sign in this trade now, if any (as the
+/// documentation says who signs what, and when).
+fn payout_due(c: &Contract) -> Option<PayoutKind> {
+    match (c.role.as_str(), c.status.as_str(), c.dispute_status.as_deref()) {
+        ("seller", "paid", _) => Some(PayoutKind::Release),
+        ("buyer", "resolved", Some("resolved_in_favor_of_buyer")) => Some(PayoutKind::Release),
+        ("seller", "canceled", _) if c.escrow.deposited_sat > c.escrow.released_sat => Some(PayoutKind::Refund),
+        ("seller", "resolved", Some("resolved_in_favor_of_seller")) => Some(PayoutKind::Refund),
+        _ => None,
+    }
+}
+
+/// A payout, as shown before the payment password is asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayoutView {
+    pub kind: PayoutKind,
+    /// The output that is the point of it: to the buyer (release) or back to the seller (refund).
+    pub address: String,
+    pub sats: u64,
+    /// What else it pays (Hodl Hodl's fee), and the miners.
+    pub other_sat: u64,
+    pub fee_sat: u64,
+    pub total_sat: u64,
+}
+
+/// Check a prepared payout against the trade it is for.
+fn checked_payout(c: &Contract, kind: PayoutKind, tx: &hodlhodl::PayoutTx) -> Result<PayoutView> {
+    let (Some(address), Some(script)) = (&c.escrow.address, &c.escrow.witness_script) else {
+        return Err(Error::Invalid("This trade has no escrow to pay out of".into()));
+    };
+    let payout = hodlsign::check_payout(&tx.hex, &tx.in_amounts, address, script, bitcoin::Network::Bitcoin)?;
+    let off = |why: &str| Error::Invalid(format!("This payout isn't what it should be ({why}). Nothing was signed. Finish this trade on Hodl Hodl, or ask their support"));
+    if c.escrow.deposited_sat > 0 && payout.total_in_sat != c.escrow.deposited_sat {
+        return Err(off("it doesn't spend what was locked"));
+    }
+    let main = match kind {
+        PayoutKind::Release => tx.to_buyer_sat,
+        PayoutKind::Refund => tx.to_seller_sat,
+    }
+    .filter(|s| *s > 0)
+    .ok_or_else(|| off("it doesn't say what goes to whom"))?;
+    let to = payout.outputs.iter().find(|o| o.sats == main).ok_or_else(|| off("no output is the amount Hodl Hodl says"))?;
+    let other = payout.outputs.iter().map(|o| o.sats).sum::<u64>() - main;
+    // What isn't the payout itself is Hodl Hodl's fee: never more than a small share.
+    if other > payout.total_in_sat / 25 {
+        return Err(off("too much of it goes somewhere else"));
+    }
+    // A release pays the buyer the trade's coins, less fees: most of the escrow.
+    if kind == PayoutKind::Release && main < c.volume_sat / 10 * 9 {
+        return Err(off("the buyer would get too little"));
+    }
+    Ok(PayoutView { kind, address: to.address.clone(), sats: main, other_sat: other, fee_sat: payout.fee_sat, total_sat: payout.total_in_sat })
+}
+
+/// The payout waiting for this user's signature, checked, to show before
+/// asking for the payment password.
+pub async fn payout(state: &AppState, base: &str, id: &str) -> Result<PayoutView> {
+    let kept = kept(state).await?;
+    let api_key = connected(&kept)?;
+    let http = hodlhodl::client()?;
+    let contract = hodlhodl::get(&http, base, api_key, id).await?;
+    let kind = payout_due(&contract).ok_or_else(|| Error::Invalid("This trade isn't waiting for your signature".into()))?;
+    let tx = hodlhodl::payout_tx(&http, base, api_key, id, kind).await?;
+    checked_payout(&contract, kind, &tx)
+}
+
+/// Sign the waiting payout with the escrow key the payment password opens,
+/// and hand it to Hodl Hodl to broadcast. The password and the seed live
+/// for this call only: neither is kept, logged or sent anywhere. (Hodl Hodl
+/// only ever gets the signed transaction.)
+///
+/// `expect`: what the screen showed (the address and amount). If the payout
+/// fetched now differs, nothing is signed.
+pub async fn sign_payout(state: &AppState, base: &str, id: &str, payment_password: zeroize::Zeroizing<String>, expect: (&str, u64)) -> Result<TradeView> {
+    let kept = kept(state).await?;
+    let api_key = connected(&kept)?.to_string();
+    let http = hodlhodl::client()?;
+    let contract = hodlhodl::get(&http, base, &api_key, id).await?;
+    let kind = payout_due(&contract).ok_or_else(|| Error::Invalid("This trade isn't waiting for your signature any more".into()))?;
+    let (Some(address), Some(script), Some(index)) = (contract.escrow.address.clone(), contract.escrow.witness_script.clone(), contract.escrow.index) else {
+        return Err(Error::Invalid("This trade's escrow isn't readable. Finish it on Hodl Hodl".into()));
+    };
+    let tx = hodlhodl::payout_tx(&http, base, &api_key, id, kind).await?;
+    let view = checked_payout(&contract, kind, &tx)?;
+    if view.address != expect.0 || view.sats != expect.1 {
+        return Err(Error::Invalid("The payout changed since it was shown. Nothing was signed. Look at it again".into()));
+    }
+    // The seed, sealed, comes fresh from the account each time: it isn't kept here.
+    let me = hodlhodl::me(&http, base, &api_key).await?;
+    let sealed = me.encrypted_seed.ok_or_else(|| Error::Invalid("Your Hodl Hodl account has no payment password. This trade is signed another way: finish it on Hodl Hodl".into()))?;
+    let network = bitcoin::Network::Bitcoin;
+    let signed = {
+        let seed = hodlsign::decrypt_seed(&sealed, &payment_password)?;
+        drop(payment_password);
+        let xpub = hodlsign::xpub_of(&seed, network)?;
+        // The key the password opens must be the account's, and the one seen before.
+        if me.xpub.as_deref().is_some_and(|theirs| theirs != xpub) || (kept.xpub_proved && kept.xpub.as_deref() != Some(xpub.as_str())) {
+            return Err(Error::Invalid("Your Hodl Hodl escrow key isn't the one this wallet knew. Nothing was signed. Finish this trade on Hodl Hodl and reconnect here".into()));
+        }
+        let key = hodlsign::contract_key(&seed, index, network)?;
+        let signed = hodlsign::sign_payout(&tx.hex, &tx.in_amounts, &address, &script, &key, network)?;
+        // From now on this is the only escrow key this wallet takes for the account.
+        change(state, |k| {
+            k.xpub = Some(xpub);
+            k.xpub_proved = true;
+        })
+        .await?;
+        signed
+    };
+    let after = match hodlhodl::post_payout(&http, base, &api_key, id, kind, &signed).await {
+        Ok(c) => c,
+        Err(HodlError::Offline(why)) => {
+            heard(|h| {
+                h.list = None;
+                h.trades.remove(id);
+            });
+            return Err(Error::Invalid(format!("Couldn't tell whether Hodl Hodl got it ({why}). Look at the trade again before doing anything else")));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    heard(|h| {
+        h.list = None;
+        h.trades.insert(id.to_string(), (Instant::now(), after.clone()));
+    });
+    let kept = self::kept(state).await?;
+    Ok(trade_view(&kept, after))
 }
 
 /// "I've paid." Asked fresh first: the coins must be in a checked escrow,
@@ -551,6 +862,20 @@ pub async fn notes(state: &AppState) -> Vec<String> {
     if let Some((with_key, count)) = *LAST_OFFERS.lock().unwrap_or_else(|e| e.into_inner()) {
         lines.push(format!("Hodl Hodl offers last asked {}: {count} back", if with_key { "with the key" } else { "without a key" }));
     }
+    // Selling rests on finding the account's own key in an escrow. Said here
+    // for every trade heard lately, so it can be seen to work before coins move.
+    let (found, missing, unknown) = heard(|h| {
+        h.list.iter().flat_map(|(_, l)| l.iter()).chain(h.trades.values().map(|(_, c)| c)).fold((0, 0, 0), |(f, m, u), c| match trade_view(&kept, c.clone()).key_ours {
+            Some(true) => (f + 1, m, u),
+            Some(false) => (f, m + 1, u),
+            None => (f, m, u + 1),
+        })
+    });
+    lines.push(format!(
+        "Hodl Hodl escrow key: {}, {}; own key in escrows heard lately: found {found}, not found {missing}, can't tell {unknown}",
+        if kept.xpub.is_some() { "known" } else { "not known" },
+        if kept.xpub_proved { "proved with the payment password" } else { "not proved yet" },
+    ));
     lines.extend(hodlhodl::shapes().into_iter().map(|s| format!("Hodl Hodl answer, {s}")));
     lines
 }
@@ -627,6 +952,38 @@ pub async fn hodlhodl_cancel(state: State<'_, AppState>, id: String) -> Result<T
 pub async fn hodlhodl_chat(state: State<'_, AppState>, id: String) -> Result<Vec<Message>> {
     unlocked(&state).await?;
     chat(&state, hodlhodl::API, &id).await
+}
+
+#[tauri::command]
+pub async fn hodlhodl_my_instructions(state: State<'_, AppState>) -> Result<Vec<MyInstruction>> {
+    unlocked(&state).await?;
+    my_instructions(&state, hodlhodl::API).await
+}
+
+#[tauri::command]
+pub async fn hodlhodl_sell_start(state: State<'_, AppState>, offer_id: String, instruction_id: String, value_cents: u64) -> Result<TradeView> {
+    unlocked(&state).await?;
+    sell_start(&state, hodlhodl::API, &offer_id, &instruction_id, value_cents).await
+}
+
+#[tauri::command]
+pub async fn hodlhodl_lock(state: State<'_, AppState>, id: String) -> Result<Lock> {
+    unlocked(&state).await?;
+    lock(&state, hodlhodl::API, &id).await
+}
+
+#[tauri::command]
+pub async fn hodlhodl_payout(state: State<'_, AppState>, id: String) -> Result<PayoutView> {
+    unlocked(&state).await?;
+    payout(&state, hodlhodl::API, &id).await
+}
+
+/// Sign the payout shown (`address`, `sats`) with the payment password.
+#[tauri::command]
+pub async fn hodlhodl_sign_payout(state: State<'_, AppState>, id: String, payment_password: String, address: String, sats: u64) -> Result<TradeView> {
+    let payment_password = zeroize::Zeroizing::new(payment_password);
+    unlocked(&state).await?;
+    sign_payout(&state, hodlhodl::API, &id, payment_password, (&address, sats)).await
 }
 
 /// Open one of Hodl Hodl's own pages in the browser: where the keys are
@@ -945,8 +1302,8 @@ mod tests {
             }
         });
         // Currencies no other test uses: what's heard is shared in the process.
-        offers(&base, Some("abcdefghijklmnopqrstuvwxyz0123456789"), &Search { currency: "SEK".into(), amount: None }).await.unwrap();
-        offers(&base, Some(""), &Search { currency: "SEK".into(), amount: None }).await.unwrap();
+        offers(&base, Some("abcdefghijklmnopqrstuvwxyz0123456789"), &Search { currency: "SEK".into(), amount: None, side: None }).await.unwrap();
+        offers(&base, Some(""), &Search { currency: "SEK".into(), amount: None, side: None }).await.unwrap();
         assert_eq!(*seen.lock().unwrap(), vec![true, false]);
     }
 
@@ -955,12 +1312,166 @@ mod tests {
         let _one_at_a_time = ONE_AT_A_TIME.lock().await;
         let (base, asked) = server(200, include_str!("../../../../crates/sessions-spend/tests/fixtures/hodlhodl-offers.json")).await;
         // A currency no other test uses: what's heard is shared in the process.
-        let search = Search { currency: "NOK".into(), amount: Some(250.0) };
+        let search = Search { currency: "NOK".into(), amount: Some(250.0), side: None };
         assert_eq!(offers(&base, None, &search).await.unwrap().len(), 3);
         assert_eq!(offers(&base, None, &search).await.unwrap().len(), 3);
         assert_eq!(asked.lock().unwrap().len(), 1);
         // Another amount is another question.
-        offers(&base, None, &Search { currency: "NOK".into(), amount: None }).await.unwrap();
+        offers(&base, None, &Search { currency: "NOK".into(), amount: None, side: None }).await.unwrap();
         assert_eq!(asked.lock().unwrap().len(), 2);
+    }
+
+    // ── selling ──
+
+    /// A seller's trade waiting for the deposit, with an escrow whose second
+    /// key is the documentation's example account's for index 66.
+    fn selling() -> (Kept, Contract) {
+        use bitcoin::secp256k1::{Secp256k1, SecretKey};
+        const XPUB: &str = "xpub661MyMwAqRbcFRUMeZHWy6W9D7MkVbboYehf3RrDPdGFxqfHD3uWBJfMFrrMjTNEddTgYSFktearKrCnoAZV949SSNpakwMGPDeu98DZFiU";
+        let secp = Secp256k1::new();
+        let other = |b: u8| bitcoin::PublicKey::new(SecretKey::from_slice(&[b; 32]).unwrap().public_key(&secp));
+        let mine: bitcoin::PublicKey = hodlsign::contract_pubkey(XPUB, 66).unwrap().parse().unwrap();
+        let script = bitcoin::script::Builder::new()
+            .push_opcode(bitcoin::opcodes::all::OP_PUSHNUM_2)
+            .push_key(&other(7))
+            .push_key(&mine)
+            .push_key(&other(9))
+            .push_opcode(bitcoin::opcodes::all::OP_PUSHNUM_3)
+            .push_opcode(bitcoin::opcodes::all::OP_CHECKMULTISIG)
+            .into_script();
+        let mut contract: Contract = serde_json::from_value(serde_json::json!({
+            "id": "sellcontract0001", "role": "seller", "status": "depositing", "value": "300.00", "currency": "CAD", "volumeSat": 318_900,
+        }))
+        .unwrap();
+        contract.escrow.address = Some(bitcoin::Address::p2shwsh(&script, bitcoin::Network::Bitcoin).to_string());
+        contract.escrow.witness_script = Some(script.to_hex_string());
+        contract.escrow.index = Some(66);
+        let kept = Kept { api_key: KEY.into(), xpub: Some(XPUB.into()), ..Kept::default() };
+        (kept, contract)
+    }
+
+    /// A seller is only ever told to send coins to an escrow that is a plain
+    /// 2-of-3, holds their own key, and that Hodl Hodl is waiting on.
+    #[test]
+    fn coins_are_locked_only_in_an_escrow_that_holds_the_sellers_key() {
+        let (kept, contract) = selling();
+        let view = trade_view(&kept, contract.clone());
+        assert_eq!((view.escrow_ok, view.key_ours), (Some(true), Some(true)));
+        let lock = lock_of(&view).unwrap();
+        assert_eq!(lock.sats, 318_900);
+        assert_eq!(lock.request, format!("bitcoin:{}?amount=0.00318900", contract.escrow.address.clone().unwrap()));
+
+        // Part already in: only the rest is asked for; all in: nothing more.
+        let mut part = contract.clone();
+        part.escrow.deposited_sat = 300_000;
+        assert_eq!(lock_of(&trade_view(&kept, part)).unwrap().sats, 18_900);
+        let mut all = contract.clone();
+        all.escrow.deposited_sat = 318_900;
+        assert!(lock_of(&trade_view(&kept, all)).is_err());
+
+        // Another index: the key in the escrow isn't this account's. No coins.
+        let mut wrong = contract.clone();
+        wrong.escrow.index = Some(67);
+        let view = trade_view(&kept, wrong);
+        assert_eq!(view.key_ours, Some(false));
+        assert!(lock_of(&view).unwrap_err().to_string().contains("can't find your key"));
+        // The account's key isn't known here, or the escrow has no index: can't tell, so no coins.
+        let unknown = trade_view(&Kept { xpub: None, ..kept.clone() }, contract.clone());
+        assert_eq!(unknown.key_ours, None);
+        assert!(lock_of(&unknown).is_err());
+        let mut no_index = contract.clone();
+        no_index.escrow.index = None;
+        assert!(lock_of(&trade_view(&kept, no_index)).is_err());
+        // An address that isn't the script's.
+        let mut moved = contract.clone();
+        moved.escrow.address = Some("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy".into());
+        let view = trade_view(&kept, moved);
+        assert_eq!(view.escrow_ok, Some(false));
+        assert!(lock_of(&view).is_err());
+        // Not the time for it, or not the seller.
+        for status in ["pending", "in_progress", "paid", "completed", "canceled", "disputed"] {
+            let mut c = contract.clone();
+            c.status = status.into();
+            assert!(lock_of(&trade_view(&kept, c)).is_err(), "{status}");
+        }
+        let mut buyer = contract.clone();
+        buyer.role = "buyer".into();
+        assert!(lock_of(&trade_view(&kept, buyer)).is_err());
+    }
+
+    #[test]
+    fn who_signs_which_payout_and_when() {
+        let (_, mut c) = selling();
+        let due = |c: &Contract| payout_due(c);
+        assert_eq!(due(&c), None, "depositing: nothing to sign");
+        c.status = "in_progress".into();
+        assert_eq!(due(&c), None, "the buyer hasn't said they paid");
+        c.status = "paid".into();
+        assert_eq!(due(&c), Some(PayoutKind::Release));
+        c.status = "canceled".into();
+        assert_eq!(due(&c), None, "canceled with nothing locked");
+        c.escrow.deposited_sat = 318_900;
+        assert_eq!(due(&c), Some(PayoutKind::Refund));
+        c.escrow.released_sat = 318_900;
+        assert_eq!(due(&c), None, "already paid back");
+        c.status = "resolved".into();
+        c.dispute_status = Some("resolved_in_favor_of_seller".into());
+        assert_eq!(due(&c), Some(PayoutKind::Refund));
+        c.dispute_status = Some("resolved_in_favor_of_buyer".into());
+        assert_eq!(due(&c), None);
+        c.role = "buyer".into();
+        assert_eq!(due(&c), Some(PayoutKind::Release));
+        c.status = "paid".into();
+        assert_eq!(due(&c), None, "a buyer never signs an ordinary release");
+    }
+
+    /// The documentation's release, against a trade made to match it: shown
+    /// as the buyer's amount and address; refused when it doesn't fit the trade.
+    #[test]
+    fn a_payout_is_checked_against_its_trade() {
+        const HEX: &str = "01000000000101931f8e609e3e5a15d6c4965f5cbbb29c32a6f2e9e49e5f0194fc41cf8fdd441c0000000023220020cd95d131bdda6c0a2b061f304f369d5fdbedb222251e9e65194c02b6cddb695fffffffff021a5b9041000000001976a914f78cccb98956d9412ec023e18329d98e134c3fa888ac584d0000000000001600149c8653aa0f661dec64a4cd2dc7f7a817a69cfa270400473044022068b0fa4ecd1760821d2b10686d60b42d53424d4d548f8aa1131b97f357c1b9750220720b333d173d59c28ceea65aab4db87674dfbfe9d09b23dfc2dd8412068264d701460000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000069522103e27f9040e7fc6fde805fb85dee6f1702c78e68893d3c1122139806c9e78cdc9c2102b87111f1d810619104a3e39804de7e78f78e0b803c0f3f4ac53ced0db612c69b2102146c3eccb0e066935cdaa763700e24c038f552f365eff35516a2aac48759c25653ae00000000";
+        const SCRIPT: &str = "522103e27f9040e7fc6fde805fb85dee6f1702c78e68893d3c1122139806c9e78cdc9c2102b87111f1d810619104a3e39804de7e78f78e0b803c0f3f4ac53ced0db612c69b2102146c3eccb0e066935cdaa763700e24c038f552f365eff35516a2aac48759c25653ae";
+        let script = bitcoin::ScriptBuf::from_hex(SCRIPT).unwrap();
+        let (_, mut c) = selling();
+        c.status = "paid".into();
+        c.volume_sat = 1_100_000_000;
+        c.escrow.deposited_sat = 1_100_000_000;
+        c.escrow.address = Some(bitcoin::Address::p2shwsh(&script, bitcoin::Network::Bitcoin).to_string());
+        c.escrow.witness_script = Some(SCRIPT.into());
+        let tx = hodlhodl::PayoutTx { hex: HEX.into(), in_amounts: vec![1_100_000_000], to_buyer_sat: Some(1_099_979_546), to_seller_sat: Some(0) };
+        let view = checked_payout(&c, PayoutKind::Release, &tx).unwrap();
+        assert_eq!((view.sats, view.other_sat, view.total_sat), (1_099_979_546, 19_800, 1_100_000_000));
+        assert_eq!(view.fee_sat, 654);
+        assert!(view.address.starts_with('1'));
+
+        // It doesn't spend what this trade locked.
+        let mut other = c.clone();
+        other.escrow.deposited_sat = 1_000_000_000;
+        assert!(checked_payout(&other, PayoutKind::Release, &tx).is_err());
+        // Hodl Hodl names an amount no output has.
+        assert!(checked_payout(&c, PayoutKind::Release, &hodlhodl::PayoutTx { to_buyer_sat: Some(1_099_979_545), ..tx.clone() }).is_err());
+        // As a refund it names nothing for the seller.
+        assert!(checked_payout(&c, PayoutKind::Refund, &tx).is_err());
+        // The "buyer's" share is the small output: most of it would go elsewhere.
+        assert!(checked_payout(&c, PayoutKind::Release, &hodlhodl::PayoutTx { to_buyer_sat: Some(19_800), ..tx.clone() }).is_err());
+        // Another trade's escrow.
+        let (_, mine) = selling();
+        let mut mismatched = c.clone();
+        mismatched.escrow.address = mine.escrow.address;
+        mismatched.escrow.witness_script = mine.escrow.witness_script;
+        assert!(checked_payout(&mismatched, PayoutKind::Release, &tx).is_err());
+    }
+
+    /// An install connected before 0.1.91 kept no escrow key: its file reads
+    /// as before, and nothing about buying changes.
+    #[test]
+    fn what_was_kept_before_selling_still_reads() {
+        let old = r#"{"api_key":"apikey0123456789abcdef","signature_key":"sigkey0123456789abcdef","login":"ben","last_nonce":5,"account":"onchain","currency":"CAD","trades":[{"id":"abc","address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu","account":"onchain","at":1}]}"#;
+        let kept: Kept = serde_json::from_str(old).unwrap();
+        assert_eq!((kept.xpub.clone(), kept.xpub_proved), (None, false));
+        assert_eq!(kept.trades.len(), 1);
+        let (_, mut c) = selling();
+        c.role = "buyer".into();
+        assert_eq!(trade_view(&kept, c).key_ours, None);
     }
 }

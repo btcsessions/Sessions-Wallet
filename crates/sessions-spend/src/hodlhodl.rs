@@ -237,11 +237,38 @@ pub struct Instruction {
     pub kind: String,
 }
 
-/// An offer to sell bitcoin.
+/// A kind of payment a buyer will pay by (a buyer's offer lists these; the
+/// seller answers with one of their own saved payment details of that kind).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Method {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// One of the user's own saved payment details ("payment method
+/// instructions"): what a buyer is shown to pay them by.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MyInstruction {
+    pub id: String,
+    pub version: String,
+    pub method_id: String,
+    /// The user's own name for it ("My e-Transfer").
+    pub name: String,
+    /// What the buyer will be shown.
+    pub details: String,
+}
+
+/// An offer: someone selling bitcoin (`side` "sell": this user can buy) or
+/// someone buying it (`side` "buy": this user can sell to them).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Offer {
     pub id: String,
+    /// "sell" or "buy": what the offer's maker does.
+    pub side: String,
     pub version: String,
     pub currency: String,
     /// The currency's price for one bitcoin.
@@ -263,13 +290,17 @@ pub struct Offer {
     pub country: Option<String>,
     /// What Hodl Hodl takes from this user, as a share (0.005 is 0.5%); only on a single offer read with a key.
     pub fee_rate: Option<f64>,
+    /// A seller's ways to be paid (sell offers).
     pub instructions: Vec<Instruction>,
+    /// The kinds of payment a buyer pays by (buy offers).
+    pub methods: Vec<Method>,
     pub trader: Trader,
 }
 
 fn offer(v: &Value) -> Option<Offer> {
-    // Only on-chain bitcoin for sale: nothing else can be bought here.
-    if text(v, "side").as_deref() != Some("sell") || text(v, "asset_layer").is_some_and(|l| l != "BTC") {
+    // Only on-chain bitcoin: nothing else can be bought or sold here.
+    let side = text(v, "side").filter(|s| s == "sell" || s == "buy")?;
+    if text(v, "asset_layer").is_some_and(|l| l != "BTC") || text(v, "asset_code").is_some_and(|a| a != "BTC") {
         return None;
     }
     let id = text(v, "id").filter(|i| id_ok(i))?;
@@ -295,8 +326,25 @@ fn offer(v: &Value) -> Option<Offer> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    let methods = v
+        .get("payment_methods")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| {
+                    Some(Method {
+                        id: text(m, "id")?,
+                        name: text(m, "name")?,
+                        kind: text(m, "type").unwrap_or_default(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let fee = v.get("fee").cloned().unwrap_or(Value::Null);
     Some(Offer {
+        side,
+        methods,
         version: text(v, "version")?,
         currency: text(v, "currency_code")?,
         price,
@@ -326,6 +374,8 @@ pub struct Escrow {
     /// Not there until both sides' keys are in.
     pub address: Option<String>,
     pub witness_script: Option<String>,
+    /// Which of the account's keys this escrow uses (`m/index`).
+    pub index: Option<u32>,
     pub you_confirmed: bool,
     pub counterparty_confirmed: bool,
     pub confirmations: u64,
@@ -410,6 +460,7 @@ fn contract(v: &Value) -> Result<Contract> {
         escrow: Escrow {
             address: text(&e, "address"),
             witness_script: text(&e, "witness_script"),
+            index: whole(&e, "index").and_then(|i| u32::try_from(i).ok()),
             you_confirmed: flag(&e, "you_confirmed"),
             counterparty_confirmed: flag(&e, "counterparty_confirmed"),
             confirmations: whole(&e, "confirmations").unwrap_or(0),
@@ -445,6 +496,12 @@ pub struct Me {
     pub login: String,
     pub trades: u64,
     pub rating: Option<f64>,
+    /// The account's escrow key, public half: each contract's key is a child of it.
+    pub xpub: Option<String>,
+    /// The escrow seed, sealed with the payment password. Never leaves the
+    /// native side: it isn't written out with the rest.
+    #[serde(skip)]
+    pub encrypted_seed: Option<String>,
 }
 
 // ── asking ──────────────────────────────────────────────────────────────────
@@ -555,6 +612,19 @@ pub struct Search {
     pub currency: String,
     /// Only offers that take this much of the currency.
     pub amount: Option<f64>,
+    /// "sell" (people selling: the default) or "buy" (people buying).
+    pub side: Option<String>,
+}
+
+impl Search {
+    /// The side asked for: "buy" only when it says so.
+    pub fn side(&self) -> &'static str {
+        if self.side.as_deref() == Some("buy") {
+            "buy"
+        } else {
+            "sell"
+        }
+    }
 }
 
 /// A currency code as Hodl Hodl writes them.
@@ -562,20 +632,22 @@ pub fn currency_ok(code: &str) -> bool {
     (3..=5).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase())
 }
 
-/// Offers to sell bitcoin for a currency, cheapest first. One request. It
+/// Offers for a currency, best for this user first: people selling,
+/// cheapest first; or people buying, the one paying most first. One request. It
 /// needs no key, but with one Hodl Hodl answers as it would for that user
 /// (its website shows a signed-in user offers the keyless list leaves out).
 pub async fn offers(http: &reqwest::Client, base: &str, key: Option<&str>, search: &Search) -> Result<Vec<Offer>> {
     if !currency_ok(&search.currency) {
         return Err(HodlError::Invalid("Pick a currency".into()));
     }
+    let side = search.side();
     let mut query = vec![
-        ("filters[side]", "sell".to_string()),
+        ("filters[side]", side.to_string()),
         ("filters[asset_code]", "BTC".to_string()),
         ("filters[currency_code]", search.currency.clone()),
         ("filters[include_global]", "true".to_string()),
         ("sort[by]", "price".to_string()),
-        ("sort[direction]", "asc".to_string()),
+        ("sort[direction]", if side == "buy" { "desc" } else { "asc" }.to_string()),
         ("pagination[limit]", "100".to_string()),
     ];
     if let Some(amount) = search.amount.filter(|a| a.is_finite() && *a > 0.0) {
@@ -587,7 +659,7 @@ pub async fn offers(http: &reqwest::Client, base: &str, key: Option<&str>, searc
     }
     let body = send("offers", request).await?;
     let list = body.get("offers").and_then(Value::as_array).ok_or_else(|| HodlError::Unreadable("no offers list".into()))?;
-    Ok(list.iter().filter_map(offer).collect())
+    Ok(list.iter().filter_map(offer).filter(|o| o.side == side).collect())
 }
 
 /// One offer, as it is now (its version is needed to start a trade). With a
@@ -601,7 +673,7 @@ pub async fn one_offer(http: &reqwest::Client, base: &str, key: Option<&str>, id
         request = authed(request, key)?;
     }
     let body = send("offer", request).await?;
-    body.get("offer").and_then(offer).ok_or(HodlError::Unreadable("not an offer to sell bitcoin".into()))
+    body.get("offer").and_then(offer).ok_or(HodlError::Unreadable("not an offer for on-chain bitcoin".into()))
 }
 
 /// Whose key this is. Also the check that a pasted key works.
@@ -612,6 +684,8 @@ pub async fn me(http: &reqwest::Client, base: &str, key: &str) -> Result<Me> {
         login: text(user, "login").ok_or_else(|| HodlError::Unreadable("no login".into()))?,
         trades: whole(user, "trades_count").unwrap_or(0),
         rating: num(user, "rating"),
+        xpub: text(user, "xpub").filter(|x| x.len() <= 200),
+        encrypted_seed: text(user, "encrypted_seed").filter(|x| x.len() <= 2000),
     })
 }
 
@@ -624,7 +698,9 @@ pub fn sign(api_key: &str, signature_key: &str, nonce: &str) -> String {
     mac.to_byte_array().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A new trade, as the buyer of a sell offer.
+/// A new trade: as the buyer of a sell offer (`instruction_id` is one of the
+/// offer's), or as the seller to a buy offer (`instruction_id` is one of the
+/// user's own saved payment details, and there is no `release`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewContract {
     pub offer_id: String,
@@ -748,6 +824,87 @@ pub async fn chat(http: &reqwest::Client, base: &str, key: &str, id: &str) -> Re
         .collect();
     messages.sort_by(|a, b| a.sent_at.cmp(&b.sent_at));
     Ok(messages)
+}
+
+/// The user's own saved payment details: what they can offer a buyer to pay by.
+pub async fn my_instructions(http: &reqwest::Client, base: &str, key: &str) -> Result<Vec<MyInstruction>> {
+    let body = send("payment details", authed(http.get(format!("{base}/payment_method_instructions")), key)?).await?;
+    let list = body.get("payment_method_instructions").and_then(Value::as_array).ok_or_else(|| HodlError::Unreadable("no payment details list".into()))?;
+    Ok(list
+        .iter()
+        .filter_map(|i| {
+            Some(MyInstruction {
+                id: text(i, "id")?,
+                version: text(i, "version")?,
+                method_id: text(i, "payment_method_id")?,
+                name: text(i, "name").unwrap_or_default().chars().take(120).collect(),
+                details: text(i, "details").unwrap_or_default().chars().take(2000).collect(),
+            })
+        })
+        .collect())
+}
+
+/// Which payout out of the escrow: to the buyer, or back to the seller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PayoutKind {
+    Release,
+    Refund,
+}
+
+impl PayoutKind {
+    fn path(self) -> &'static str {
+        match self {
+            PayoutKind::Release => "release_transaction",
+            PayoutKind::Refund => "refund_transaction",
+        }
+    }
+}
+
+/// A payout as Hodl Hodl prepared it: its signature in, the user's not yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayoutTx {
+    pub hex: String,
+    /// What each input holds, in sats, in order.
+    pub in_amounts: Vec<u64>,
+    pub to_buyer_sat: Option<u64>,
+    pub to_seller_sat: Option<u64>,
+}
+
+/// The payout waiting for the user's signature. One request.
+pub async fn payout_tx(http: &reqwest::Client, base: &str, key: &str, id: &str, kind: PayoutKind) -> Result<PayoutTx> {
+    if !id_ok(id) {
+        return Err(HodlError::NotFound);
+    }
+    let body = send("payout", authed(http.get(format!("{base}/contracts/{id}/{}", kind.path())), key)?).await?;
+    let t = body.get("transaction").ok_or_else(|| HodlError::Unreadable("no transaction".into()))?;
+    if text(t, "contract_id").as_deref() != Some(id) {
+        return Err(HodlError::Unreadable("a transaction for another trade".into()));
+    }
+    let hex = text(t, "hex").ok_or_else(|| HodlError::Unreadable("no transaction to sign (this may not be an on-chain trade)".into()))?;
+    let in_amounts = t
+        .get("in_amounts")
+        .and_then(Value::as_array)
+        .and_then(|list| list.iter().map(Value::as_u64).collect::<Option<Vec<u64>>>())
+        .ok_or_else(|| HodlError::Unreadable("no escrow amounts".into()))?;
+    Ok(PayoutTx {
+        hex,
+        in_amounts,
+        to_buyer_sat: sats(t, "goes_to_buyer"),
+        to_seller_sat: sats(t, "goes_to_seller"),
+    })
+}
+
+/// Hand back a payout with the user's signature added. Hodl Hodl checks it
+/// is the one it prepared and broadcasts it. One request, never repeated
+/// by itself.
+pub async fn post_payout(http: &reqwest::Client, base: &str, key: &str, id: &str, kind: PayoutKind, hex: &str) -> Result<Contract> {
+    if !id_ok(id) {
+        return Err(HodlError::NotFound);
+    }
+    let request = authed(http.post(format!("{base}/contracts/{id}/{}", kind.path())), key)?.json(&json!({ "hex": hex }));
+    let body = send("signed payout", request).await?;
+    contract(body.get("contract").ok_or_else(|| HodlError::Unreadable("no contract".into()))?)
 }
 
 // ── the escrow ──────────────────────────────────────────────────────────────
@@ -908,9 +1065,20 @@ mod tests {
     }
 
     #[test]
-    fn only_bitcoin_for_sale_on_chain_is_an_offer_here() {
+    fn only_bitcoin_on_chain_is_an_offer_here() {
+        // A buyer's offer reads too (since 0.1.91: selling), with the kinds of payment it takes.
         let mut o = value(OFFER)["offer"].clone();
         o["side"] = "buy".into();
+        o["payment_methods"] = serde_json::json!([{ "id": "125", "type": "Online payment system", "name": "Interac e-transfer" }]);
+        let buy = offer(&o).unwrap();
+        assert_eq!(buy.side, "buy");
+        assert_eq!(buy.methods, vec![Method { id: "125".into(), name: "Interac e-transfer".into(), kind: "Online payment system".into() }]);
+        assert_eq!(offer(&value(OFFER)["offer"]).unwrap().side, "sell");
+        let mut o = value(OFFER)["offer"].clone();
+        o["side"] = "swap".into();
+        assert!(offer(&o).is_none());
+        let mut o = value(OFFER)["offer"].clone();
+        o["asset_code"] = "USDT".into();
         assert!(offer(&o).is_none());
         let mut o = value(OFFER)["offer"].clone();
         o["asset_layer"] = "ARK".into();
@@ -1130,12 +1298,12 @@ mod tests {
         })
         .await;
         let http = client().unwrap();
-        let list = offers(&http, &base, None, &Search { currency: "CAD".into(), amount: Some(500.0) }).await.unwrap();
+        let list = offers(&http, &base, None, &Search { currency: "CAD".into(), amount: Some(500.0), side: None }).await.unwrap();
         assert_eq!(list.len(), 3);
         let single = one_offer(&http, &base, None, &list[0].id).await.unwrap();
         assert_eq!(single.version, "kb5r");
         assert!(matches!(one_offer(&http, &base, None, "nosuchoffer").await, Err(HodlError::NotFound)));
-        assert!(matches!(offers(&http, &base, None, &Search { currency: "cad".into(), amount: None }).await, Err(HodlError::Invalid(_))));
+        assert!(matches!(offers(&http, &base, None, &Search { currency: "cad".into(), amount: None, side: None }).await, Err(HodlError::Invalid(_))));
         let asked = asked.lock().unwrap();
         let first = asked[0].to_ascii_lowercase();
         assert!(first.starts_with("get /api/v1/offers?"), "{first}");
@@ -1229,5 +1397,37 @@ mod tests {
         assert!(matches!(get(&client().unwrap(), &base, KEY, "a").await, Err(HodlError::Unreadable(_))));
         let (base, _) = server(|_, _| (500, "oops".into())).await;
         assert!(matches!(get(&client().unwrap(), &base, KEY, "a").await, Err(HodlError::Server(500))));
+    }
+
+    /// Selling: people buying are asked for dearest first, the user's own
+    /// payment details read, and a payout is fetched and handed back as the
+    /// documentation shows.
+    #[tokio::test]
+    async fn the_selling_calls_are_the_documentations() {
+        let (base, asked) = server(|method, path| match (method, path.split('?').next().unwrap_or("")) {
+            ("GET", "/api/v1/offers") => (200, r#"{"status":"success","offers":[]}"#.into()),
+            ("GET", "/api/v1/payment_method_instructions") => (200, r#"{"status":"success","payment_method_instructions":[{"id":"213","version":"8tf9y0","payment_method_id":"253","name":"Bank account #1","details":"Pay to account No. 12345","created_at":"2026-11-06T16:25:30Z","updated_at":"2026-11-06T16:25:30Z"},{"id":"214","version":"8upiao","payment_method_id":"253","name":"Bank account #2","details":"Pay to account No. 67890"}]}"#.into()),
+            ("GET", "/api/v1/contracts/kCtFgQJ3agE2B6Sg/release_transaction") => (200, r#"{"status":"success","transaction":{"contract_id":"kCtFgQJ3agE2B6Sg","hex":"0100","in_amounts":[1100000000],"goes_to_seller":"0.00000000","goes_to_buyer":"10.99979546"}}"#.into()),
+            ("GET", "/api/v1/contracts/other00000000000/refund_transaction") => (200, r#"{"status":"success","transaction":{"contract_id":"kCtFgQJ3agE2B6Sg","hex":"0100","in_amounts":[1]}}"#.into()),
+            ("POST", "/api/v1/contracts/kCtFgQJ3agE2B6Sg/release_transaction") => (200, PAID.to_string()),
+            _ => (404, r#"{"status":"error","error_code":"not_found"}"#.into()),
+        })
+        .await;
+        let http = client().unwrap();
+        offers(&http, &base, None, &Search { currency: "CAD".into(), amount: None, side: Some("buy".into()) }).await.unwrap();
+        let mine = my_instructions(&http, &base, KEY).await.unwrap();
+        assert_eq!(mine.len(), 2);
+        assert_eq!((mine[0].id.as_str(), mine[0].version.as_str(), mine[0].method_id.as_str(), mine[0].name.as_str()), ("213", "8tf9y0", "253", "Bank account #1"));
+        let payout = payout_tx(&http, &base, KEY, "kCtFgQJ3agE2B6Sg", PayoutKind::Release).await.unwrap();
+        assert_eq!(payout, PayoutTx { hex: "0100".into(), in_amounts: vec![1_100_000_000], to_buyer_sat: Some(1_099_979_546), to_seller_sat: Some(0) });
+        // A transaction that says it's for another trade isn't taken.
+        assert!(matches!(payout_tx(&http, &base, KEY, "other00000000000", PayoutKind::Refund).await, Err(HodlError::Unreadable(_))));
+        post_payout(&http, &base, KEY, "kCtFgQJ3agE2B6Sg", PayoutKind::Release, "0100aa").await.unwrap();
+        let asked = asked.lock().unwrap();
+        let first = asked[0].to_ascii_lowercase();
+        assert!(first.contains("filters%5bside%5d=buy") || first.contains("filters[side]=buy"), "{first}");
+        assert!(first.contains("direction%5d=desc") || first.contains("direction]=desc"), "{first}");
+        // The signed transaction is sent as the documentation shows it.
+        assert!(asked.last().unwrap().contains(r#"{"hex":"0100aa"}"#));
     }
 }

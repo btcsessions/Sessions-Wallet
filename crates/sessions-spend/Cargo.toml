@@ -27,6 +27,8 @@ flate2 = "1"
 base64 = "0.22"
 rand = "0.8"
 zeroize = "1"
+# Hodl Hodl keeps the escrow seed sealed with AES-128-GCM (their format, not ours).
+aes-gcm = "0.10"
 # Reading a barcode out of a picture (pure Rust; no image decoding: the
 # screen hands over brightness values).
 rxing = { version = "0.8", default-features = false, features = ["encoding_rs"] }
