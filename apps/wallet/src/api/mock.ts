@@ -508,20 +508,56 @@ const hodlOffer = (id: string, trader: HodlTrader, premiumPercent: number, min: 
   id, version: "1", currency: "CAD", price: Math.round(126_400 * (1 + premiumPercent / 100)), premiumPercent, rateSource: "Kraken", min, max, firstTradeLimit: null,
   title: "Fast release, weekdays and evenings", description: "Send from an account in your own name. No third-party payments. I release as soon as the transfer lands, usually within minutes.",
   paymentWindowMinutes: 90, confirmations: 1, workingNow: true, experiencedOnly: false, country: "Canada", feeRate: null,
+  side: "sell", methods: [],
   instructions: methods.map((method, i) => ({ id: `${id}-${i}`, version: "1", methodId: String(125 + i), method, kind: "Bank wire" })), trader, ...more,
 });
+/** People buying: they pay under the market, by a kind of payment (no instructions of their own). */
+const hodlBuyer = (id: string, trader: HodlTrader, premiumPercent: number, min: number, max: number, methods: string[]): HodlOffer =>
+  hodlOffer(id, trader, premiumPercent, min, max, [], { side: "buy", methods: methods.map((name) => ({ id: name === "Interac e-Transfer" ? "125" : "126", name, kind: "Online payment system" })), title: "Buying daily", description: "I pay by e-Transfer within the hour. Release once it lands, please." });
+const HODL_BUYERS: HodlOffer[] = [
+  hodlBuyer("mockS1", hodlTrader("maple_stack", 1, 87, { verified: true, averagePaymentMinutes: 14 }), -1.2, 100, 2500, ["Interac e-Transfer"]),
+  hodlBuyer("mockS2", hodlTrader("yyc_hodler", 1, 12), -2.0, 200, 1000, ["Interac e-Transfer"]),
+  hodlBuyer("mockS3", hodlTrader("prairiecoin", 0.96, 431, { verified: true }), -3.5, 500, 20000, ["Interac e-Transfer", "Wise"]),
+  hodlBuyer("mockS4", hodlTrader("satsquatch", 0.94, 39, { online: "recently_online" }), -4.0, 2000, 100000, ["Wise"]),
+];
+/** One that isn't in any list: only its link finds it. */
+const HODL_UNLISTED = hodlOffer("fMME76tlxVrnMSTZ", hodlTrader("northpine", 1, 431, { verified: true }), 5.5, 400, 3000, ["Interac e-Transfer"]);
+const HODL_MY_INSTRUCTIONS = [
+  { id: "213", version: "8tf9y0", methodId: "125", name: "My e-Transfer", details: "Send to ben@example.ca. Auto-deposit is on: no question needed." },
+  { id: "214", version: "8upiao", methodId: "125", name: "Business e-Transfer", details: "Send to pay@example.ca." },
+];
 const HODL_OFFERS: HodlOffer[] = [
   hodlOffer("mockA1", hodlTrader("northern_stack", 0.99, 412, { verified: true, averageReleaseMinutes: 6 }), 1.8, 100, 3000, ["Interac e-Transfer"]),
   hodlOffer("mockB2", hodlTrader("prairie_sats", 1, 96, { online: "recently_online" }), 2.4, 50, 1500, ["Interac e-Transfer", "Wise"]),
   hodlOffer("mockC3", hodlTrader("maple_hodl", 0.97, 1280, { verified: true, blockedBy: 3 }), 2.9, 200, 10000, ["Interac e-Transfer", "Bank wire", "Cash deposit"]),
   hodlOffer("mockD4", hodlTrader("quiet_miner", null, 0, { online: "offline", averageReleaseMinutes: null }), 3.5, 20, 400, ["Wise"], { title: null, description: null }),
 ];
-type MockTrade = { trade: HodlTrade; at: number; paidAt: number | null };
+type MockTrade = { trade: HodlTrade; at: number; paidAt: number | null; lockedAt?: number | null };
 const hodlTrades: MockTrade[] = [];
 /** Moves a trade along with the clock: escrow opens, coins lock, and after "I've paid" the seller releases. */
 function hodlTick(m: MockTrade): HodlTrade {
   const t = m.trade;
   const age = (Date.now() - m.at) / 1000;
+  if (t.role === "seller") {
+    // Selling: the escrow opens, the seller locks (the pretend lock is `hodlLock`), the buyer pays, the seller releases.
+    if (t.status === "pending" && age > 4) {
+      t.escrow = { ...t.escrow, address: "3MockEscrow1111111111111111111111", witnessScript: "52", index: 66, youConfirmed: true, counterpartyConfirmed: true };
+      t.escrowOk = true;
+      t.keyOurs = true;
+      t.status = "depositing";
+    }
+    if (t.status === "depositing" && m.lockedAt && Date.now() - m.lockedAt > 5000) {
+      t.escrow = { ...t.escrow, confirmations: 1, depositedSat: t.volumeSat, depositTxid: "mock" };
+      t.status = "in_progress";
+      t.depositSecondsLeft = null;
+      t.paymentSecondsLeft = 90 * 60;
+    }
+    if (t.status === "in_progress" && m.lockedAt && Date.now() - m.lockedAt > 12_000) {
+      t.status = "paid";
+      t.canBeCanceled = false;
+    }
+    return { ...t, escrow: { ...t.escrow } };
+  }
   if (t.status === "pending" && age > 4) {
     t.escrow = { ...t.escrow, address: "bc1qmockescrow0000000000000000000000000000000000000000000000q", witnessScript: "52", youConfirmed: true, counterpartyConfirmed: true };
     t.escrowOk = true;
@@ -2395,13 +2431,65 @@ export const mockApi: WalletApi = {
   async hodlOffers(search) {
     await sleep(350);
     if (search.currency !== "CAD") return [];
-    return HODL_OFFERS.filter((o) => search.amount === null || (search.amount >= o.min && search.amount <= o.max));
+    return (search.side === "buy" ? HODL_BUYERS : HODL_OFFERS).filter((o) => search.amount === null || (search.amount >= o.min && search.amount <= o.max));
   },
   async hodlOffer(id) {
     await sleep(200);
-    const o = HODL_OFFERS.find((x) => x.id === id);
-    if (!o) throw new Error("That offer is gone");
+    const o = [...HODL_OFFERS, ...HODL_BUYERS, HODL_UNLISTED].find((x) => x.id === id);
+    if (!o) throw new Error("Hodl Hodl has no offer by that link. It may have been taken down");
     return o;
+  },
+  async hodlMyInstructions() {
+    await sleep(250);
+    if (!hodl.connected) throw new Error("Connect Hodl Hodl first");
+    return structuredClone(HODL_MY_INSTRUCTIONS);
+  },
+  async hodlSellStart(offerId, instructionId, valueCents) {
+    await sleep(600);
+    if (!hodl.connected) throw new Error("Connect Hodl Hodl first");
+    const o = HODL_BUYERS.find((x) => x.id === offerId);
+    if (!o) throw new Error("That offer is gone");
+    const mine = HODL_MY_INSTRUCTIONS.find((i) => i.id === instructionId);
+    if (!mine) throw new Error("Those payment details aren't in your Hodl Hodl account any more. Pick again");
+    const value = valueCents / 100;
+    const volumeSat = Math.floor((value / o.price) * 100_000_000);
+    const trade: HodlTrade = {
+      id: `mock${hodlTrades.length + 1}`, role: "seller", status: "pending", canceledStatus: null, disputeStatus: null, signerMode: "server_seed", pendingRelease: null, canBeCanceled: true,
+      value: value.toFixed(2), currency: o.currency, price: o.price, volumeSat, toBuyerSat: Math.floor(volumeSat * 0.995) - 412, exchangeFeeSat: Math.floor(volumeSat * 0.005), networkFeeSat: 412,
+      releaseAddress: null, confirmationsNeeded: o.confirmations, paymentWindowMinutes: o.paymentWindowMinutes,
+      paymentSecondsLeft: null, depositSecondsLeft: 3600, paymentMethod: o.methods.find((x) => x.id === mine.methodId)?.name ?? null,
+      paymentDetails: mine.details, createdAt: new Date().toISOString(), counterparty: o.trader,
+      escrow: { address: null, witnessScript: null, index: null, youConfirmed: false, counterpartyConfirmed: false, confirmations: 0, depositedSat: 0, releasedSat: 0, depositTxid: null, releaseTxid: null },
+      escrowOk: null, escrowNote: null, addressOurs: null, account: null, keyOurs: null,
+    };
+    const m: MockTrade = { trade, at: Date.now(), paidAt: null, lockedAt: null };
+    hodlTrades.unshift(m);
+    return hodlTick(m);
+  },
+  async hodlLock(id) {
+    await sleep(300);
+    const m = hodlFind(id);
+    const t = hodlTick(m);
+    if (t.role !== "seller" || t.status !== "depositing" || !t.escrow.address) throw new Error("This trade isn't waiting for your coins. Don't send any");
+    // The preview has no chain: asking how to lock stands in for the deposit being seen.
+    m.lockedAt = Date.now();
+    const btc = (t.volumeSat / 1e8).toFixed(8);
+    return { address: t.escrow.address, sats: t.volumeSat, request: `bitcoin:${t.escrow.address}?amount=${btc}` };
+  },
+  async hodlPayout(id) {
+    await sleep(400);
+    const t = hodlTick(hodlFind(id));
+    if (t.role !== "seller" || t.status !== "paid") throw new Error("This trade isn't waiting for your signature");
+    const sats = t.toBuyerSat ?? t.volumeSat;
+    return { kind: "release", address: "bc1q7k2mockbuyer000000000000000000000m4zd", sats, otherSat: t.exchangeFeeSat ?? 0, feeSat: 412, totalSat: t.volumeSat };
+  },
+  async hodlSignPayout(id, paymentPassword) {
+    await sleep(900);
+    const m = hodlFind(id);
+    if (paymentPassword !== "correct horse") throw new Error("That isn't your Hodl Hodl payment password");
+    m.trade.status = "completed";
+    m.trade.escrow = { ...m.trade.escrow, releasedSat: m.trade.volumeSat, releaseTxid: "mock" };
+    return hodlTick(m);
   },
   async hodlStart(offerId, instructionId, valueCents) {
     await sleep(600);
@@ -2416,8 +2504,8 @@ export const mockApi: WalletApi = {
       releaseAddress: hodl.hasSignatureKey ? "bc1qmockfresh00000000000000000000000000q" : "bc1qmocksaved00000000000000000000000000q", confirmationsNeeded: o.confirmations, paymentWindowMinutes: o.paymentWindowMinutes,
       paymentSecondsLeft: null, depositSecondsLeft: 3600, paymentMethod: o.instructions.find((i) => i.id === instructionId)?.method ?? null,
       paymentDetails: "Send to pay@northernstack.example\nSecurity answer: orange\nNo memo, please.", createdAt: new Date().toISOString(), counterparty: o.trader,
-      escrow: { address: null, witnessScript: null, youConfirmed: false, counterpartyConfirmed: false, confirmations: 0, depositedSat: 0, releasedSat: 0, depositTxid: null, releaseTxid: null },
-      escrowOk: null, escrowNote: null, addressOurs: hodl.hasSignatureKey ? true : null, account: hodl.hasSignatureKey ? hodl.account : null,
+      escrow: { address: null, witnessScript: null, index: null, youConfirmed: false, counterpartyConfirmed: false, confirmations: 0, depositedSat: 0, releasedSat: 0, depositTxid: null, releaseTxid: null },
+      escrowOk: null, escrowNote: null, addressOurs: hodl.hasSignatureKey ? true : null, account: hodl.hasSignatureKey ? hodl.account : null, keyOurs: null,
     };
     const m = { trade, at: Date.now(), paidAt: null };
     hodlTrades.unshift(m);

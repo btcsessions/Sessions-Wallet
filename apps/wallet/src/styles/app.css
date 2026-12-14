@@ -6768,6 +6768,161 @@ button.acct-alert.tappable > svg:last-child {
   font-weight: 700;
   color: var(--accent-ink);
 }
+/* Hodl Hodl, 0.1.91: Buy or Sell, an offer from a link, and the seller's side. */
+.hh-sides {
+  margin-bottom: 12px;
+}
+
+.hh-sides button {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.hh-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  margin: 0 0 14px;
+  padding: 6px 8px 6px 14px;
+  background: var(--card-2);
+  border: var(--tile-border, 1px solid var(--separator));
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--label-2);
+}
+
+.hh-link > svg {
+  flex: none;
+  color: var(--electro-ink, var(--accent-ink));
+}
+
+.hh-link .btn.small {
+  flex: none;
+  gap: 6px;
+}
+
+.hh-link-type {
+  margin-top: -6px;
+}
+
+.hh-link-type input {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--label);
+}
+
+.hh-link-type:focus-within {
+  border-color: var(--accent);
+}
+
+.hh-link-error {
+  margin: -6px 4px 14px;
+  font-size: 13px;
+  color: var(--red);
+}
+
+.hh-linked {
+  margin-bottom: 18px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.hh-says {
+  font-weight: 400;
+  color: var(--label-2);
+}
+
+.hh-list-head .text-button {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.hh-mine-text {
+  color: var(--label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hh-told {
+  display: block;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--label-2);
+}
+
+.hh-payout {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+}
+
+.hh-payout .group {
+  margin-bottom: 0;
+}
+
+.hh-payout-ask {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 6px 0 16px;
+  text-align: center;
+}
+
+.hh-payout-amount {
+  font-family: var(--font-number);
+  font-size: 40px;
+  line-height: 1;
+}
+
+.hh-payout-check {
+  margin: 0 0 12px;
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+
+.hh-payout-ask .hh-payout-check {
+  margin: 0;
+}
+
+.hh-addr {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+input.hh-password {
+  width: 100%;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 16px;
+  border: 0;
+  outline: none;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--label);
+  box-shadow: inset 0 0 0 1px var(--separator-strong, var(--separator));
+  font-size: 18px;
+  letter-spacing: 0.08em;
+}
+
+input.hh-password:focus {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+input.hh-password[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--red);
+}
+
+.hh-password-note {
+  margin: 8px 4px 14px;
+}
+
+.hh-payout .hh-link-error {
+  margin: 8px 4px 14px;
+}
+
 .hh-danger {
   margin: 14px 0 0;
   padding: 12px 14px;

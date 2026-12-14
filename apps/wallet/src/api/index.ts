@@ -71,6 +71,9 @@ import type {
   BitcoinWellView,
   HodlMessage,
   HodlOffer,
+  HodlMyInstruction,
+  HodlLock,
+  HodlPayout,
   HodlTrade,
   HodlView,
   PhoneApp,
@@ -574,7 +577,7 @@ export interface WalletApi {
   /** Which on-chain account bought coins go to, and the currency last looked at. */
   hodlSetPrefs(account: string | null, currency: string | null): Promise<HodlView>;
   /** Offers to sell bitcoin for a currency, cheapest first. Needs no key; kept a minute. */
-  hodlOffers(search: { currency: string; amount: number | null }): Promise<HodlOffer[]>;
+  hodlOffers(search: { currency: string; amount: number | null; side?: "sell" | "buy" }): Promise<HodlOffer[]>;
   hodlOffer(id: string): Promise<HodlOffer>;
   /** Start a trade as the buyer. `valueCents`: the money in hundredths. */
   hodlStart(offerId: string, instructionId: string, valueCents: number): Promise<HodlTrade>;
@@ -584,6 +587,16 @@ export interface WalletApi {
   /** "I've paid": refused unless the coins are locked in a checked escrow. */
   hodlPaid(id: string): Promise<HodlTrade>;
   hodlCancel(id: string): Promise<HodlTrade>;
+  /** The user's own saved payment details on Hodl Hodl (for selling). */
+  hodlMyInstructions(): Promise<HodlMyInstruction[]>;
+  /** Start a trade as the seller, to a buyer's offer, to be paid by one of the user's own payment details. */
+  hodlSellStart(offerId: string, instructionId: string, valueCents: number): Promise<HodlTrade>;
+  /** What to send to lock the coins, decided on a fresh answer. Refused unless the escrow checks out and holds the user's own key. */
+  hodlLock(id: string): Promise<HodlLock>;
+  /** The payout waiting for the user's signature, checked. */
+  hodlPayout(id: string): Promise<HodlPayout>;
+  /** Sign the payout shown (its address and amount) with the Hodl Hodl payment password, which is used once and never kept. */
+  hodlSignPayout(id: string, paymentPassword: string, address: string, sats: number): Promise<HodlTrade>;
   /** A trade's chat. Reading only: Hodl Hodl's API can't send. */
   hodlChat(id: string): Promise<HodlMessage[]>;
   /** Open one of Hodl Hodl's own pages in the browser. */

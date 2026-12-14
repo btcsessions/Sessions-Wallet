@@ -321,5 +321,10 @@ export const tauriApi: WalletApi = {
   hodlPaid: (id) => invoke("hodlhodl_paid", { id }),
   hodlCancel: (id) => invoke("hodlhodl_cancel", { id }),
   hodlChat: (id) => invoke("hodlhodl_chat", { id }),
+  hodlMyInstructions: () => invoke("hodlhodl_my_instructions"),
+  hodlSellStart: (offerId, instructionId, valueCents) => invoke("hodlhodl_sell_start", { offerId, instructionId, valueCents }),
+  hodlLock: (id) => invoke("hodlhodl_lock", { id }),
+  hodlPayout: (id) => invoke("hodlhodl_payout", { id }),
+  hodlSignPayout: (id, paymentPassword, address, sats) => invoke("hodlhodl_sign_payout", { id, paymentPassword, address, sats }),
   hodlOpen: (url) => invoke("hodlhodl_open", { url }),
 };

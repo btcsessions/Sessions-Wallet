@@ -1205,9 +1205,46 @@ export interface HodlInstruction {
   kind: string;
 }
 
-/** An offer to sell bitcoin. */
+/** A kind of payment a buyer pays by (on a buyer's offer). */
+export interface HodlMethod {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+/** One of the user's own saved payment details on Hodl Hodl: what a buyer is shown to pay them by. */
+export interface HodlMyInstruction {
+  id: string;
+  version: string;
+  methodId: string;
+  name: string;
+  details: string;
+}
+
+/** What a seller sends to lock the coins: the escrow's address and how much is still due. */
+export interface HodlLock {
+  address: string;
+  sats: number;
+  /** `bitcoin:<address>?amount=<btc>`, for the pay sheet. */
+  request: string;
+}
+
+/** A payout out of the escrow, checked, as shown before the payment password is asked for. */
+export interface HodlPayout {
+  /** To the buyer, or back to the seller. */
+  kind: "release" | "refund";
+  address: string;
+  sats: number;
+  /** Hodl Hodl's fee, and the miners'. */
+  otherSat: number;
+  feeSat: number;
+  totalSat: number;
+}
+
+/** An offer: someone selling bitcoin (`side` "sell": you can buy) or buying it (`side` "buy": you can sell to them). */
 export interface HodlOffer {
   id: string;
+  side: "sell" | "buy";
   version: string;
   currency: string;
   /** The currency's price for one bitcoin. */
@@ -1227,7 +1264,10 @@ export interface HodlOffer {
   country: string | null;
   /** Hodl Hodl's fee for this user, as a share; only on one offer read while connected. */
   feeRate: number | null;
+  /** A seller's ways to be paid (sell offers). */
   instructions: HodlInstruction[];
+  /** The kinds of payment a buyer pays by (buy offers). */
+  methods: HodlMethod[];
   trader: HodlTrader;
 }
 
@@ -1264,6 +1304,7 @@ export interface HodlTrade {
   escrow: {
     address: string | null;
     witnessScript: string | null;
+    index: number | null;
     youConfirmed: boolean;
     counterpartyConfirmed: boolean;
     confirmations: number;
@@ -1279,6 +1320,8 @@ export interface HodlTrade {
   addressOurs: boolean | null;
   /** The account that address belongs to. */
   account: string | null;
+  /** true: one of the escrow's three keys is this account's own. false: none is. null: can't tell yet. A seller only locks coins on true. */
+  keyOurs: boolean | null;
 }
 
 export interface HodlMessage {

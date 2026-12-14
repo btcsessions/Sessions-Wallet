@@ -466,8 +466,8 @@ mod tests {
                 bitcoin::TxOut { value: Amount::from_sat(exchange_fee), script_pubkey: to_hodl.script_pubkey() },
             ],
         };
-        for n in 0..inputs.len() {
-            let message = sighash(&tx, n, &script, inputs[n]).unwrap();
+        for (n, sats) in inputs.iter().enumerate() {
+            let message = sighash(&tx, n, &script, *sats).unwrap();
             let mut theirs = secp.sign_ecdsa(&message, &hodl).serialize_der().to_vec();
             theirs.push(1);
             let mut witness = Witness::new();
