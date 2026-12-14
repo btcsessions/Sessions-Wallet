@@ -58,7 +58,15 @@ pub struct PosItem {
     pub name: String,
     /// In cents (the currency's smallest unit).
     pub price: u64,
+    /// One of [`COLORS`], or none: the till then tints it by its place.
+    /// Left out of the saved form when unset, so an item without one reads
+    /// and writes exactly as it did before colours (0.1.91).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
+
+/// The colours an item can be given.
+pub const COLORS: [&str; 6] = ["orange", "amber", "blue", "green", "violet", "grey"];
 
 /// One way to pay: whether it's offered, and the account it goes to
 /// (`None`: Spending for Lightning; nothing chosen yet for on-chain).
@@ -124,6 +132,14 @@ impl PosSettings {
             item.name = name;
             if item.price == 0 || item.price > MAX_PRICE {
                 return Err(Error::Invalid(format!("“{}” needs a price", item.name)));
+            }
+            if let Some(color) = &item.color {
+                if !COLORS.contains(&color.as_str()) {
+                    return Err(Error::Invalid(format!(
+                        "“{}” has a colour the till doesn't know",
+                        item.name
+                    )));
+                }
             }
         }
         let find = |id: &AccountId| {
@@ -194,6 +210,43 @@ mod tests {
             id: id.into(),
             name: name.into(),
             price,
+            color: None,
+        }
+    }
+
+    /// An item saved before colours reads as it did and writes back the
+    /// same bytes; a coloured one keeps its colour; only the six are taken.
+    #[test]
+    fn item_colours_are_optional_and_checked() {
+        let old = serde_json::json!({ "id": "coffee", "name": "Coffee", "price": 450 });
+        let read: PosItem = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(read, item("coffee", "Coffee", 450));
+        assert_eq!(serde_json::to_value(&read).unwrap(), old);
+
+        let green = PosItem {
+            color: Some("green".into()),
+            ..item("tea", "Tea", 300)
+        };
+        let v = serde_json::to_value(&green).unwrap();
+        assert_eq!(v["color"], "green");
+        assert_eq!(serde_json::from_value::<PosItem>(v).unwrap(), green);
+        // `null` (what the screen sends for "no colour") is none.
+        let null = serde_json::json!({ "id": "tea", "name": "Tea", "price": 300, "color": null });
+        assert_eq!(serde_json::from_value::<PosItem>(null).unwrap().color, None);
+
+        let config = Config::new(sessions_core::Network::Bitcoin);
+        let with = |c: &str| PosSettings {
+            items: vec![PosItem {
+                color: Some(c.into()),
+                ..item("tea", "Tea", 300)
+            }],
+            ..PosSettings::default()
+        };
+        for c in COLORS {
+            assert!(with(c).checked(&config, &[]).is_ok(), "{c}");
+        }
+        for c in ["", "Green", "pink", "#ff0000", "url(x)"] {
+            assert!(with(c).checked(&config, &[]).is_err(), "{c:?}");
         }
     }
 

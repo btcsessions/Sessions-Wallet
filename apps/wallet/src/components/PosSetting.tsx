@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { PosItem } from "../api/types";
-import { ItemFields, MAX_ITEMS, removeItem, useItemForm } from "../pos/ItemEditor";
-import { lightningTargets, money, onchainTargets, POS_CURRENCIES, posCurrency, posRoutes, usePos } from "../state/pos";
+import { ItemDialog, MAX_ITEMS } from "../pos/ItemEditor";
+import { itemTint, lightningTargets, money, monogram, onchainTargets, POS_CURRENCIES, posCurrency, posRoutes, usePos } from "../state/pos";
 import { useWallet } from "../state/store";
 import { AccountPicker } from "./Dropdown";
 import { Icon, type IconName } from "./Icon";
@@ -145,61 +145,30 @@ export function PosSetting({ page, go }: { page: PosPage; go: (p: PosPage) => vo
 }
 
 function Items({ items, currency }: { items: PosItem[]; currency: string }) {
-  /** The item open in the form: one of the list's, or `"new"`. */
+  /** The item open in the editor (the same sheet the till uses): one of the list's, or `"new"`. */
   const [edit, setEdit] = useState<PosItem | "new" | null>(null);
   return (
     <>
       <div className="group">
-        {items.map((i) =>
-          edit !== "new" && edit?.id === i.id ? (
-            <ItemForm key={i.id} item={i} currency={currency} onDone={() => setEdit(null)} />
-          ) : (
-            <div className="cell" key={i.id}>
-              <button className="grow gift-lines pos-item-row" onClick={() => setEdit(i)}>
-                <span className="row-title">{i.name}</span>
-                <span className="row-sub num">{money(i.price, currency)}</span>
-              </button>
-              <button className="icon-button" aria-label={`Remove ${i.name}`} onClick={() => void removeItem(i.id)}>
-                <Icon name="trash" size={18} />
-              </button>
-            </div>
-          ),
-        )}
-        {edit === "new" ? (
-          <ItemForm item={null} currency={currency} onDone={() => setEdit(null)} />
-        ) : (
-          <button className="cell" disabled={items.length >= MAX_ITEMS} onClick={() => setEdit("new")}>
-            <Icon name="plus" size={16} />
-            <span className="grow">Add an item</span>
+        {items.map((i, n) => (
+          <button className="cell" key={i.id} onClick={() => setEdit(i)}>
+            <span className="pos-mono small" style={{ "--tint": itemTint(i.color, n) } as React.CSSProperties} aria-hidden>
+              {monogram(i.name)}
+            </span>
+            <span className="grow gift-lines pos-item-row">
+              <span className="row-title">{i.name}</span>
+              <span className="row-sub num">{money(i.price, currency)}</span>
+            </span>
+            <Icon name="chevron" size={16} />
           </button>
-        )}
+        ))}
+        <button className="cell" disabled={items.length >= MAX_ITEMS} onClick={() => setEdit("new")}>
+          <Icon name="plus" size={16} />
+          <span className="grow">Add an item</span>
+        </button>
       </div>
       <p className="group-note">Items you sell often. Anything else can be typed on the keypad. You can also add and change them from the till.</p>
+      {edit && <ItemDialog item={edit === "new" ? null : edit} currency={currency} onClose={() => setEdit(null)} />}
     </>
-  );
-}
-
-function ItemForm({ item, currency, onDone }: { item: PosItem | null; currency: string; onDone: () => void }) {
-  const form = useItemForm(item, currency);
-  const done = async () => {
-    if (await form.submit()) onDone();
-  };
-  return (
-    <div className="pos-item-form">
-      <ItemFields form={form} currency={currency} onEnter={() => void done()} />
-      {form.error && (
-        <p className="field-error" role="alert" style={{ margin: "0 16px 10px" }}>
-          <Icon name="warn" size={14} /> {form.error}
-        </p>
-      )}
-      <div className="pos-form-actions">
-        <button className="btn small" onClick={onDone}>
-          Cancel
-        </button>
-        <button className="btn small primary" disabled={form.busy} onClick={() => void done()}>
-          {item ? "Save" : "Add"}
-        </button>
-      </div>
-    </div>
   );
 }

@@ -6,7 +6,7 @@ import { SuccessCheck } from "../components/SuccessCheck";
 import { QR } from "../components/ui";
 import { errorText, formatSats } from "../format";
 import { ItemDialog, MAX_ITEMS } from "./ItemEditor";
-import { currencyDigits, money, posCurrency, posRoutes, usePos } from "../state/pos";
+import { colorHex, currencyDigits, itemTint, money, monogram, posCurrency, posRoutes, usePos } from "../state/pos";
 import { useWallet } from "../state/store";
 import { LeaveTill } from "./LeaveTill";
 
@@ -14,23 +14,25 @@ import { LeaveTill } from "./LeaveTill";
  * The till: ring up items (or type an amount), check the order, show one QR
  * code, and see it paid. Nothing here shows a balance or opens the wallet;
  * leaving asks for the passcode or a fingerprint (`LeaveTill`).
+ *
+ * Items and Keypad share one bar at the bottom: the order on the left (it
+ * slides up as a sheet over whichever of the two is showing) and Charge on
+ * the right.
  */
 
 /** How long a price in bitcoin holds before it's worked out again. */
 const HOLD_SECS = 10 * 60;
 
-type Line = { id: string; name: string; price: number; qty: number; custom?: boolean };
-type View = "sell" | "order" | "checkout" | "paid";
+type Line = { id: string; name: string; price: number; qty: number; custom?: boolean; tint: string };
+type View = "sell" | "checkout" | "paid";
 export type Paid = { via: "lightning" | "onchain"; account: AccountInfo; sats: number; expected: number; total: number; confirmed: boolean };
+/** An amount on the keypad that isn't on the order yet. */
+type Typed = { minor: number; note: string };
 
-/** "CO" for Coffee, "SL" for Sourdough loaf. */
-function monogram(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  const s = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2);
-  return s.toUpperCase();
-}
+const NOTHING_TYPED: Typed = { minor: 0, note: "" };
+const CUSTOM_TINT = "var(--label-2)";
 
-const TINTS = ["var(--accent)", "var(--rail-hardware)", "var(--rail-spark)", "var(--rail-ecash)", "var(--electro, var(--rail-hardware))", "var(--rail-watch)"];
+const itemsText = (n: number) => (n === 1 ? "1 item" : `${n} items`);
 
 /** What a sale is labelled in Activity: "Sale $25.00: 2 Coffee, Sourdough loaf". */
 function saleLabel(lines: Line[], totalText: string): string {
@@ -56,95 +58,140 @@ export function PointOfSale() {
   const [custom, setCustom] = useState<Line[]>([]);
   const [paid, setPaid] = useState<Paid | null>(null);
   const [leaving, setLeaving] = useState(false);
+  /** The order sheet is up (over Items or Keypad, whichever was showing). */
+  const [orderOpen, setOrderOpen] = useState(false);
+  /** What's on the keypad and not yet on the order. */
+  const [typed, setTyped] = useState<Typed>(NOTHING_TYPED);
+  /** Goes up each time the keypad should start afresh. */
+  const [padReset, setPadReset] = useState(0);
   /** The item being added (`"new"`) or changed, from the till itself. */
   const [editing, setEditing] = useState<PosItem | "new" | null>(null);
 
   // Items removed in settings drop out of the order.
   const lines: Line[] = useMemo(
-    () => [...items.filter((i) => qty[i.id]).map((i) => ({ id: i.id, name: i.name, price: i.price, qty: qty[i.id] })), ...custom],
+    () => [
+      ...items
+        .map((i, n) => ({ id: i.id, name: i.name, price: i.price, qty: qty[i.id] ?? 0, tint: itemTint(i.color, n) }))
+        .filter((l) => l.qty > 0),
+      ...custom,
+    ],
     [items, qty, custom],
   );
   const total = lines.reduce((n, l) => n + l.price * l.qty, 0);
   const count = lines.reduce((n, l) => n + l.qty, 0);
   const fmt = (minor: number) => money(minor, currency);
+  // Only the keypad's own amount counts as typed, and only while it's showing.
+  const pending = view === "sell" && tab === "keypad" ? typed.minor : 0;
 
   const add = (i: PosItem) => setQty((q) => ({ ...q, [i.id]: (q[i.id] ?? 0) + 1 }));
+  /** Puts what's typed on the order, and clears the keypad. */
+  const commitTyped = () => {
+    if (pending <= 0) return;
+    setCustom((c) => [...c, { id: `custom-${Date.now()}`, name: typed.note.trim() || "Custom amount", price: pending, qty: 1, custom: true, tint: CUSTOM_TINT }]);
+    setTyped(NOTHING_TYPED);
+    setPadReset((n) => n + 1);
+  };
   const clear = () => {
     setQty({});
     setCustom([]);
   };
   const newSale = () => {
     clear();
+    setTyped(NOTHING_TYPED);
+    setPadReset((n) => n + 1);
     setPaid(null);
+    setOrderOpen(false);
     setView("sell");
+  };
+  // An amount still typed goes on the order first, so what's charged (and
+  // what the order shows) is always the whole of it.
+  const charge = () => {
+    commitTyped();
+    setOrderOpen(false);
+    setView("checkout");
+  };
+  const viewOrder = () => {
+    commitTyped();
+    setOrderOpen(true);
   };
 
   return (
     <main className="pos" data-view={view}>
-      <header className="pos-head">
-        <span className="pos-mark" aria-hidden>
-          <Icon name="lock" size={17} stroke={2.2} />
-        </span>
-        <h1 className="pos-title">Point of sale</h1>
-        <span className="pos-currency" aria-label={`Prices in ${currency}`}>
-          {currency}
-        </span>
-        <button className="icon-button" aria-label="Leave point of sale" onClick={() => setLeaving(true)}>
-          <Icon name="close" size={20} stroke={2} />
-        </button>
-      </header>
+      {view === "checkout" ? (
+        <header className="pos-head pos-head-checkout">
+          <button className="text-button with-icon pos-back" onClick={() => (setView("sell"), setOrderOpen(true))}>
+            <Icon name="back" size={20} stroke={2.4} /> Edit order
+          </button>
+          <span className="pos-currency" aria-label={`Prices in ${currency}`}>
+            {currency}
+          </span>
+        </header>
+      ) : (
+        <header className="pos-head">
+          <span className="pos-mark" aria-hidden>
+            <Icon name="lock" size={17} stroke={2.2} />
+          </span>
+          <h1 className="pos-title">Point of sale</h1>
+          <span className="pos-currency" aria-label={`Prices in ${currency}`}>
+            {currency}
+          </span>
+          <button className="icon-button" aria-label="Leave point of sale" onClick={() => setLeaving(true)}>
+            <Icon name="close" size={20} stroke={2} />
+          </button>
+        </header>
+      )}
 
       {view === "sell" && (
-        <Sell
-          items={items}
-          qty={qty}
-          tab={tab}
-          setTab={setTab}
-          onAdd={add}
-          digits={digits}
-          currency={currency}
-          fmt={fmt}
-          count={count}
-          total={total}
-          canTake={canTake}
-          onCustom={(line, then) => {
-            setCustom((c) => [...c, line]);
-            if (then === "charge") setView("checkout");
-          }}
-          onReview={() => setView("order")}
-          onClear={clear}
-          onCharge={() => setView("checkout")}
-          onSettings={() => setLeaving(true)}
-          onNewItem={() => setEditing("new")}
-          onEditItem={setEditing}
-        />
+        <>
+          <Sell
+            items={items}
+            qty={qty}
+            tab={tab}
+            setTab={setTab}
+            onAdd={add}
+            digits={digits}
+            currency={currency}
+            fmt={fmt}
+            canTake={canTake}
+            padReset={padReset}
+            onTyped={setTyped}
+            onAddTyped={commitTyped}
+            onSettings={() => setLeaving(true)}
+            onNewItem={() => setEditing("new")}
+            onEditItem={setEditing}
+          />
+          <OrderBar count={count} total={total} pending={pending} tab={tab} fmt={fmt} canTake={canTake} onView={viewOrder} onCharge={charge} />
+        </>
       )}
       {editing && <ItemDialog item={editing === "new" ? null : editing} currency={currency} onClose={() => setEditing(null)} />}
 
-      {view === "order" && (
-        <Order
+      {view === "sell" && orderOpen && (
+        <OrderSheet
           lines={lines}
           fmt={fmt}
           total={total}
+          count={count}
           canTake={canTake}
-          onBack={() => setView("sell")}
-          onKeypad={() => (setTab("keypad"), setView("sell"))}
+          onClose={() => setOrderOpen(false)}
+          onKeypad={() => (setTab("keypad"), setOrderOpen(false))}
+          onClear={() => (clear(), setOrderOpen(false))}
           onQty={(line, n) => {
             if (line.custom) setCustom((c) => (n > 0 ? c.map((x) => (x.id === line.id ? { ...x, qty: n } : x)) : c.filter((x) => x.id !== line.id)));
             else setQty((q) => ({ ...q, [line.id]: Math.max(0, n) }));
           }}
-          onCharge={() => setView("checkout")}
+          onCharge={charge}
         />
       )}
 
       {view === "checkout" && total > 0 && (
         <Checkout
           total={total}
+          count={count}
           currency={currency}
           label={saleLabel(lines, fmt(total))}
           lightning={routes.lightning}
           onchain={routes.onchain}
-          onCancel={() => setView(lines.length > 1 || custom.length === 0 ? "order" : "sell")}
+          onCancel={() => setView("sell")}
           onPaid={(p) => {
             usePos.getState().recordSale({ at: Date.now(), total, currency, sats: p.sats, via: p.via });
             setPaid(p);
@@ -169,13 +216,10 @@ function Sell({
   digits,
   currency,
   fmt,
-  count,
-  total,
   canTake,
-  onCustom,
-  onReview,
-  onClear,
-  onCharge,
+  padReset,
+  onTyped,
+  onAddTyped,
   onSettings,
   onNewItem,
   onEditItem,
@@ -188,13 +232,10 @@ function Sell({
   digits: number;
   currency: string;
   fmt: (minor: number) => string;
-  count: number;
-  total: number;
   canTake: boolean;
-  onCustom: (line: Line, then: "order" | "charge") => void;
-  onReview: () => void;
-  onClear: () => void;
-  onCharge: () => void;
+  padReset: number;
+  onTyped: (t: Typed) => void;
+  onAddTyped: () => void;
   onSettings: () => void;
   onNewItem: () => void;
   onEditItem: (i: PosItem) => void;
@@ -245,46 +286,48 @@ function Sell({
 
       {tab === "items" ? (
         items.length ? (
-          <div className="pos-items">
-            {items.map((i, n) => {
-              const q = qty[i.id] ?? 0;
-              return (
-                <button key={i.id} className={`pos-item${q ? " in" : ""}`} style={{ "--tint": TINTS[n % TINTS.length] } as React.CSSProperties}
-                  onClick={() => tap(i)}
-                  onPointerDown={(e) => holdStart(i, e)}
-                  onPointerMove={holdMove}
-                  onPointerUp={holdEnd}
-                  onPointerLeave={holdEnd}
-                  onPointerCancel={holdEnd}
-                  onContextMenu={(e) => e.preventDefault()}
-                  aria-label={`Add ${i.name}, ${fmt(i.price)}${q ? `. ${q} in the order` : ""}`}>
-                  <span className="pos-mono" aria-hidden>
-                    {monogram(i.name)}
-                  </span>
-                  <span className="pos-item-text">
-                    <span className="pos-item-name">{i.name}</span>
-                    <span className="pos-item-price num">{fmt(i.price)}</span>
-                  </span>
-                  {q > 0 && (
-                    <span className="pos-qty num" aria-hidden>
-                      {q}
+          <>
+            <div className="pos-items">
+              {items.map((i, n) => {
+                const q = qty[i.id] ?? 0;
+                return (
+                  <button
+                    key={i.id}
+                    className={`pos-item${q ? " in" : ""}${colorHex(i.color) ? " tinted" : ""}`}
+                    style={{ "--tint": itemTint(i.color, n) } as React.CSSProperties}
+                    onClick={() => tap(i)}
+                    onPointerDown={(e) => holdStart(i, e)}
+                    onPointerMove={holdMove}
+                    onPointerUp={holdEnd}
+                    onPointerLeave={holdEnd}
+                    onPointerCancel={holdEnd}
+                    onContextMenu={(e) => e.preventDefault()}
+                    aria-label={`Add ${i.name}, ${fmt(i.price)}${q ? `. ${q} in the order` : ""}`}
+                  >
+                    <span className="pos-mono" aria-hidden>
+                      {monogram(i.name)}
                     </span>
-                  )}
+                    <span className="pos-item-text">
+                      <span className="pos-item-name">{i.name}</span>
+                      <span className="pos-item-price num">{fmt(i.price)}</span>
+                    </span>
+                    {q > 0 && (
+                      <span className="pos-qty num" aria-hidden>
+                        {q}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {items.length < MAX_ITEMS && (
+                <button className="pos-item pos-item-add" onClick={onNewItem}>
+                  <Icon name="plus" size={22} stroke={2.2} />
+                  Add item
                 </button>
-              );
-            })}
-            {items.length < MAX_ITEMS && (
-              <button className="pos-item pos-item-add" onClick={onNewItem}>
-                <span className="pos-mono" aria-hidden>
-                  <Icon name="plus" size={18} />
-                </span>
-                <span className="pos-item-text">
-                  <span className="pos-item-name">Add item</span>
-                  <span className="pos-item-price">Hold one to change it</span>
-                </span>
-              </button>
-            )}
-          </div>
+              )}
+            </div>
+            <p className="pos-hold-hint">Hold an item to change it</p>
+          </>
         ) : (
           <div className="pos-empty">
             <p>No items yet. Add what you sell often, or use the keypad for anything.</p>
@@ -297,26 +340,7 @@ function Sell({
           </div>
         )
       ) : (
-        <AmountPad digits={digits} currency={currency} fmt={fmt} count={count} total={total} canTake={canTake} onAdd={onCustom} />
-      )}
-
-      {tab === "items" && (
-        <div className="pos-foot">
-          {count > 0 && (
-            <div className="pos-summary">
-              <button className="pos-summary-main" onClick={onReview}>
-                <span className="row-title">{count === 1 ? "1 item" : `${count} items`}</span>
-                <span className="row-sub">Tap to review</span>
-              </button>
-              <button className="text-button" onClick={onClear}>
-                Clear
-              </button>
-            </div>
-          )}
-          <button className="btn primary block pos-charge" disabled={!total || !canTake} onClick={onCharge}>
-            {total ? `Charge ${fmt(total)}` : "Charge"}
-          </button>
-        </div>
+        <AmountPad digits={digits} currency={currency} fmt={fmt} reset={padReset} onTyped={onTyped} onAdd={onAddTyped} />
       )}
     </>
   );
@@ -327,23 +351,24 @@ function Sell({
  * under the number is a button: the till's currency, sats, then BTC. An
  * amount keyed in sats or BTC goes on the order at today's price in the
  * till's currency, so the order and the day's takings stay in one currency.
+ *
+ * What's typed is told to the till as it changes: Charge (in the bar below)
+ * takes it along, and "Add … to order" puts it on the order to type another.
  */
 function AmountPad({
   digits,
   currency,
   fmt,
-  count,
-  total,
-  canTake,
+  reset,
+  onTyped,
   onAdd,
 }: {
   digits: number;
   currency: string;
   fmt: (minor: number) => string;
-  count: number;
-  total: number;
-  canTake: boolean;
-  onAdd: (line: Line, then: "order" | "charge") => void;
+  reset: number;
+  onTyped: (t: Typed) => void;
+  onAdd: () => void;
 }) {
   // What was keyed: the currency's smallest unit, or sats.
   const [keyed, setKeyed] = useState(0);
@@ -355,6 +380,21 @@ function AmountPad({
   const press = (d: string) => setKeyed((m) => Math.min(MAX, m * (d === "00" ? 100 : 10) + (d === "00" ? 0 : Number(d))));
   // In the till's currency, whatever it was keyed in.
   const minor = unit === "fiat" ? keyed : price ? Math.round((keyed / 1e8) * price * 10 ** digits) : 0;
+
+  useEffect(() => {
+    onTyped({ minor, note });
+  }, [minor, note]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Leaving the keypad leaves nothing typed behind.
+  useEffect(() => () => onTyped(NOTHING_TYPED), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The till took what was typed (added or charged): start afresh, same unit.
+  const seen = useRef(reset);
+  useEffect(() => {
+    if (seen.current === reset) return;
+    seen.current = reset;
+    setKeyed(0);
+    setNote("");
+  }, [reset]);
+
   const cycle = async () => {
     const next = unit === "fiat" ? "sats" : unit === "sats" ? "btc" : "fiat";
     if (next !== "fiat" && !price) {
@@ -370,12 +410,6 @@ function AmountPad({
     if (next === "fiat" || unit === "fiat") setKeyed(0);
     setUnit(next);
   };
-  const line = (): Line => ({ id: `custom-${Date.now()}`, name: note.trim() || "Custom amount", price: minor, qty: 1, custom: true });
-  const done = (then: "order" | "charge") => {
-    onAdd(line(), then);
-    setKeyed(0);
-    setNote("");
-  };
   const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", digits || unit !== "fiat" ? "00" : "", "0"];
   const big = unit === "fiat" ? fmt(keyed) : unit === "sats" ? formatSats(keyed) : (keyed / 1e8).toFixed(8);
   return (
@@ -389,14 +423,12 @@ function AmountPad({
           <Icon name="swap" size={14} stroke={2.2} />
         </button>
         {unit !== "fiat" && <div className="row-sub num">{keyed ? `${fmt(minor)} at today's rate` : `Goes on the order in ${currency}`}</div>}
-        {count > 0 && <div className="row-sub">Order so far: {count === 1 ? "1 item" : `${count} items`} · {fmt(total)}</div>}
       </div>
-      <div className="group pos-note">
-        <label className="cell">
-          <span className="visually-hidden">What it's for</span>
-          <input className="grow" value={note} maxLength={40} placeholder="What's it for? (optional)" onChange={(e) => setNote(e.target.value)} />
-        </label>
-      </div>
+      <label className="pos-note">
+        <Icon name="tag" size={18} />
+        <span className="visually-hidden">What it's for</span>
+        <input value={note} maxLength={40} placeholder="What's it for? (optional)" onChange={(e) => setNote(e.target.value)} />
+      </label>
       <div className="pos-keys">
         {keys.map((k, i) =>
           k ? (
@@ -411,77 +443,159 @@ function AmountPad({
           <Icon name="back" size={22} />
         </button>
       </div>
-      <div className="pos-foot pos-pair">
-        <button className="btn" disabled={!minor} onClick={() => done("order")}>
-          Add to order
-        </button>
-        <button className="btn primary" disabled={!minor || !canTake} onClick={() => done("charge")}>
-          Charge {fmt(total + minor)}
-        </button>
-      </div>
+      <button className="btn block pos-outline pos-add-typed" disabled={!minor} onClick={onAdd}>
+        <Icon name="plus" size={18} stroke={2.2} />
+        {minor ? `Add ${fmt(minor)} to order` : "Add to order"}
+      </button>
     </>
   );
 }
 
-function Order({
+/**
+ * The bar under Items and Keypad: the order on the left, Charge on the
+ * right. It's always there, so nothing jumps when the first item goes on.
+ */
+function OrderBar({
+  count,
+  total,
+  pending,
+  tab,
+  fmt,
+  canTake,
+  onView,
+  onCharge,
+}: {
+  count: number;
+  total: number;
+  /** Typed on the keypad, not on the order yet. */
+  pending: number;
+  tab: "items" | "keypad";
+  fmt: (minor: number) => string;
+  canTake: boolean;
+  onView: () => void;
+  onCharge: () => void;
+}) {
+  const empty = count === 0 && pending === 0;
+  const sub = empty
+    ? tab === "items"
+      ? "Tap an item to add it"
+      : "Type an amount"
+    : pending
+      ? count
+        ? `${fmt(total)} + ${fmt(pending)} typed`
+        : `+ ${fmt(pending)} typed`
+      : `${itemsText(count)} · ${fmt(total)}`;
+  const due = total + pending;
+  return (
+    <div className="pos-bar">
+      <div className="pos-bar-inner">
+        <button className="pos-bar-view" disabled={empty} onClick={onView} aria-label={empty ? "No items in the order yet" : `View the order: ${sub}`}>
+          <span className="pos-bar-bag" aria-hidden>
+            <Icon name="bag" size={20} />
+            {count > 0 && <span className="pos-bar-badge num">{count}</span>}
+          </span>
+          <span className="pos-bar-text">
+            <span className="pos-bar-title">{empty ? "No items yet" : "View order"}</span>
+            <span className="pos-bar-sub num">{sub}</span>
+          </span>
+          {!empty && (
+            <span className="pos-bar-up" aria-hidden>
+              <Icon name="chevron" size={16} stroke={2.4} />
+            </span>
+          )}
+        </button>
+        <button className="pos-bar-charge" disabled={!due || !canTake} onClick={onCharge}>
+          <span>Charge</span>
+          <span className="pos-bar-amount num">{fmt(due)}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The order, slid up over Items or Keypad. Closing it leaves that screen as it was. */
+function OrderSheet({
   lines,
   fmt,
   total,
+  count,
   canTake,
-  onBack,
+  onClose,
   onKeypad,
+  onClear,
   onQty,
   onCharge,
 }: {
   lines: Line[];
   fmt: (minor: number) => string;
   total: number;
+  count: number;
   canTake: boolean;
-  onBack: () => void;
+  onClose: () => void;
   onKeypad: () => void;
+  onClear: () => void;
   onQty: (line: Line, n: number) => void;
   onCharge: () => void;
 }) {
   return (
     <>
-      <div className="pos-subhead">
-        <button className="text-button with-icon" onClick={onBack}>
-          <Icon name="back" size={18} /> Items
-        </button>
-        <h2>Order</h2>
-      </div>
-      <div className="group pos-lines">
-        {lines.map((l) => (
-          <div className="cell" key={l.id}>
-            <span className="grow gift-lines">
-              <span className="row-title">{l.name}</span>
-              <span className="row-sub">{l.custom ? "Custom amount" : `${fmt(l.price)} each`}</span>
-            </span>
-            <span className="pos-stepper">
-              <button aria-label={`One less ${l.name}`} onClick={() => onQty(l, l.qty - 1)}>
-                <Icon name="minus" size={16} stroke={2.4} />
+      <div className="sheet-scrim pos-sheet-scrim" onClick={onClose} />
+      <div className="sheet pos-sheet pos-order-sheet" role="dialog" aria-modal="true" aria-label="Order">
+        <div className="sheet-grabber" />
+        <div className="sheet-body">
+          <div className="pos-order-head">
+            <h2 className="pos-leave-title">Order</h2>
+            <span className="pos-order-count">{itemsText(count)}</span>
+            {count > 0 && (
+              <button className="text-button pos-order-clear" onClick={onClear}>
+                Clear order
               </button>
-              <span className="num">{l.qty}</span>
-              <button aria-label={`One more ${l.name}`} onClick={() => onQty(l, l.qty + 1)}>
-                <Icon name="plus" size={16} stroke={2.4} />
-              </button>
-            </span>
-            <span className="value num pos-line-total">{fmt(l.price * l.qty)}</span>
+            )}
           </div>
-        ))}
-        <button className="cell" onClick={onKeypad}>
-          <Icon name="plus" size={16} />
-          <span className="grow">Add a custom amount</span>
-        </button>
-      </div>
-      <div className="pos-total">
-        <span className="group-label">Total</span>
-        <span className="pos-amount-big num">{fmt(total)}</span>
-      </div>
-      <div className="pos-foot">
-        <button className="btn primary block pos-charge" disabled={!total || !canTake} onClick={onCharge}>
-          Charge {fmt(total)}
-        </button>
+          {lines.length > 0 ? (
+            <div className="pos-order-lines">
+              {lines.map((l) => (
+                <div className="pos-order-line" key={l.id}>
+                  <span className="pos-mono" style={{ "--tint": l.tint } as React.CSSProperties} aria-hidden>
+                    {l.custom ? <Icon name="tag" size={16} /> : monogram(l.name)}
+                  </span>
+                  <span className="pos-order-name">
+                    <span className="row-title">{l.name}</span>
+                    <span className="row-sub num">{l.custom ? (l.name === "Custom amount" ? fmt(l.price) : "Custom amount") : `${fmt(l.price)} each`}</span>
+                  </span>
+                  <span className="pos-stepper">
+                    <button aria-label={`One less ${l.name}`} onClick={() => onQty(l, l.qty - 1)}>
+                      <Icon name="minus" size={16} stroke={2.4} />
+                    </button>
+                    <span className="num">{l.qty}</span>
+                    <button aria-label={`One more ${l.name}`} onClick={() => onQty(l, l.qty + 1)}>
+                      <Icon name="plus" size={16} stroke={2.4} />
+                    </button>
+                  </span>
+                  <span className="num pos-line-total">{fmt(l.price * l.qty)}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="pos-order-empty">Nothing on the order.</p>
+          )}
+          <button className="pos-order-custom" onClick={onKeypad}>
+            <Icon name="plus" size={18} stroke={2.2} />
+            Add a custom amount
+          </button>
+          <div className="pos-order-total">
+            <span className="pos-field-label">Total</span>
+            <span className="pos-order-sum num">{fmt(total)}</span>
+          </div>
+          <div className="pos-sheet-actions">
+            <button className="btn pos-outline" onClick={onClose}>
+              Keep adding
+            </button>
+            <button className="btn primary" disabled={!total || !canTake} onClick={onCharge}>
+              Charge {fmt(total)}
+            </button>
+          </div>
+        </div>
       </div>
     </>
   );
@@ -497,6 +611,7 @@ function btc(sats: number): string {
 /** Show the QR, watch for the payment, say when it's in. */
 function Checkout({
   total,
+  count,
   currency,
   label,
   lightning,
@@ -505,6 +620,7 @@ function Checkout({
   onPaid,
 }: {
   total: number;
+  count: number;
   currency: string;
   label: string;
   lightning: AccountInfo | null;
@@ -677,7 +793,9 @@ function Checkout({
   return (
     <>
       <div className="pos-total pos-checkout-total">
-        <span className="group-label">Total</span>
+        <span className="pos-field-label">
+          {itemsText(count)} · Total
+        </span>
         <span className="pos-amount-big num">{money(total, currency)}</span>
         <span className="row-sub num">{sats ? `${formatSats(sats)} sats` : " "}</span>
       </div>

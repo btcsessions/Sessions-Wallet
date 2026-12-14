@@ -1754,7 +1754,7 @@ mod tests {
         use crate::pos::{PosItem, PosRail, PosSettings};
         let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
         let pos_of = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().config.pos.clone();
-        let item = |id: &str, name: &str, price| PosItem { id: id.into(), name: name.into(), price };
+        let item = |id: &str, name: &str, price| PosItem { id: id.into(), name: name.into(), price, color: None };
 
         let dir_a = tempfile::tempdir().unwrap();
         let a = AppState::new(dir_a.path().to_path_buf(), None);
@@ -1805,6 +1805,32 @@ mod tests {
         old["layouts"].as_object_mut().unwrap().remove("pos");
         apply(&a, &snap_of(old, 3)).await.unwrap();
         assert_eq!(pos_of(&a), now);
+
+        // Item colours (0.1.91). The phone colours the coffee; the loaf has
+        // none, and is written exactly as a version before colours wrote it.
+        let base = gather(&a).await.unwrap();
+        let mut coloured = now.clone();
+        coloured.items[0].color = Some("green".into());
+        crate::pos::save(&a, coloured.clone()).await.unwrap();
+        a.backup.set_base(&base);
+        let from_a = gather(&a).await.unwrap();
+        assert_eq!(from_a["layouts"]["pos"]["items"][0]["color"], "green");
+        assert!(from_a["layouts"]["pos"]["items"][1].get("color").is_none());
+        // A linked device on an older version that doesn't touch the items
+        // copies `layouts.pos` along whole: the colour comes back.
+        apply(&b, &snap_of(from_a.clone(), 4)).await.unwrap();
+        assert_eq!(pos_of(&b), coloured);
+        // One on an older version that does edit items writes them back
+        // without colours (it doesn't know the field): the colour is lost,
+        // nothing else is, and the till still reads.
+        let mut by_old = from_a.clone();
+        for i in by_old["layouts"]["pos"]["items"].as_array_mut().unwrap() {
+            i.as_object_mut().unwrap().remove("color");
+        }
+        by_old["layouts"]["pos"]["items"][1]["price"] = 950.into();
+        apply(&a, &snap_of(by_old, 5)).await.unwrap();
+        let after = pos_of(&a);
+        assert_eq!(after.items.iter().map(|i| (i.id.as_str(), i.price, i.color.as_deref())).collect::<Vec<_>>(), vec![("coffee", 400, None), ("loaf", 950, None)]);
     }
 
     /// Each linked device says how its Tor stood when it last synced. One on

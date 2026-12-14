@@ -187,6 +187,46 @@ export function salesToday(sales: Sale[], currency: string): { count: number; to
   return { count: today.length, total: today.reduce((n, s) => n + s.total, 0) };
 }
 
+/** The colours an item can be given (the wallet checks the same six names). */
+export const POS_COLORS = [
+  { id: "orange", label: "Orange", hex: "#f7931a" },
+  { id: "amber", label: "Amber", hex: "#ffb35c" },
+  { id: "blue", label: "Blue", hex: "#7ed3f2" },
+  { id: "green", label: "Green", hex: "#7ef2a8" },
+  { id: "violet", label: "Violet", hex: "#b79cff" },
+  { id: "grey", label: "Grey", hex: "#b8bdcc" },
+] as const;
+
+/** Items without a colour take one of these by their place in the list, as before colours. */
+const AUTO_TINTS = ["var(--accent)", "var(--rail-hardware)", "var(--rail-spark)", "var(--rail-ecash)", "var(--electro, var(--rail-hardware))", "var(--rail-watch)"];
+
+/** The colour's hex, or null for none (or one this version doesn't know). */
+export function colorHex(color: string | null | undefined): string | null {
+  return POS_COLORS.find((c) => c.id === color)?.hex ?? null;
+}
+
+/** What an item's monogram is tinted with: its own colour, else by its place. */
+export function itemTint(color: string | null | undefined, index: number): string {
+  return colorHex(color) ?? AUTO_TINTS[Math.max(0, index) % AUTO_TINTS.length];
+}
+
+/** "CO" for Coffee, "SL" for Sourdough loaf. */
+export function monogram(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  const s = words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2);
+  return s.toUpperCase();
+}
+
+/** "$" for CAD or USD, "€" for EUR; "" when the currency has no sign of its own (CHF). */
+export function currencySymbol(currency: string): string {
+  try {
+    const sym = new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol" }).formatToParts(0).find((p) => p.type === "currency")?.value ?? "";
+    return sym.toUpperCase() === currency.toUpperCase() ? "" : sym;
+  } catch {
+    return "";
+  }
+}
+
 export function newItemId(): string {
   return `item-${Date.now().toString(36)}-${Math.floor(Math.random() * 0xffff).toString(16)}`;
 }

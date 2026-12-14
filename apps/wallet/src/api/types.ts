@@ -103,6 +103,8 @@ export interface PosItem {
   id: string;
   name: string;
   price: number;
+  /** One of the till's six colours (state/pos.ts `POS_COLORS`); none: tinted by its place in the list. */
+  color?: string | null;
 }
 
 /** One way to pay at the till, and the account it goes to (null: Spending for Lightning; none yet on-chain). */
