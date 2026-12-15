@@ -5682,6 +5682,7 @@ dependencies = [
  "bdk_electrum",
  "bdk_esplora",
  "bdk_wallet",
+ "bech32",
  "esplora-client",
  "payjoin",
  "reqwest 0.12.28",
