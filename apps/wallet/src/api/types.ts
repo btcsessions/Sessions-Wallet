@@ -410,6 +410,38 @@ export interface Utxo {
   confirmations: number;
   frozen: boolean;
   change: boolean;
+  /** Received at the account's reusable (silent payment) address. */
+  silent?: boolean;
+}
+
+/** How an account's silent payments stand. */
+export interface SilentStatus {
+  on: boolean;
+  /** The reusable address (`sp1…`). */
+  address: string;
+  server: string;
+  phase: "off" | "connecting" | "scanning" | "ready" | "error";
+  /** While scanning: percent done. */
+  percent: number | null;
+  error: string | null;
+  startHeight: number;
+  scannedTo: number;
+  coins: number;
+  balanceSat: number;
+}
+
+/** Silent payments receiving: the setting, and the receiving account's state. */
+export interface SilentView {
+  on: boolean;
+  /** The account that receives them (chosen, or the one that would be). */
+  account: string | null;
+  /** The accounts that can: on-chain ones kept on this device. */
+  accounts: { id: string; name: string }[];
+  /** Your own scanning server, when one is set. */
+  ownServer: string | null;
+  /** The public server's name; none on test networks. */
+  publicServer: string | null;
+  status: SilentStatus | null;
 }
 
 export type LabelKind = "address" | "tx" | "output";

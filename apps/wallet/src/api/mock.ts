@@ -268,7 +268,32 @@ function seedDemo() {
     accounts.push({ ...accounts[0], id: "ecash", name: "Ecash", rail: "ecash", custody: { type: "mint", url: "https://mint.minibits.cash/Bitcoin" }, receives: ["bolt11"], pays: ["bolt11"] });
   }
   const t = now();
+  // Preview (?silent=on|off|scan|error): a hot on-chain account, with
+  // silent payments in that state.
+  if (silentPreview()) {
+    accounts.splice(1, 0, {
+      id: "savings",
+      name: "Savings",
+      rail: "onchain",
+      custody: { type: "hot" },
+      balance: { confirmed: 1_264_500, pendingIn: 0, pendingOut: 0 },
+      receives: ["bitcoinAddress"],
+      pays: ["bitcoinAddress"],
+      accountIndex: 0,
+    });
+    mockSilent.on = silentPreview() !== "off";
+    mockSilent.account = "savings";
+    mockSilent.since = silentPreview() === "scan" ? Date.now() : 0;
+  }
   activity = [
+    ...(silentPreview() && silentPreview() !== "off"
+      ? [
+          p("s1", "savings", "incoming", 50_000, 0, "silentPayment", t - 7_200, "Donation"),
+          p("s2", "savings", "incoming", 900_000, 0, "bitcoinAddress", t - 86_400, "From Kraken"),
+          p("s3", "savings", "incoming", 14_500, 0, "silentPayment", t - 3 * 86_400, "Tip jar"),
+          p("s4", "savings", "outgoing", 200_000, 310, "bitcoinAddress", t - 7 * 86_400, "To cold storage"),
+        ]
+      : []),
     p("a1", "spending", "outgoing", 4_800, 0, "bolt11", t - 3_600, "Coffee at Analog"),
     p("a2", "hw-1", "incoming", 120_000, 0, "bitcoinAddress", t - 7_200, null, "pending"),
     p("a3", "spending", "incoming", 21_000, 0, "lightningAddress", t - 86_400, "Zap from Bitcast listener"),
@@ -322,6 +347,42 @@ const mockElectrumDefaults = [
   "ssl://electrum.acinq.co:50002",
 ];
 let mockNodes: NodeList = { saved: [], current: null };
+/** `?silent=on|off|scan|error` in the address: preview silent payments in that state. */
+function silentPreview(): "on" | "off" | "scan" | "error" | null {
+  const m = typeof location !== "undefined" ? /[?&]silent=(on|off|scan|error)/.exec(location.search) : null;
+  return m ? (m[1] as "on" | "off" | "scan" | "error") : null;
+}
+const MOCK_SP = "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv";
+const mockSilent: { on: boolean; account: string | null; ownServer: string | null; since: number } = { on: false, account: null, ownServer: null, since: 0 };
+function mockSilentView(): import("./types").SilentView {
+  const hot = accounts.filter((a) => a.rail === "onchain" && a.custody.type === "hot").map((a) => ({ id: a.id, name: a.name }));
+  const account = hot.find((a) => a.id === mockSilent.account)?.id ?? hot[0]?.id ?? null;
+  // Switched on a moment ago: a scan that takes six seconds.
+  const scanning = mockSilent.on && mockSilent.since > 0 ? Math.min(100, Math.floor((Date.now() - mockSilent.since) / 60)) : 100;
+  const failed = mockSilent.on && (silentPreview() === "error" || /nowhere/.test(mockSilent.ownServer ?? ""));
+  return {
+    on: mockSilent.on,
+    account,
+    accounts: hot,
+    ownServer: mockSilent.ownServer,
+    publicServer: "frigate.2140.dev",
+    status: account
+      ? {
+          on: mockSilent.on,
+          address: MOCK_SP,
+          server: mockSilent.ownServer ?? "ssl://frigate.2140.dev:50002",
+          phase: !mockSilent.on ? "off" : failed ? "error" : scanning < 100 ? "scanning" : "ready",
+          percent: mockSilent.on && !failed && scanning < 100 ? scanning : null,
+          error: failed ? "timed out connecting" : null,
+          startHeight: 980_200,
+          scannedTo: 980_206,
+          coins: mockSilent.on ? 2 : 0,
+          balanceSat: mockSilent.on ? 64_500 : 0,
+        }
+      : null,
+  };
+}
+
 let mockPos: PosSettings = {
   enabled: false,
   currency: "",
@@ -940,6 +1001,12 @@ export const mockApi: WalletApi = {
         { outpoint: `${t(2)}:1`, txid: t(2), vout: 1, amountSat: 1_250_000, address: "bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g", label: "Sat Market sales", confirmations: 140, frozen: false, change: false },
         { outpoint: `${t(3)}:0`, txid: t(3), vout: 0, amountSat: 500_000, address: "bc1qp59yckz4ae5c4efgw2s5wfyvrz0ala7rgvuz8z", label: null, confirmations: 31, frozen: true, change: true },
         { outpoint: `${t(4)}:0`, txid: t(4), vout: 0, amountSat: 120_000, address: "bc1qgl5vlg0zdl7yvprgxj9fevsc6q6x5dmcyk3cn3", label: null, confirmations: 0, frozen: false, change: false },
+        ...(account === "savings" && mockSilent.on
+          ? [
+              { outpoint: `${t(5)}:1`, txid: t(5), vout: 1, amountSat: 50_000, address: "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297", label: "Donation", confirmations: 12, frozen: false, change: false, silent: true },
+              { outpoint: `${t(6)}:0`, txid: t(6), vout: 0, amountSat: 14_500, address: "bc1pmfr3p9j00pfxjh0zmgp99y8zftmd3s5pmedqhyptwy6lm87hf5sspknck9", label: "Tip jar", confirmations: 431, frozen: false, change: false, silent: true },
+            ]
+          : []),
       ]);
     }
     return mockUtxos.get(account)!;
@@ -1766,6 +1833,23 @@ export const mockApi: WalletApi = {
   },
   async posSettings() {
     return structuredClone(mockPos);
+  },
+  async silentView() {
+    return mockSilentView();
+  },
+  async silentSet(on, account, server) {
+    await sleep(200);
+    if (server && !/^(ssl|tcp):\/\/[^\s/:]+:\d+$/.test(server.trim())) throw "A server address looks like ssl://host:50002 or tcp://host:50001";
+    if (on && (!mockSilent.on || mockSilent.account !== account || mockSilent.ownServer !== (server?.trim() || null))) mockSilent.since = Date.now();
+    mockSilent.on = on;
+    mockSilent.account = account;
+    mockSilent.ownServer = server?.trim() || null;
+    return mockSilentView();
+  },
+  async silentRescan() {
+    await sleep(200);
+    mockSilent.since = Date.now();
+    return mockSilentView();
   },
   async savePosSettings(settings) {
     await sleep(150);

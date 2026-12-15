@@ -597,14 +597,22 @@ impl AppState {
                 name,
                 account_index,
                 payjoin_receive,
-            } => onchain(
-                id,
-                name,
-                descriptors::hot_single_sig(master, cfg.network, *account_index)?,
-                Custody::Hot,
-                Some(*master),
-                *payjoin_receive,
-            ),
+            } => {
+                let opened = onchain(
+                    id,
+                    name,
+                    descriptors::hot_single_sig(master, cfg.network, *account_index)?,
+                    Custody::Hot,
+                    Some(*master),
+                    *payjoin_receive,
+                )?;
+                // Silent payments, when this is the account that receives
+                // them. Never for a private account (nothing of it is kept).
+                if let (Opened::Onchain(account), false) = (&opened, memory) {
+                    cfg.silent.apply_to(id, account).await;
+                }
+                Ok(opened)
+            }
             AccountSpec::Multisig {
                 id,
                 name,

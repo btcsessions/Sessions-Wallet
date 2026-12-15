@@ -24,6 +24,8 @@ pub mod net;
 pub mod payjoin;
 pub mod privacy;
 pub mod push;
+pub mod silent;
+pub mod silent_watch;
 mod socks;
 pub mod trezor;
 
@@ -171,6 +173,9 @@ struct Inner {
     labels: labels::Labels,
     /// Labels waiting for their quoted transaction to be broadcast.
     pending: labels::Pending,
+    /// Coins received by silent payment, kept beside the wallet's own
+    /// database (BDK can't know them). Empty unless the feature was ever on.
+    silent: silent::Store,
 }
 
 pub struct OnchainAccount {
@@ -186,6 +191,9 @@ pub struct OnchainAccount {
     pj: payjoin::PayjoinState,
     /// Server budget, background jobs and the change hook.
     net: std::sync::Arc<net::Net>,
+    /// Silent payments: only a hot single-key account made from this
+    /// device's phrase can have them (see [`OnchainAccount::open`]).
+    silent: Option<std::sync::Arc<silent_watch::Watch>>,
 }
 
 fn now() -> u64 {
@@ -286,8 +294,43 @@ impl OnchainAccount {
             cfg.payjoin_receive,
             cfg.payjoin_dir.filter(|_| !in_memory),
         );
+        // Silent payments: only for the plain hot account of this device's
+        // phrase. Its keys sit beside the account's own (same account number).
+        let silent_keys = match (&cfg.custody, &cfg.signer) {
+            (Custody::Hot, Some(master)) => (0..=cfg.account_index.unwrap_or(0).max(20))
+                .filter(|i| cfg.account_index.is_none_or(|a| a == *i))
+                .find(|i| {
+                    descriptors::hot_single_sig(master, cfg.network, *i)
+                        .is_ok_and(|d| d.external == cfg.descriptors.external && d.internal == cfg.descriptors.internal)
+                })
+                .and_then(|i| silent::Keys::derive(master, cfg.network.to_bitcoin(), i).ok()),
+            _ => None,
+        };
+        let mut wallet = wallet;
+        let (silent_store, silent) = match silent_keys {
+            Some(keys) => {
+                let store = if in_memory {
+                    silent::Store::default()
+                } else {
+                    silent::Store::load(silent::Store::path_for(&cfg.db_path))
+                };
+                // So the wallet can price transactions that spend these coins.
+                for c in &store.coins {
+                    wallet.insert_txout(c.outpoint, c.txout());
+                }
+                let server = store
+                    .server
+                    .as_deref()
+                    .unwrap_or(silent_watch::PUBLIC_SERVER);
+                let server = electrum::ServerUrl::parse(server)
+                    .or_else(|_| electrum::ServerUrl::parse(silent_watch::PUBLIC_SERVER))?;
+                (store, Some(std::sync::Arc::new(silent_watch::Watch::new(keys, server))))
+            }
+            None => (silent::Store::default(), None),
+        };
         Ok(Self {
             pj,
+            silent,
             id: cfg.id,
             name: std::sync::RwLock::new(cfg.name),
             group: cfg.group,
@@ -305,6 +348,7 @@ impl OnchainAccount {
                 last_wide_sync: None,
                 labels,
                 pending: Default::default(),
+                silent: silent_store,
             })),
         })
     }
@@ -463,6 +507,11 @@ impl OnchainAccount {
         self.sign_locally(&mut psbt)?;
         let unfinalized = psbt.clone();
         let inner = self.inner.lock().await;
+        // Coins received by silent payment have keys only this code can
+        // make: sign and complete those inputs here; the wallet does the rest.
+        if let Some(watch) = &self.silent {
+            silent::sign_inputs(&watch.keys, &inner.silent.coins, &mut psbt)?;
+        }
         let finalized = inner
             .wallet
             .finalize_psbt(&mut psbt, SignOptions::default())
@@ -547,24 +596,40 @@ impl Rail for OnchainAccount {
     async fn info(&self) -> Result<AccountInfo> {
         let inner = self.inner.lock().await;
         let b = inner.wallet.balance();
+        // Coins received by silent payment are part of the same balance.
+        // (Nothing here for an account that never had the feature on.)
+        let fx = silent_effects(&inner.silent);
+        let (silent_confirmed, silent_pending) = inner.silent.unspent().fold((0u64, 0u64), |(c, p), coin| {
+            // Like the wallet's own: confirmed, or our own unconfirmed change.
+            if coin.height > 0 || coin.change { (c + coin.value_sat, p) } else { (c, p + coin.value_sat) }
+        });
         // Pending outgoing = unconfirmed txs where we're net senders.
-        let pending_out: u64 = inner
+        let mut pending_out: u64 = inner
             .wallet
             .transactions()
             .filter(|t| matches!(t.chain_position, ChainPosition::Unconfirmed { .. }))
             .map(|t| {
                 let (sent, received) = inner.wallet.sent_and_received(&t.tx_node.tx);
-                sent.to_sat().saturating_sub(received.to_sat())
+                let (s_in, s_out) = fx.get(&t.tx_node.txid).copied().unwrap_or((0, 0));
+                (sent.to_sat() + s_in).saturating_sub(received.to_sat() + s_out)
             })
             .sum();
+        // ... and spends of such coins the wallet itself holds no part of.
+        for c in inner.silent.coins.iter().filter(|c| c.spent_height == 0) {
+            if let Some(t) = c.spent_by {
+                if inner.wallet.get_tx(t).is_none() {
+                    pending_out += c.value_sat;
+                }
+            }
+        }
         Ok(AccountInfo {
             id: self.id.clone(),
             name: self.name.read().unwrap_or_else(|e| e.into_inner()).clone(),
             rail: RailKind::Onchain,
             custody: self.custody.clone(),
             balance: Balance {
-                confirmed: (b.confirmed + b.trusted_pending).to_sat(),
-                pending_in: (b.untrusted_pending + b.immature).to_sat(),
+                confirmed: (b.confirmed + b.trusted_pending).to_sat() + silent_confirmed,
+                pending_in: (b.untrusted_pending + b.immature).to_sat() + silent_pending,
                 pending_out,
             },
             receives: vec![Method::BitcoinAddress],
@@ -598,6 +663,7 @@ impl Rail for OnchainAccount {
     /// periodic wide sync run in the background (see [`net`]) and report
     /// through the change hook when done. Otherwise a light sync, here.
     async fn sync(&self) -> Result<()> {
+        self.silent_ensure().await;
         let (scanned, wide_due) = {
             let inner = self.inner.lock().await;
             (
@@ -733,18 +799,59 @@ impl Rail for OnchainAccount {
             conn,
             labels,
             pending,
+            silent,
             ..
         } = &mut *inner;
+        // Coins received by silent payment are spendable like any others,
+        // but the wallet database doesn't know them: they are handed to the
+        // transaction builder one by one. Everything silent-payment below
+        // is empty, and does nothing, for an account that holds none.
+        let private_wanted = req.style == SpendStyle::Private;
+        // Picked by hand (coin control), split from the wallet's own.
+        let mut silent_chosen: Vec<silent::Coin> = Vec::new();
+        let own_names: Option<Vec<String>> = req.coins.as_ref().map(|coins| {
+            coins
+                .iter()
+                .filter(|name| {
+                    let found = labels::parse_outpoint(name)
+                        .ok()
+                        .and_then(|op| silent.unspent().find(|c| c.outpoint == op));
+                    match found {
+                        Some(c) => {
+                            if !silent_chosen.iter().any(|x| x.outpoint == c.outpoint) {
+                                silent_chosen.push(c.clone());
+                            }
+                            false
+                        }
+                        None => true,
+                    }
+                })
+                .cloned()
+                .collect()
+        });
+        // Free to be picked automatically: unspent and not frozen,
+        // confirmed ones first, then the largest.
+        let mut silent_free: Vec<silent::Coin> = match (&req.coins, private_wanted) {
+            (None, false) => silent
+                .unspent()
+                .filter(|c| !labels.is_frozen(&c.outpoint))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
+        silent_free.sort_by_key(|c| (c.height == 0, std::cmp::Reverse(c.value_sat)));
         // Coin control: exactly these coins, frozen or not.
-        let chosen = match &req.coins {
-            Some(coins) => Some(chosen_coins(wallet, coins)?),
+        let chosen = match &own_names {
+            Some(names) if names.is_empty() && !silent_chosen.is_empty() => Some(Vec::new()),
+            Some(names) => Some(chosen_coins(wallet, names)?),
             None => None,
         };
         let frozen: Vec<OutPoint> = labels.frozen().iter().copied().collect();
         // Unconfirmed incoming coins are spendable too (0-conf). Frozen ones
         // aren't picked automatically.
-        let available = match &chosen {
-            Some(coins) => coins.iter().map(|u| u.txout.value.to_sat()).sum(),
+        let silent_sat: u64 = silent_chosen.iter().chain(&silent_free).map(|c| c.value_sat).sum();
+        let available = silent_sat + match &chosen {
+            Some(coins) => coins.iter().map(|u| u.txout.value.to_sat()).sum::<u64>(),
             None => {
                 let bal = wallet.balance();
                 let frozen_sat: u64 = wallet
@@ -769,6 +876,9 @@ impl Rail for OnchainAccount {
         let decoy = private && !payjoin;
         let mut notes = Vec::new();
         let psbt = if decoy {
+            if !silent_chosen.is_empty() {
+                return Err(Error::Invalid("Private mode can't spend coins received at your reusable address yet. Use Efficient, or leave those coins out".into()));
+            }
             if req.send_max {
                 return Err(Error::Invalid("Private mode can't send the whole balance, since the decoy needs a matching amount. Use Efficient".into()));
             }
@@ -834,6 +944,10 @@ impl Rail for OnchainAccount {
                 let mut b = wallet.build_tx();
                 b.fee_rate(fee_rate);
                 b.add_utxos(&ops).map_err(err)?;
+                for c in &silent_chosen {
+                    b.add_foreign_utxo_with_sequence(c.outpoint, c.psbt_input(), silent::SPEND_WEIGHT, silent::SEQUENCE)
+                        .map_err(err)?;
+                }
                 b.manually_selected_only();
                 match amount {
                     // Everything in the chosen coins, minus the fee.
@@ -886,6 +1000,11 @@ impl Rail for OnchainAccount {
                     }
                     match amount {
                         None => {
+                            // Everything: those received by silent payment too.
+                            for c in &silent_free {
+                                b.add_foreign_utxo_with_sequence(c.outpoint, c.psbt_input(), silent::SPEND_WEIGHT, silent::SEQUENCE)
+                                    .map_err(err)?;
+                            }
                             b.drain_wallet().drain_to(address.script_pubkey());
                         }
                         Some(sats) => {
@@ -895,6 +1014,26 @@ impl Rail for OnchainAccount {
                     result = Some(b.finish());
                     if matches!(result, Some(Ok(_))) {
                         break;
+                    }
+                }
+                // The wallet's own coins don't cover it: add coins received
+                // by silent payment, one more each try, until they do.
+                if let (Some(sats), Some(Err(bdk_wallet::error::CreateTxError::CoinSelection(_)))) = (amount, &result) {
+                    for n in 1..=silent_free.len() {
+                        let mut b = wallet.build_tx();
+                        b.fee_rate(fee_rate);
+                        if !frozen.is_empty() {
+                            b.unspendable(frozen.clone());
+                        }
+                        for c in &silent_free[..n] {
+                            b.add_foreign_utxo_with_sequence(c.outpoint, c.psbt_input(), silent::SPEND_WEIGHT, silent::SEQUENCE)
+                                .map_err(err)?;
+                        }
+                        b.add_recipient(address.script_pubkey(), Amount::from_sat(sats));
+                        result = Some(b.finish());
+                        if matches!(result, Some(Ok(_))) {
+                            break;
+                        }
                     }
                 }
                 result.expect("at least one attempt").map_err(|e| match e {
@@ -913,6 +1052,18 @@ impl Rail for OnchainAccount {
             pending.remember(psbt.unsigned_tx.compute_txid(), note);
         }
 
+        // No payjoin with coins received by silent payment (the recipient
+        // would rebuild a transaction only this code can sign).
+        let uses_silent = psbt
+            .unsigned_tx
+            .input
+            .iter()
+            .any(|i| silent.coin(&i.previous_output).is_some());
+        if uses_silent && payjoin && private {
+            notes.push("Private mode isn't available with coins from your reusable address, so this goes as a normal payment.".into());
+        }
+        let private = private && !(uses_silent && payjoin);
+        let payjoin = payjoin && !uses_silent;
         if payjoin && private {
             notes.push("Private: a payjoin with the recipient, so the coins in it don't all look like yours. If they don't answer, it goes as a normal payment.".into());
         } else if payjoin {
@@ -1024,13 +1175,17 @@ impl Rail for OnchainAccount {
     async fn payments(&self, limit: usize) -> Result<Vec<Payment>> {
         let inner = self.inner.lock().await;
         let w = &inner.wallet;
+        // Coins received by silent payment aren't the wallet database's, so
+        // what they add to or take from each transaction is counted here.
+        let fx = silent_effects(&inner.silent);
         let mut out: Vec<Payment> = w
             .transactions()
             .map(|t| {
                 let tx = &t.tx_node.tx;
                 let (sent, received) = w.sent_and_received(tx);
                 let fee = w.calculate_fee(tx).map(|a| a.to_sat()).unwrap_or(0);
-                let (sent, received) = (sent.to_sat(), received.to_sat());
+                let (s_in, s_out) = fx.get(&t.tx_node.txid).copied().unwrap_or((0, 0));
+                let (sent, received) = (sent.to_sat() + s_in, received.to_sat() + s_out);
                 let (direction, amount) = if sent > received {
                     (
                         Direction::Outgoing,
@@ -1062,13 +1217,58 @@ impl Rail for OnchainAccount {
                         0
                     },
                     status,
-                    method: Method::BitcoinAddress,
+                    method: if s_out > 0 && direction == Direction::Incoming {
+                        Method::SilentPayment
+                    } else {
+                        Method::BitcoinAddress
+                    },
                     timestamp,
                     description: self.activity_label(&inner, tx, direction),
                     token: None,
                 }
             })
             .collect();
+        // Transactions the wallet database holds no part of: a silent
+        // payment received, or one spent with nothing coming back.
+        for (txid, (s_in, s_out)) in &fx {
+            if w.get_tx(*txid).is_some() {
+                continue;
+            }
+            let label = inner.labels.tx(txid).map(str::to_string);
+            if s_out > s_in {
+                let Some(coin) = inner.silent.coins.iter().find(|c| c.outpoint.txid == *txid) else {
+                    continue;
+                };
+                out.push(Payment {
+                    id: txid.to_string(),
+                    account: self.id.clone(),
+                    direction: Direction::Incoming,
+                    amount_sat: s_out - s_in,
+                    fee_sat: 0,
+                    status: if coin.height > 0 { PaymentStatus::Complete } else { PaymentStatus::Pending },
+                    method: Method::SilentPayment,
+                    timestamp: coin.time,
+                    description: label,
+                    token: None,
+                });
+            } else {
+                let sent = inner.silent.sent.iter().find(|s| s.txid == *txid);
+                let fee = sent.map(|s| s.fee_sat).unwrap_or(0);
+                let confirmed = inner.silent.coins.iter().any(|c| c.spent_by == Some(*txid) && c.spent_height > 0);
+                out.push(Payment {
+                    id: txid.to_string(),
+                    account: self.id.clone(),
+                    direction: Direction::Outgoing,
+                    amount_sat: (s_in - s_out).saturating_sub(fee),
+                    fee_sat: fee,
+                    status: if confirmed { PaymentStatus::Complete } else { PaymentStatus::Pending },
+                    method: Method::BitcoinAddress,
+                    timestamp: sent.map(|s| s.time).unwrap_or_else(now),
+                    description: label,
+                    token: None,
+                });
+            }
+        }
         out.sort_by_key(|p| std::cmp::Reverse(p.timestamp));
         out.truncate(limit);
         Ok(out)
@@ -1108,10 +1308,34 @@ impl Rail for OnchainAccount {
                     confirmations,
                     frozen: inner.labels.is_frozen(&u.outpoint),
                     change: u.keychain == KeychainKind::Internal,
+                    silent: false,
                 };
                 (key, utxo)
             })
             .collect();
+        // Coins received by silent payment sit in the same list.
+        rows.extend(inner.silent.unspent().map(|c| {
+            let address = Address::from_script(&c.script, net)
+                .map(|a| a.to_string())
+                .unwrap_or_default();
+            let (confirmations, key) = match c.height {
+                0 => (0, (true, c.time)),
+                h => (tip.saturating_sub(h).saturating_add(1).max(1), (false, h as u64)),
+            };
+            let utxo = Utxo {
+                outpoint: c.outpoint.to_string(),
+                txid: c.outpoint.txid.to_string(),
+                vout: c.outpoint.vout,
+                amount_sat: c.value_sat,
+                label: inner.labels.effective_output(&c.outpoint, Some(address.as_str())),
+                address,
+                confirmations,
+                frozen: inner.labels.is_frozen(&c.outpoint),
+                change: c.change,
+                silent: true,
+            };
+            (key, utxo)
+        }));
         rows.sort_by(|(ka, a), (kb, b)| kb.cmp(ka).then_with(|| a.outpoint.cmp(&b.outpoint)));
         Ok(rows.into_iter().map(|(_, u)| u).collect())
     }
@@ -1136,7 +1360,7 @@ impl Rail for OnchainAccount {
     async fn set_frozen(&self, outpoint: &str, frozen: bool) -> Result<()> {
         let op = labels::parse_outpoint(outpoint)?;
         let mut inner = self.inner.lock().await;
-        if frozen && inner.wallet.get_utxo(op).is_none() {
+        if frozen && inner.wallet.get_utxo(op).is_none() && !inner.silent.unspent().any(|c| c.outpoint == op) {
             return Err(Error::Invalid("This account doesn't have that coin".into()));
         }
         inner.labels.set_frozen(op, frozen)
@@ -1146,10 +1370,153 @@ impl Rail for OnchainAccount {
 impl Drop for OnchainAccount {
     fn drop(&mut self) {
         self.net.abort();
+        if let Some(w) = &self.silent {
+            w.stop();
+        }
     }
 }
 
+/// What silent payments add to or take from a transaction of this account:
+/// sats of such coins it spends and sats of such coins it makes.
+fn silent_effects(store: &silent::Store) -> std::collections::HashMap<bdk_wallet::bitcoin::Txid, (u64, u64)> {
+    let mut map: std::collections::HashMap<bdk_wallet::bitcoin::Txid, (u64, u64)> = Default::default();
+    for c in &store.coins {
+        map.entry(c.outpoint.txid).or_default().1 += c.value_sat;
+        if let Some(t) = c.spent_by {
+            map.entry(t).or_default().0 += c.value_sat;
+        }
+    }
+    map
+}
+
 impl OnchainAccount {
+    /// Whether this account can receive silent payments at all: only the
+    /// plain hot account of this device's phrase.
+    pub fn silent_capable(&self) -> bool {
+        self.silent.is_some()
+    }
+
+    /// The account's silent payments, for the app. `None`: not this kind of account.
+    pub async fn silent_status(&self) -> Option<silent_watch::Status> {
+        let watch = self.silent.as_ref()?;
+        let inner = self.inner.lock().await;
+        let s = &inner.silent;
+        let (confirmed, pending) = s.balance();
+        let phase = if s.on { watch.phase() } else { silent_watch::Phase::Off };
+        use silent_watch::Phase;
+        Some(silent_watch::Status {
+            on: s.on,
+            address: watch.keys.address(),
+            server: watch.server().to_string(),
+            phase: match &phase {
+                Phase::Off => "off",
+                Phase::Connecting => "connecting",
+                Phase::Scanning(_) => "scanning",
+                Phase::UpToDate => "ready",
+                Phase::Failed(_) => "error",
+            }
+            .into(),
+            percent: match &phase {
+                Phase::Scanning(p) => Some((p / 10).min(99) as u8),
+                _ => None,
+            },
+            error: match phase {
+                Phase::Failed(e) => Some(e),
+                _ => None,
+            },
+            start_height: s.start_height,
+            scanned_to: s.scanned_to,
+            coins: s.unspent().count(),
+            balance_sat: confirmed + pending,
+        })
+    }
+
+    /// Switch receiving silent payments on or off, and say where to scan
+    /// (`server`: `None` keeps what it has; `Some("")` is the public server).
+    /// `start_height` is only taken when none is known yet (a restored
+    /// wallet brings its own). Off: the connection is dropped and nothing
+    /// more is asked of any server; coins already received stay in the
+    /// account and stay spendable.
+    pub async fn silent_set(
+        &self,
+        on: bool,
+        server: Option<&str>,
+        start_height: Option<u32>,
+    ) -> Result<silent_watch::Status> {
+        let watch = self.silent.as_ref().ok_or_else(|| {
+            Error::Unsupported("use silent payments with this kind of account".into())
+        })?;
+        let chosen = match server.map(str::trim) {
+            None => None,
+            Some("") => {
+                if self.network != Network::Bitcoin {
+                    return Err(Error::Invalid("There is no public scanning server for this network. Enter your own".into()));
+                }
+                Some((None, electrum::ServerUrl::parse(silent_watch::PUBLIC_SERVER)?))
+            }
+            Some(s) => {
+                let url = electrum::ServerUrl::parse(s)?;
+                Some((Some(url.to_string()), url))
+            }
+        };
+        {
+            let mut inner = self.inner.lock().await;
+            let s = &mut inner.silent;
+            let mut restart = s.on != on;
+            if let Some((saved, url)) = chosen {
+                if watch.server() != url {
+                    watch.set_server(url);
+                    restart = true;
+                }
+                s.server = saved;
+            }
+            if s.start_height == 0 {
+                s.start_height = start_height.unwrap_or(0);
+            }
+            s.on = on;
+            s.save()?;
+            if restart {
+                watch.stop();
+            }
+        }
+        if on {
+            watch.start(&self.inner, &self.net);
+        }
+        Ok(self.silent_status().await.expect("checked above"))
+    }
+
+    /// Look again from `height` (payments made before the wallet was first
+    /// switched on here, e.g. to the same phrase in another wallet).
+    pub async fn silent_rescan(&self, height: u32) -> Result<silent_watch::Status> {
+        let watch = self.silent.as_ref().ok_or_else(|| {
+            Error::Unsupported("use silent payments with this kind of account".into())
+        })?;
+        let on = {
+            let mut inner = self.inner.lock().await;
+            let s = &mut inner.silent;
+            s.start_height = height.max(1);
+            s.scanned_to = 0;
+            s.save()?;
+            watch.stop();
+            s.on
+        };
+        if on {
+            watch.start(&self.inner, &self.net);
+        }
+        Ok(self.silent_status().await.expect("checked above"))
+    }
+
+    /// Keep the silent payments watcher going while the feature is on.
+    async fn silent_ensure(&self) {
+        if let Some(watch) = &self.silent {
+            if watch.running() {
+                watch.nudge();
+            } else if self.inner.lock().await.silent.on {
+                watch.start(&self.inner, &self.net);
+            }
+        }
+    }
+
     /// Call `hook` (with this account's id) whenever the balance or history
     /// changes because of something found on the network: a background
     /// scan or sync, a quick check or a pushed transaction.
@@ -1326,12 +1693,20 @@ impl OnchainAccount {
             conn,
             labels,
             pending,
+            silent,
             ..
         } = &mut *inner;
         record_tx(wallet, tx.clone());
         wallet
             .persist(conn)
             .map_err(|e| Error::Storage(e.to_string()))?;
+        // Coins received by silent payment that it spends are spent now.
+        if silent.note_spend(tx, 0, now(), true) {
+            if let Err(e) = silent.save() {
+                // Already broadcast: don't turn this into a failed send.
+                tracing::warn!("couldn't save the silent payment coins: {e}");
+            }
+        }
         // The send's label goes on the transaction that actually went out
         // (the payjoin one, when it was used); its change inherits it.
         let label = pending.take(&quoted_txid);
@@ -1375,6 +1750,9 @@ impl OnchainAccount {
         })
     }
 }
+
+#[cfg(test)]
+mod silent_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3297,5 +3675,280 @@ mod tests {
         assert_eq!(change.len(), 1);
         assert_eq!(change[0].txid, txid2);
         assert_eq!(change[0].label.as_deref(), Some("Laptop"));
+    }
+
+    // ── ordinary accounts, pinned ──────────────────────────────────────────
+    //
+    // What hot, hardware, watch-only and multisig accounts build, sign and
+    // report, written out in a form that doesn't depend on the builder's
+    // random ordering (inputs and outputs sorted; signatures left out, since
+    // they follow the ordering). The same text, run against 0.1.91's code
+    // and against this one, must come out identical.
+
+    fn pin_psbt(p: &Psbt) -> String {
+        let tx = &p.unsigned_tx;
+        let mut ins: Vec<String> = tx
+            .input
+            .iter()
+            .zip(&p.inputs)
+            .map(|(i, pi)| {
+                format!(
+                    "in {} seq={:x} wutxo={:?} nwutxo={:?} bip32={:?} signed_by={:?} ws={:?} rs={:?} sighash={:?} tapkeys={:?} tapint={:?} final={}",
+                    i.previous_output,
+                    i.sequence.0,
+                    pi.witness_utxo.as_ref().map(|o| (o.value.to_sat(), o.script_pubkey.to_hex_string())),
+                    pi.non_witness_utxo.as_ref().map(|t| t.compute_txid()),
+                    pi.bip32_derivation,
+                    pi.partial_sigs.keys().collect::<Vec<_>>(),
+                    pi.witness_script.as_ref().map(|s| s.to_hex_string()),
+                    pi.redeem_script.as_ref().map(|s| s.to_hex_string()),
+                    pi.sighash_type,
+                    pi.tap_key_origins.keys().collect::<Vec<_>>(),
+                    pi.tap_internal_key,
+                    pi.final_script_witness.is_some() || pi.final_script_sig.is_some(),
+                )
+            })
+            .collect();
+        ins.sort();
+        let mut outs: Vec<String> = tx
+            .output
+            .iter()
+            .zip(&p.outputs)
+            .map(|(o, po)| {
+                format!(
+                    "out {} {} bip32={:?} ws={:?} rs={:?}",
+                    o.script_pubkey.to_hex_string(),
+                    o.value.to_sat(),
+                    po.bip32_derivation,
+                    po.witness_script.as_ref().map(|s| s.to_hex_string()),
+                    po.redeem_script.as_ref().map(|s| s.to_hex_string()),
+                )
+            })
+            .collect();
+        outs.sort();
+        format!("v={} lock={}\n{}\n{}\n", tx.version, tx.lock_time, ins.join("\n"), outs.join("\n"))
+    }
+
+    fn pin_quote(q: &SendQuote) -> String {
+        let (psbt, pj) = OnchainAccount::decode_handle(&q.handle).unwrap();
+        let mut s = format!(
+            "amount={} fee={} method={:?} private={} payjoin={} uri={:?} needs={:?} notes={:?} parts={}\n{}",
+            q.amount_sat,
+            q.fee_sat,
+            q.method,
+            q.private,
+            q.payjoin,
+            pj,
+            q.needs_signature.as_ref().map(|n| n.signatures_needed),
+            q.notes,
+            q.parts.len(),
+            pin_psbt(&psbt),
+        );
+        if let Some(n) = &q.needs_signature {
+            s += "exported:\n";
+            s += &pin_psbt(&OnchainAccount::psbt_from_b64(&n.psbt_base64).unwrap());
+        }
+        s
+    }
+
+    /// A finished transaction: its parts, sorted; each input's public key
+    /// (the last witness item) in place of its signature.
+    fn pin_tx(tx: &Transaction) -> String {
+        let mut ins: Vec<String> = tx
+            .input
+            .iter()
+            .map(|i| {
+                format!(
+                    "in {} seq={:x} sig={} witness_items={} last={}",
+                    i.previous_output,
+                    i.sequence.0,
+                    i.script_sig.to_hex_string(),
+                    i.witness.len(),
+                    i.witness.last().map(|w| if w.len() == 33 { w.iter().map(|b| format!("{b:02x}")).collect::<String>() } else { format!("{} bytes", w.len()) }).unwrap_or_default(),
+                )
+            })
+            .collect();
+        ins.sort();
+        let mut outs: Vec<String> = tx.output.iter().map(|o| format!("out {} {}", o.script_pubkey.to_hex_string(), o.value.to_sat())).collect();
+        outs.sort();
+        format!("v={} lock={}\n{}\n{}\n", tx.version, tx.lock_time, ins.join("\n"), outs.join("\n"))
+    }
+
+    async fn pin_account(a: &OnchainAccount) -> String {
+        let info = serde_json::to_string(&a.info().await.unwrap()).unwrap();
+        let mut pays: Vec<String> = a
+            .payments(50)
+            .await
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let mut v = serde_json::to_value(p).unwrap();
+                // Unconfirmed ones are stamped with the time the test ran.
+                v.as_object_mut().unwrap().remove("timestamp");
+                v.to_string()
+            })
+            .collect();
+        pays.sort();
+        let mut coins: Vec<String> = a.list_utxos().await.unwrap().iter().map(|u| serde_json::to_string(u).unwrap()).collect();
+        coins.sort();
+        format!("info {info}\npayments\n{}\ncoins\n{}\n", pays.join("\n"), coins.join("\n"))
+    }
+
+    async fn pin_everything() -> String {
+        use std::fmt::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let master = Seed::from_phrase(ABANDON).unwrap().master_xpriv(Network::Bitcoin).unwrap();
+        let mut out = String::new();
+        // Transactions built here get a different id each run (their parts
+        // are ordered at random), so they go by a name instead.
+        let mut built: Vec<(String, String)> = Vec::new();
+        let other = |name: &str, custody: Custody, signer: Option<Xpriv>, descriptors: DescriptorPair| {
+            OnchainAccount::open(OnchainConfig {
+                id: name.into(),
+                name: name.into(),
+                network: Network::Bitcoin,
+                db_path: dir.path().join(format!("{name}.db")),
+                esplora_url: None,
+                electrum_url: None,
+                descriptors,
+                custody,
+                signer,
+                payjoin_receive: false,
+                payjoin_dir: None,
+                group: None,
+                account_index: None,
+            })
+            .unwrap()
+        };
+        let coin_req = |sats: u64, coins: Vec<String>| SendRequest { coins: Some(coins), ..send_req(sats) };
+        let max_req = || SendRequest { amount_sat: None, send_max: true, ..send_req(0) };
+
+        // Hot: one coin; two coins both needed; everything; a coin picked by
+        // hand; signed and sent; then sped up and cancelled.
+        {
+            let d = dir.path().join("hot");
+            std::fs::create_dir_all(&d).unwrap();
+            let a = hot(&d);
+            let first = fund_confirmed(&a, 0, 150_000, 1).await;
+            writeln!(out, "## hot, one coin, 40,000\n{}", pin_quote(&a.prepare_send(send_req(40_000)).await.unwrap())).unwrap();
+            let second = fund_confirmed(&a, 1, 80_000, 2).await;
+            writeln!(out, "## hot, two coins, 200,000\n{}", pin_quote(&a.prepare_send(send_req(200_000)).await.unwrap())).unwrap();
+            writeln!(out, "## hot, everything\n{}", pin_quote(&a.prepare_send(max_req()).await.unwrap())).unwrap();
+            writeln!(out, "## hot, the second coin by hand, 30,000\n{}", pin_quote(&a.prepare_send(coin_req(30_000, vec![format!("{second}:0")])).await.unwrap())).unwrap();
+            writeln!(out, "## hot, too much\n{:?}", a.prepare_send(send_req(900_000)).await.map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            let mut labelled = coin_req(60_000, vec![format!("{first}:0")]);
+            labelled.note = Some("rent".into());
+            let q = a.prepare_send(labelled).await.unwrap();
+            let tx = broadcast_offline(&a, &q, None).await;
+            built.push((tx.compute_txid().to_string(), "HOT-SENT".into()));
+            writeln!(out, "## hot, sent\n{}{}", pin_tx(&tx), pin_account(&a).await).unwrap();
+            let txid = tx.compute_txid().to_string();
+            let mut details = serde_json::to_value(a.tx_details(&txid).await.unwrap()).unwrap();
+            // To the byte, these follow the signature's length (71 or 72 bytes).
+            details.as_object_mut().unwrap().remove("feeRate");
+            details.as_object_mut().unwrap().remove("vsize");
+            writeln!(out, "## hot, details\n{details}").unwrap();
+            for action in [BumpAction::SpeedUp, BumpAction::Cancel] {
+                let q = a.prepare_bump(&txid, action, FeePriority::Custom(12)).await.unwrap();
+                writeln!(out, "## hot, {action:?}\n{}", pin_quote(&q)).unwrap();
+            }
+            let q = a.prepare_bump(&txid, BumpAction::SpeedUp, FeePriority::Custom(12)).await.unwrap();
+            let tx2 = broadcast_offline(&a, &q, None).await;
+            built.push((tx2.compute_txid().to_string(), "HOT-SPED-UP".into()));
+            writeln!(out, "## hot, sped up\n{}{}", pin_tx(&tx2), pin_account(&a).await).unwrap();
+        }
+
+        // Hardware (a Coldcard-style native segwit account) and watch-only.
+        let single = descriptors::hot_single_sig(&master, Network::Bitcoin, 0).unwrap();
+        for (name, custody) in [
+            ("hardware", Custody::Hardware { device: "Coldcard Q".into(), fingerprint: "73c5da0a".into() }),
+            ("watch", Custody::WatchOnly),
+        ] {
+            let a = other(name, custody, None, single.clone());
+            fund_confirmed(&a, 0, 150_000, 3).await;
+            fund_confirmed(&a, 1, 80_000, 4).await;
+            for (what, r) in [("200,000", send_req(200_000)), ("everything", max_req())] {
+                let q = a.prepare_send(r).await;
+                writeln!(out, "## {name}, {what}\n{}", match &q { Ok(q) => pin_quote(q), Err(e) => format!("refused: {e}\n") }).unwrap();
+            }
+            if name == "hardware" {
+                // The "device" signs; the wallet finishes and records it.
+                let q = a.prepare_send(send_req(200_000)).await.unwrap();
+                let mut p = OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+                p.sign(&master, &bdk_wallet::bitcoin::secp256k1::Secp256k1::new()).unwrap();
+                let tx = broadcast_offline(&a, &q, Some(p.to_string())).await;
+                built.push((tx.compute_txid().to_string(), "HARDWARE-SENT".into()));
+                writeln!(out, "## hardware, sent\n{}", pin_tx(&tx)).unwrap();
+                let txid = tx.compute_txid().to_string();
+                for action in [BumpAction::SpeedUp, BumpAction::Cancel] {
+                    let q = a.prepare_bump(&txid, action, FeePriority::Custom(12)).await.unwrap();
+                    writeln!(out, "## hardware, {action:?}\n{}", pin_quote(&q)).unwrap();
+                }
+            }
+            writeln!(out, "## {name}, account\n{}", pin_account(&a).await).unwrap();
+        }
+
+        // BitBox02, taproot: what its PSBT carries.
+        {
+            let d = dir.path().join("bitbox");
+            std::fs::create_dir_all(&d).unwrap();
+            let a = bitbox_account(&d, bitbox::ScriptKind::Tr);
+            fund_confirmed(&a, 0, 150_000, 5).await;
+            writeln!(out, "## bitbox taproot, 40,000\n{}", pin_quote(&a.prepare_send(send_req(40_000)).await.unwrap())).unwrap();
+        }
+
+        // A 2-of-2 vault with this phone's key in it.
+        {
+            let theirs = Seed::from_phrase("legal winner thank year wave sausage worth useful legal winner thank yellow").unwrap().master_xpriv(Network::Bitcoin).unwrap();
+            let keys = [
+                descriptors::multisig_cosigner_key(&master, Network::Bitcoin, 0).unwrap(),
+                descriptors::multisig_cosigner_key(&theirs, Network::Bitcoin, 0).unwrap(),
+            ];
+            let pair = descriptors::multisig(2, &keys).unwrap();
+            let custody = Custody::Multisig { threshold: 2, total: 2, local_signers: 1 };
+            let a = other("vault", custody.clone(), Some(master), pair.clone());
+            let cosigner = other("cosigner", custody, Some(theirs), pair);
+            fund_confirmed(&a, 0, 150_000, 6).await;
+            fund_confirmed(&a, 1, 80_000, 7).await;
+            let q = a.prepare_send(send_req(200_000)).await.unwrap();
+            writeln!(out, "## vault, 200,000\n{}", pin_quote(&q)).unwrap();
+            let mut theirs_psbt = OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+            cosigner.sign_locally(&mut theirs_psbt).unwrap();
+            let tx = broadcast_offline(&a, &q, Some(theirs_psbt.to_string())).await;
+            built.push((tx.compute_txid().to_string(), "VAULT-SENT".into()));
+            writeln!(out, "## vault, sent\n{}{}", pin_tx(&tx), pin_account(&a).await).unwrap();
+        }
+        for (txid, name) in &built {
+            for vout in 0..4 {
+                out = out.replace(&format!("{txid}:{vout}"), &format!("{name}:*"));
+                out = out.replace(&format!("\"txid\":\"{txid}\",\"vout\":{vout}"), &format!("\"txid\":\"{name}\",\"vout\":\"*\""));
+            }
+            out = out.replace(txid, name);
+        }
+        out
+    }
+
+    fn pin_hash(text: &str) -> String {
+        use bdk_wallet::bitcoin::hashes::{sha256, Hash};
+        sha256::Hash::hash(text.as_bytes()).to_string()
+    }
+
+    /// Hot, hardware, watch-only and vault accounts build, sign and report
+    /// exactly what 0.1.91 did. The fixture was written by this same test
+    /// text running on 0.1.91's code (commit cdb2ece), before silent
+    /// payments touched the send path. It only changes on purpose.
+    #[tokio::test]
+    async fn ordinary_accounts_are_exactly_as_in_0_1_91() {
+        let now = pin_everything().await;
+        let then = include_str!("../tests/fixtures/ordinary-accounts-0.1.91.txt");
+        if now != then {
+            for (i, (a, b)) in then.lines().zip(now.lines()).enumerate() {
+                if a != b {
+                    panic!("line {} differs from 0.1.91:\n  then: {a}\n  now:  {b}", i + 1);
+                }
+            }
+            panic!("differs from 0.1.91 in length: {} lines then, {} now", then.lines().count(), now.lines().count());
+        }
+        assert_eq!(pin_hash(&now), "69dc173a29f717fe7868575d9641e78c58468026ab379031ecacc26b8481b0f4");
     }
 }

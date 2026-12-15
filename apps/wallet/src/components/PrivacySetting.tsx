@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { AccountInfo, TorCheck, TorStatus } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
+import { silentLine, useSilent } from "../state/silent";
 import { useWallet } from "../state/store";
 import { deviceTor, setTor, torLine, torPending, TOR_PARTS, useGroupTorRestart, useLinkedDevices, useTorStatus } from "../state/tor";
 import { Icon, type IconName } from "./Icon";
@@ -68,7 +69,166 @@ function PayjoinRow({ account }: { account: AccountInfo }) {
 }
 
 /** The screens under Settings → Privacy. */
-export type PrivacyView = "main" | "tor" | "onchain" | "payjoin" | "lightning";
+export type PrivacyView = "main" | "tor" | "onchain" | "payjoin" | "lightning" | "silent";
+
+/** Whether silent payments are on, for the Privacy page's line. `null` until read. */
+function useSilentOn(): boolean | null {
+  const view = useSilent((s) => s.view);
+  const load = useSilent((s) => s.load);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return view ? view.on : null;
+}
+
+/**
+ * Settings → Privacy → Silent payments. One hot on-chain account gets a
+ * reusable address; a scanning server finds the payments made to it. The
+ * server is told enough to see what arrives (never to spend), which is
+ * said here, next to the choice of server, before anything is switched on.
+ */
+function SilentSetting() {
+  const { view, load, set, rescan } = useSilent();
+  const notify = useWallet((s) => s.notify);
+  const [busy, setBusy] = useState(false);
+  /** Which server choice is showing; null: whatever is saved. */
+  const [ownPicked, setOwnPicked] = useState<boolean | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+  // While it's on, keep the status line true: often until it's up to date, then now and then.
+  const phase = view?.on ? view.status?.phase : "off";
+  useEffect(() => {
+    if (!view?.on) return;
+    const t = setInterval(() => void load(), phase === "ready" ? 15_000 : 1_500);
+    return () => clearInterval(t);
+  }, [view?.on, phase, load]);
+
+  if (!view) return <p className="empty">One moment…</p>;
+  if (!view.account)
+    return (
+      <p className="privacy-lead">
+        Silent payments need an on-chain account kept on this device. Add one under Accounts, then come back.
+      </p>
+    );
+
+  const account = view.account;
+  const own = ownPicked ?? (!!view.ownServer || !view.publicServer);
+  const typed = (address ?? view.ownServer ?? "").trim();
+  const line = silentLine(view);
+  const apply = async (on: boolean, acct: string, server: string | null) => {
+    setBusy(true);
+    try {
+      await set(on, acct, server);
+    } catch (e) {
+      notify("error", errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const flip = (on: boolean) => {
+    if (on && own && !typed) {
+      notify("error", "Enter your server's address first");
+      return;
+    }
+    void apply(on, account, own ? typed || null : null);
+  };
+  const name = view.accounts.find((a) => a.id === account)?.name ?? "";
+
+  return (
+    <>
+      <div className="group privacy-tor">
+        <label className="cell">
+          <span className="settings-icon silent-icon" aria-hidden>
+            <Icon name="repeat" size={22} />
+          </span>
+          <span className="grow gift-lines">
+            <span className="row-title">Reusable address</span>
+            <span className={`privacy-state ${line.tone}`}>
+              {line.tone !== "off" && <span className="privacy-dot" aria-hidden />}
+              {line.tone === "off" ? "One address to share, again and again" : line.text}
+            </span>
+          </span>
+          {busy ? <span className="spinner small" aria-label="Switching" /> : <input type="checkbox" role="switch" aria-label="Silent payments" checked={view.on} onChange={(e) => flip(e.target.checked)} style={SWITCH} />}
+        </label>
+        {view.accounts.length > 1 ? (
+          <SelectRow label="Receives into" value={account} onChange={(id) => void apply(view.on, id, view.ownServer)} options={view.accounts.map((a) => ({ value: a.id, label: a.name }))} />
+        ) : (
+          <div className="cell">
+            <span className="grow">Receives into</span>
+            <span className="value">{name}</span>
+          </div>
+        )}
+      </div>
+      {view.accounts.length > 1 && <p className="group-note">Each account has its own reusable address. Only the one chosen here is watched.</p>}
+
+      {view.on && view.status?.phase === "error" && (
+        <p className="notice" role="alert">
+          <strong>Can't reach the server</strong>
+          {view.status.error ? ` (${view.status.error})` : ""}. The wallet keeps trying. What you've already received is safe and still spendable.
+        </p>
+      )}
+
+      <p className="group-label">Who finds your payments</p>
+      <div role="radiogroup" aria-label="Who finds your payments">
+        {view.publicServer && (
+          <Choice
+            title="Public server"
+            sub="Works straight away"
+            on={!own}
+            onClick={() => {
+              setOwnPicked(false);
+              if (view.ownServer) void apply(view.on, account, null);
+            }}
+          />
+        )}
+        <Choice title="Your own server" sub="Most private. Needs Frigate on your node" on={own} onClick={() => setOwnPicked(true)} />
+      </div>
+      {own && (
+        <div className="group">
+          <label className="cell">
+            <span className="visually-hidden">Your server's address</span>
+            <input className="editable mono" value={address ?? view.ownServer ?? ""} placeholder="ssl://your-node:50002" autoCapitalize="none" autoCorrect="off" spellCheck={false} onChange={(e) => setAddress(e.target.value)} />
+          </label>
+          <button className="cell" disabled={busy || !typed || typed === view.ownServer} onClick={() => void apply(view.on, account, typed)}>
+            <span className="grow" style={{ color: "var(--accent-ink, var(--accent))" }}>
+              {typed && typed === view.ownServer ? "Using this server" : "Use this server"}
+            </span>
+          </button>
+        </div>
+      )}
+      <p className="notice silent-notice">
+        <Icon name="info" size={18} />
+        <span>
+          {own ? (
+            <>
+              <strong>Your server sees what you receive here.</strong> Nobody else does. It can never spend.
+            </>
+          ) : (
+            <>
+              <strong>This server can see what you receive here.</strong> It can never spend.
+            </>
+          )}
+        </span>
+      </p>
+
+      {view.on && (
+        <div className="group">
+          <button className="cell" disabled={busy} onClick={() => void (async () => { setBusy(true); try { await rescan(); } catch (e) { notify("error", errorText(e)); } finally { setBusy(false); } })()}>
+            <span className="grow gift-lines">
+              <span className="row-title">Look further back</span>
+              <span className="row-sub">If this wallet's phrase already had a reusable address somewhere else. Takes about half a minute</span>
+            </span>
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
+      )}
+      <p className="group-note">Experimental: try a small amount first. The payer's wallet has to support silent payments. Hardware wallets and vaults can't receive them yet.</p>
+    </>
+  );
+}
 
 /** One line of the Privacy page: a tinted icon, a name, its current setting. */
 function NavRow({ icon, tint, title, value, onClick }: { icon: IconName; tint: string; title: string; value: string; onClick: () => void }) {
@@ -197,6 +357,7 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
   const style = layout?.spendStyle ?? "efficient";
   const lightning = !ecashOff && !!hub;
 
+  const silentOn = useSilentOn();
   const tor = useTorStatus();
   const torOn = !!privacy.tor;
   const [switchingTor, setSwitchingTor] = useState(false);
@@ -300,6 +461,8 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
       </>
     );
 
+  if (view === "silent") return <SilentSetting />;
+
   if (view === "lightning")
     return (
       <>
@@ -369,6 +532,25 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
         {hot.length > 0 && <NavRow icon="swap" tint="#1f8a70" title="Payjoin" value={payjoin ? `${payjoin.on} of ${payjoin.of}` : ""} onClick={() => go("payjoin")} />}
         {lightning && <NavRow icon="bolt" tint="#b8860b" title="Lightning" value={privacy.lightningPrivate ? "Private" : "Fast"} onClick={() => go("lightning")} />}
       </div>
+
+      {hot.length > 0 && (
+        <>
+          <p className="group-label">Receiving</p>
+          <div className="group">
+            <button className="cell settings-row" onClick={() => go("silent")}>
+              <span className="settings-icon" style={{ background: "#7a5cf0" }} aria-hidden>
+                <Icon name="repeat" size={18} />
+              </span>
+              <span className="grow gift-lines">
+                <span className="row-title">Silent payments</span>
+                <span className="tag-outline">Experimental</span>
+              </span>
+              <span className="value">{silentOn === null ? "" : silentOn ? "On" : "Off"}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }

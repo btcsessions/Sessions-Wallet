@@ -24,7 +24,7 @@ import { posCurrency, posRoutes, usePos } from "../state/pos";
 
 const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
 
-type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "backup" | "spend" | "trade" | "pos" | "pos-items" | "pos-currency" | "pos-payments" | "pos-device" | "ecash" | "advanced";
+type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "privacy-silent" | "backup" | "spend" | "trade" | "pos" | "pos-items" | "pos-currency" | "pos-payments" | "pos-device" | "ecash" | "advanced";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
@@ -36,6 +36,7 @@ const TITLES: Record<Page, string> = {
   "privacy-onchain": "On-chain sends",
   "privacy-payjoin": "Payjoin",
   "privacy-lightning": "Lightning",
+  "privacy-silent": "Silent payments",
   backup: "Backup & devices",
   spend: "Spend",
   trade: "Buy/Sell",

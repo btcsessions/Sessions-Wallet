@@ -1,0 +1,197 @@
+## hot, one coin, 40,000
+amount=40000 fee=422 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=[] parts=0
+v=2 lock=100
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00143e34985dca6fddc9fb369940e4c7d8e2873f529c 109578 bip32={PublicKey(a6e100579b1b4cfac58584419b1ed09c8b6402781fafdbe3b89a428e88245302d5d2615e5c9557bc46ad486bb2dc5871899b91a3abad3b069eb5bcfdbdf38141): (73c5da0a, 84'/0'/0'/1/0)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 40000 bip32={} ws=None rs=None
+
+## hot, two coins, 200,000
+amount=200000 fee=626 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=[] parts=0
+v=2 lock=100
+in 1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00144227d834f1aae95273f0c87495f4ff0cb3665452 29374 bip32={PublicKey(b6dc9aa29d738a6375f730c6a8c5ce91622e18b4847e6ff43a5b751cf71df7dce34e4afffeec1eda64fdbec6c1bb288a1caf75278c74a95c48c18a9c977a6114): (73c5da0a, 84'/0'/0'/1/1)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+
+## hot, everything
+amount=229467 fee=533 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=[] parts=0
+v=2 lock=100
+in 1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 229467 bip32={} ws=None rs=None
+
+## hot, the second coin by hand, 30,000
+amount=30000 fee=422 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=[] parts=0
+v=2 lock=100
+in 1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 001499fbf4deb41fe12ad4386ade9563ad5896898aa8 49578 bip32={PublicKey(fa2706bac5dbcca4f43f3cfea3948e56ee2300f60812cd788fad6634b1d4a89b56deec6b8207f1852e070e6ab75602362dbc2ec47546ff1dc028eb36c26f7ea6): (73c5da0a, 84'/0'/0'/1/2)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 30000 bip32={} ws=None rs=None
+
+## hot, too much
+Err("not enough funds: need 900000 sats, have 230000 sats")
+## hot, sent
+v=2 lock=100
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd sig= witness_items=2 last=0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c
+out 00146699dcb439b655f30e207bb363b5be98afc595cf 89578
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 60000
+info {"id":"savings","name":"Savings","rail":"onchain","custody":{"type":"hot"},"balance":{"confirmed":169578,"pendingIn":0,"pendingOut":60422},"receives":["bitcoinAddress"],"pays":["bitcoinAddress"],"group":null,"accountIndex":null,"scanning":true,"scanError":null,"scanStatus":null}
+payments
+{"account":"savings","amountSat":150000,"description":null,"direction":"incoming","feeSat":0,"id":"a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f","method":"bitcoinAddress","status":"pending"}
+{"account":"savings","amountSat":60000,"description":"rent","direction":"outgoing","feeSat":422,"id":"HOT-SENT","method":"bitcoinAddress","status":"pending"}
+{"account":"savings","amountSat":80000,"description":null,"direction":"incoming","feeSat":0,"id":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555","method":"bitcoinAddress","status":"complete"}
+coins
+{"outpoint":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555:0","txid":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555","vout":0,"amountSat":80000,"address":"bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g","label":null,"confirmations":1,"frozen":false,"change":false}
+{"outpoint":"HOT-SENT:*","txid":"HOT-SENT","vout":"*","amountSat":89578,"address":"bc1qv6vaedpeke2lxr3q0wek8dd7nzhut9w0eqkz9z","label":"rent","confirmations":0,"frozen":false,"change":true}
+
+## hot, details
+{"blockHeight":null,"blockTime":null,"canCancel":true,"canSpeedUp":true,"confirmations":0,"feeSat":422,"speedUpKind":"rbf","txid":"HOT-SENT"}
+## hot, SpeedUp
+amount=0 fee=1692 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=["This replaces your earlier transaction with the same payment and a higher fee."] parts=0
+v=2 lock=100
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00146699dcb439b655f30e207bb363b5be98afc595cf 88308 bip32={PublicKey(df1ea94b1a8c083d635320b5c23fb829088e0efbd75ca90fa26f17a3b643d2d095d8435ff7443c97ab22ec30105eb20d1b52664a4638cb44a62b8001af31f953): (73c5da0a, 84'/0'/0'/1/3)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 60000 bip32={} ws=None rs=None
+
+## hot, Cancel
+amount=0 fee=1320 method=BitcoinAddress private=false payjoin=false uri=None needs=None notes=["This replaces your earlier transaction.", "If it confirms first, the payment is cancelled and 148680 sats come back to this account.", "If the original confirms first, the payment goes through and this does nothing."] parts=0
+v=2 lock=100
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014cac761261fb3db5b0253e28a96ddf55dbac2b251 148680 bip32={PublicKey(52d9a09070a9a374b0c522d3313c3417d70cbf7d269e9b1e3c7dcc3b57e7dea8cecaeeff032a4b5e4f3868aa78708a0f8b3ba1534f8788c6b3eede7edf7233b7): (73c5da0a, 84'/0'/0'/1/4)} ws=None rs=None
+
+## hot, sped up
+v=2 lock=100
+in a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f:0 seq=fffffffd sig= witness_items=2 last=0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c
+out 00146699dcb439b655f30e207bb363b5be98afc595cf 88308
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 60000
+info {"id":"savings","name":"Savings","rail":"onchain","custody":{"type":"hot"},"balance":{"confirmed":168308,"pendingIn":0,"pendingOut":61692},"receives":["bitcoinAddress"],"pays":["bitcoinAddress"],"group":null,"accountIndex":null,"scanning":true,"scanError":null,"scanStatus":null}
+payments
+{"account":"savings","amountSat":150000,"description":null,"direction":"incoming","feeSat":0,"id":"a1106c26a9168ec45986eaaa3418ab303954f1a7fb994f385ba8e1f8a5523e2f","method":"bitcoinAddress","status":"pending"}
+{"account":"savings","amountSat":60000,"description":"rent","direction":"outgoing","feeSat":1692,"id":"HOT-SPED-UP","method":"bitcoinAddress","status":"pending"}
+{"account":"savings","amountSat":80000,"description":null,"direction":"incoming","feeSat":0,"id":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555","method":"bitcoinAddress","status":"complete"}
+coins
+{"outpoint":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555:0","txid":"1d7bc4bccb22f49e6d283fb0ae2ee210eb596fcbba5c3b15a7eba8a92a236555","vout":0,"amountSat":80000,"address":"bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g","label":null,"confirmations":1,"frozen":false,"change":false}
+{"outpoint":"HOT-SPED-UP:*","txid":"HOT-SPED-UP","vout":"*","amountSat":88308,"address":"bc1qv6vaedpeke2lxr3q0wek8dd7nzhut9w0eqkz9z","label":"rent","confirmations":0,"frozen":false,"change":true}
+
+## hardware, 200,000
+amount=200000 fee=626 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=[] parts=0
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00143e34985dca6fddc9fb369940e4c7d8e2873f529c 29374 bip32={PublicKey(a6e100579b1b4cfac58584419b1ed09c8b6402781fafdbe3b89a428e88245302d5d2615e5c9557bc46ad486bb2dc5871899b91a3abad3b069eb5bcfdbdf38141): (73c5da0a, 84'/0'/0'/1/0)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+exported:
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00143e34985dca6fddc9fb369940e4c7d8e2873f529c 29374 bip32={PublicKey(a6e100579b1b4cfac58584419b1ed09c8b6402781fafdbe3b89a428e88245302d5d2615e5c9557bc46ad486bb2dc5871899b91a3abad3b069eb5bcfdbdf38141): (73c5da0a, 84'/0'/0'/1/0)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+
+## hardware, everything
+amount=229467 fee=533 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=[] parts=0
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 229467 bip32={} ws=None rs=None
+exported:
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 229467 bip32={} ws=None rs=None
+
+## hardware, sent
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd sig= witness_items=2 last=03e775fd51f0dfb8cd865d9ff1cca2a158cf651fe997fdc9fee9c1d3b5e995ea77
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd sig= witness_items=2 last=0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c
+out 00144227d834f1aae95273f0c87495f4ff0cb3665452 29374
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000
+
+## hardware, SpeedUp
+amount=0 fee=2508 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=["This replaces your earlier transaction with the same payment and a higher fee."] parts=0
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00144227d834f1aae95273f0c87495f4ff0cb3665452 27492 bip32={PublicKey(b6dc9aa29d738a6375f730c6a8c5ce91622e18b4847e6ff43a5b751cf71df7dce34e4afffeec1eda64fdbec6c1bb288a1caf75278c74a95c48c18a9c977a6114): (73c5da0a, 84'/0'/0'/1/1)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+exported:
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 00144227d834f1aae95273f0c87495f4ff0cb3665452 27492 bip32={PublicKey(b6dc9aa29d738a6375f730c6a8c5ce91622e18b4847e6ff43a5b751cf71df7dce34e4afffeec1eda64fdbec6c1bb288a1caf75278c74a95c48c18a9c977a6114): (73c5da0a, 84'/0'/0'/1/1)} ws=None rs=None
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+
+## hardware, Cancel
+amount=0 fee=2136 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=["This replaces your earlier transaction.", "If it confirms first, the payment is cancelled and 227864 sats come back to this account.", "If the original confirms first, the payment goes through and this does nothing."] parts=0
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 001499fbf4deb41fe12ad4386ade9563ad5896898aa8 227864 bip32={PublicKey(fa2706bac5dbcca4f43f3cfea3948e56ee2300f60812cd788fad6634b1d4a89b56deec6b8207f1852e070e6ab75602362dbc2ec47546ff1dc028eb36c26f7ea6): (73c5da0a, 84'/0'/0'/1/2)} ws=None rs=None
+exported:
+v=2 lock=100
+in 3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0 seq=fffffffd wutxo=Some((80000, "00149c90f934ea51fa0f6504177043e0908da6929983")) nwutxo=Some(3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5) bip32={PublicKey(77ea95e9b5d3c1e9fec9fd97e91f65cf58a1a2ccf19f5d86cdb8dff051fd75e7af3ee428c9d484a23e3cc66e647897b26793709aafdbe57833113045db6ddf54): (73c5da0a, 84'/0'/0'/0/1)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0 seq=fffffffd wutxo=Some((150000, "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2")) nwutxo=Some(7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c) bip32={PublicKey(3caf912d9cefbef53b75f0d5790f35ae2c48f3f524368d5f6e0a42ddd04fd53079f6e29970bcbecc421605c2eb85c6d4a77a0b51c7c286f6a72808ce59717104): (73c5da0a, 84'/0'/0'/0/0)} signed_by=[] ws=None rs=None sighash=None tapkeys=[] tapint=None final=false
+out 001499fbf4deb41fe12ad4386ade9563ad5896898aa8 227864 bip32={PublicKey(fa2706bac5dbcca4f43f3cfea3948e56ee2300f60812cd788fad6634b1d4a89b56deec6b8207f1852e070e6ab75602362dbc2ec47546ff1dc028eb36c26f7ea6): (73c5da0a, 84'/0'/0'/1/2)} ws=None rs=None
+
+## hardware, account
+info {"id":"hardware","name":"hardware","rail":"onchain","custody":{"type":"hardware","device":"Coldcard Q","fingerprint":"73c5da0a"},"balance":{"confirmed":29374,"pendingIn":0,"pendingOut":200626},"receives":["bitcoinAddress"],"pays":["bitcoinAddress"],"group":null,"accountIndex":null,"scanning":true,"scanError":null,"scanStatus":null}
+payments
+{"account":"hardware","amountSat":150000,"description":null,"direction":"incoming","feeSat":0,"id":"7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c","method":"bitcoinAddress","status":"pending"}
+{"account":"hardware","amountSat":200000,"description":null,"direction":"outgoing","feeSat":626,"id":"HARDWARE-SENT","method":"bitcoinAddress","status":"pending"}
+{"account":"hardware","amountSat":80000,"description":null,"direction":"incoming","feeSat":0,"id":"3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5","method":"bitcoinAddress","status":"complete"}
+coins
+{"outpoint":"HARDWARE-SENT:*","txid":"HARDWARE-SENT","vout":"*","amountSat":29374,"address":"bc1qggnasd834t54yulsep6fta8lpjekv4zj6gv5rf","label":null,"confirmations":0,"frozen":false,"change":true}
+
+## watch, 200,000
+refused: this account can't spend from a watch-only account
+
+## watch, everything
+refused: this account can't spend from a watch-only account
+
+## watch, account
+info {"id":"watch","name":"watch","rail":"onchain","custody":{"type":"watchOnly"},"balance":{"confirmed":80000,"pendingIn":150000,"pendingOut":0},"receives":["bitcoinAddress"],"pays":[],"group":null,"accountIndex":null,"scanning":true,"scanError":null,"scanStatus":null}
+payments
+{"account":"watch","amountSat":150000,"description":null,"direction":"incoming","feeSat":0,"id":"7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c","method":"bitcoinAddress","status":"pending"}
+{"account":"watch","amountSat":80000,"description":null,"direction":"incoming","feeSat":0,"id":"3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5","method":"bitcoinAddress","status":"complete"}
+coins
+{"outpoint":"3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5:0","txid":"3ad375b8de8965dc490aca2e5657f62977cb8ad31815bc06ed87b2cc2191b4e5","vout":0,"amountSat":80000,"address":"bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g","label":null,"confirmations":1,"frozen":false,"change":false}
+{"outpoint":"7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c:0","txid":"7eb58b035b0fb1feea688088cd7f5b99615cb225dfd9984f35c1a5deb0ec295c","vout":0,"amountSat":150000,"address":"bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu","label":null,"confirmations":0,"frozen":false,"change":false}
+
+## bitbox taproot, 40,000
+amount=40000 fee=428 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=[] parts=0
+v=2 lock=100
+in 187f523db9da301a8e467938b65de514f85d70171821d65c7ce7bee45bf2c5f3:0 seq=fffffffd wutxo=Some((150000, "5120a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c")) nwutxo=None bip32={} signed_by=[] ws=None rs=None sighash=None tapkeys=[XOnlyPublicKey(15c16fcdd7c56f3c22f16c107967380bbaa8f770f6c2fbc5dd7b894dc64b8acc34381a79850d18f8674f7d7352f29d99dcae12e8a87de3f590df51e00a546f7e)] tapint=Some(XOnlyPublicKey(15c16fcdd7c56f3c22f16c107967380bbaa8f770f6c2fbc5dd7b894dc64b8acc34381a79850d18f8674f7d7352f29d99dcae12e8a87de3f590df51e00a546f7e)) final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 40000 bip32={} ws=None rs=None
+out 5120882d74e5d0572d5a816cef0041a96b6c1de832f6f9676d9605c44d5e9a97d3dc 109572 bip32={} ws=None rs=None
+exported:
+v=2 lock=100
+in 187f523db9da301a8e467938b65de514f85d70171821d65c7ce7bee45bf2c5f3:0 seq=fffffffd wutxo=Some((150000, "5120a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c")) nwutxo=None bip32={} signed_by=[] ws=None rs=None sighash=None tapkeys=[XOnlyPublicKey(15c16fcdd7c56f3c22f16c107967380bbaa8f770f6c2fbc5dd7b894dc64b8acc34381a79850d18f8674f7d7352f29d99dcae12e8a87de3f590df51e00a546f7e)] tapint=Some(XOnlyPublicKey(15c16fcdd7c56f3c22f16c107967380bbaa8f770f6c2fbc5dd7b894dc64b8acc34381a79850d18f8674f7d7352f29d99dcae12e8a87de3f590df51e00a546f7e)) final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 40000 bip32={} ws=None rs=None
+out 5120882d74e5d0572d5a816cef0041a96b6c1de832f6f9676d9605c44d5e9a97d3dc 109572 bip32={} ws=None rs=None
+
+## vault, 200,000
+amount=200000 fee=830 method=BitcoinAddress private=false payjoin=false uri=None needs=Some(1) notes=[] parts=0
+v=2 lock=100
+in 6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9:0 seq=fffffffd wutxo=Some((80000, "0020092828fe1808e4356f2ab8e293bae4c59d75db4c8a9cd553a0da0e9ea698b5c9")) nwutxo=Some(6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9) bip32={PublicKey(3d17b33eacacec1301a7000a3806f097c9d83686abab679129cbe90f1eb955053222cbe0b0dbb6db02281dedb636e0a26f18543653420575bd13c7eac774043c): (73c5da0a, 48'/0'/0'/2'/0/1), PublicKey(67d13b20702f1c5c63354142588953dc07379c9b8c8e2590dc695464ad7ba3105b39b161069a07cfc714e176d7d3fe3e3e5f8f04c9411d92d2846419f16a9680): (b8688df1, 48'/0'/0'/2'/0/1)} signed_by=[PublicKey { compressed: true, inner: PublicKey(3d17b33eacacec1301a7000a3806f097c9d83686abab679129cbe90f1eb955053222cbe0b0dbb6db02281dedb636e0a26f18543653420575bd13c7eac774043c) }] ws=Some("5221020555b91e0fe9cb299167abab8636d8c997f006380a00a70113ecacac3eb3173d210310a37bad645469dc90258e8c9b9c3707dc538958424135635c1c2f70203bd16752ae") rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273:0 seq=fffffffd wutxo=Some((150000, "002085a1100caa636633bc1a2158cd5ea077c42e95c75c141907d574a5aedd9c6d1b")) nwutxo=Some(7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273) bip32={PublicKey(d82223265ed747d6be8f8b6003d739bb5cc8d45f45d70893ce2d6f3df68d818e301dfc113972f99a2663614fd45ca27eaa52ce6ce85eb347921efa8fde8ef1d3): (b8688df1, 48'/0'/0'/2'/0/0), PublicKey(e014c526c61a72672b664dbf36d24f417f76babba18cf4d4587c6c75c25319dc696be7cebef109c6d0001fa43cf1f0c6be5df158ab62d57c6037ce20f9db9e9f): (73c5da0a, 48'/0'/0'/2'/0/0)} signed_by=[PublicKey { compressed: true, inner: PublicKey(e014c526c61a72672b664dbf36d24f417f76babba18cf4d4587c6c75c25319dc696be7cebef109c6d0001fa43cf1f0c6be5df158ab62d57c6037ce20f9db9e9f) }] ws=Some("5221028e818df63d6f2dce9308d7455fd4c85cbb39d703608b8fbed647d75e262322d82103dc1953c2756c7c58d4f48ca1bbba767f414fd236bf4d662b67721ac626c514e052ae") rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+out 002067c7c89773b87fd80c564b4899af873e8010845cf2fd56c8a5fb053d8076ec16 29170 bip32={PublicKey(862fb068caa1181eb357184ffc93949794d67bcb4b959b26b7a6bd28889b109cdcc96a6e135e213ee13334c81de3d62a699725112eba0130399016c70af358c9): (b8688df1, 48'/0'/0'/2'/1/0), PublicKey(feaf6f8dbd5b989a541500503c8a828d93e9e21b55c024234d5f558b85361c48818a1db221d1665a381d14f828b6ed6eacdf05975e4d938c33af98b2946c94f3): (73c5da0a, 48'/0'/0'/2'/1/0)} ws=Some("5221029c109b8828bda6b7269b954bcb7bd694979493fc4f1857b31e18a1ca68b02f862103481c36858b555f4d2324c0551be2e9938d828a3c500015549a985bbd8d6faffe52ae") rs=None
+exported:
+v=2 lock=100
+in 6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9:0 seq=fffffffd wutxo=Some((80000, "0020092828fe1808e4356f2ab8e293bae4c59d75db4c8a9cd553a0da0e9ea698b5c9")) nwutxo=Some(6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9) bip32={PublicKey(3d17b33eacacec1301a7000a3806f097c9d83686abab679129cbe90f1eb955053222cbe0b0dbb6db02281dedb636e0a26f18543653420575bd13c7eac774043c): (73c5da0a, 48'/0'/0'/2'/0/1), PublicKey(67d13b20702f1c5c63354142588953dc07379c9b8c8e2590dc695464ad7ba3105b39b161069a07cfc714e176d7d3fe3e3e5f8f04c9411d92d2846419f16a9680): (b8688df1, 48'/0'/0'/2'/0/1)} signed_by=[PublicKey { compressed: true, inner: PublicKey(3d17b33eacacec1301a7000a3806f097c9d83686abab679129cbe90f1eb955053222cbe0b0dbb6db02281dedb636e0a26f18543653420575bd13c7eac774043c) }] ws=Some("5221020555b91e0fe9cb299167abab8636d8c997f006380a00a70113ecacac3eb3173d210310a37bad645469dc90258e8c9b9c3707dc538958424135635c1c2f70203bd16752ae") rs=None sighash=None tapkeys=[] tapint=None final=false
+in 7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273:0 seq=fffffffd wutxo=Some((150000, "002085a1100caa636633bc1a2158cd5ea077c42e95c75c141907d574a5aedd9c6d1b")) nwutxo=Some(7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273) bip32={PublicKey(d82223265ed747d6be8f8b6003d739bb5cc8d45f45d70893ce2d6f3df68d818e301dfc113972f99a2663614fd45ca27eaa52ce6ce85eb347921efa8fde8ef1d3): (b8688df1, 48'/0'/0'/2'/0/0), PublicKey(e014c526c61a72672b664dbf36d24f417f76babba18cf4d4587c6c75c25319dc696be7cebef109c6d0001fa43cf1f0c6be5df158ab62d57c6037ce20f9db9e9f): (73c5da0a, 48'/0'/0'/2'/0/0)} signed_by=[PublicKey { compressed: true, inner: PublicKey(e014c526c61a72672b664dbf36d24f417f76babba18cf4d4587c6c75c25319dc696be7cebef109c6d0001fa43cf1f0c6be5df158ab62d57c6037ce20f9db9e9f) }] ws=Some("5221028e818df63d6f2dce9308d7455fd4c85cbb39d703608b8fbed647d75e262322d82103dc1953c2756c7c58d4f48ca1bbba767f414fd236bf4d662b67721ac626c514e052ae") rs=None sighash=None tapkeys=[] tapint=None final=false
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000 bip32={} ws=None rs=None
+out 002067c7c89773b87fd80c564b4899af873e8010845cf2fd56c8a5fb053d8076ec16 29170 bip32={PublicKey(862fb068caa1181eb357184ffc93949794d67bcb4b959b26b7a6bd28889b109cdcc96a6e135e213ee13334c81de3d62a699725112eba0130399016c70af358c9): (b8688df1, 48'/0'/0'/2'/1/0), PublicKey(feaf6f8dbd5b989a541500503c8a828d93e9e21b55c024234d5f558b85361c48818a1db221d1665a381d14f828b6ed6eacdf05975e4d938c33af98b2946c94f3): (73c5da0a, 48'/0'/0'/2'/1/0)} ws=Some("5221029c109b8828bda6b7269b954bcb7bd694979493fc4f1857b31e18a1ca68b02f862103481c36858b555f4d2324c0551be2e9938d828a3c500015549a985bbd8d6faffe52ae") rs=None
+
+## vault, sent
+v=2 lock=100
+in 6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9:0 seq=fffffffd sig= witness_items=4 last=71 bytes
+in 7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273:0 seq=fffffffd sig= witness_items=4 last=71 bytes
+out 0014e8df018c7e326cc253faac7e46cdc51e68542c42 200000
+out 002067c7c89773b87fd80c564b4899af873e8010845cf2fd56c8a5fb053d8076ec16 29170
+info {"id":"vault","name":"vault","rail":"onchain","custody":{"type":"multisig","threshold":2,"total":2,"local_signers":1},"balance":{"confirmed":29170,"pendingIn":0,"pendingOut":200830},"receives":["bitcoinAddress"],"pays":["bitcoinAddress"],"group":null,"accountIndex":null,"scanning":true,"scanError":null,"scanStatus":null}
+payments
+{"account":"vault","amountSat":150000,"description":null,"direction":"incoming","feeSat":0,"id":"7cf55d17ea8d4a6077ba488d4aeaaeaab5d28c3d06e42c99443a67c8d8017273","method":"bitcoinAddress","status":"pending"}
+{"account":"vault","amountSat":200000,"description":null,"direction":"outgoing","feeSat":830,"id":"VAULT-SENT","method":"bitcoinAddress","status":"pending"}
+{"account":"vault","amountSat":80000,"description":null,"direction":"incoming","feeSat":0,"id":"6b06c0ac7352995528e49ff99376c0e80e4a28ea7aa80506fa1cc0610cb1f7c9","method":"bitcoinAddress","status":"complete"}
+coins
+{"outpoint":"VAULT-SENT:*","txid":"VAULT-SENT","vout":"*","amountSat":29170,"address":"bc1qvlru39mnhplasrzkfdyfntu886qpppzu7t74dj99lvznmqrkastqhspq0q","label":null,"confirmations":0,"frozen":false,"change":true}
+

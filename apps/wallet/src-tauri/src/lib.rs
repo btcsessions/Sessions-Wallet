@@ -31,6 +31,7 @@ mod nwc;
 mod passkey;
 mod paylabels;
 mod pos;
+mod silent;
 mod spend;
 mod state;
 mod tor;
@@ -388,6 +389,9 @@ pub fn run() {
             node::forget_node,
             pos::pos_settings,
             pos::save_pos_settings,
+            silent::silent_view,
+            silent::silent_set,
+            silent::silent_rescan,
             node::chain_status,
             node::allow_local_network,
             private::private_pay_prepare,

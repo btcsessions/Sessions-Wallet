@@ -1,0 +1,23 @@
+name: Silent payments server check
+
+# Talks to the real public scanning server (frigate.2140.dev) with a
+# throwaway key: connect, check it scans for silent payments, subscribe,
+# wait until it's up to date. Run by hand, or by pushing to `silent-check`.
+on:
+  push:
+    branches: [silent-check]
+  workflow_dispatch:
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  frigate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -y -q protobuf-compiler
+      - run: cargo test -p rail-onchain live_frigate -- --ignored --nocapture

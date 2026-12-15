@@ -32,7 +32,12 @@ bdk_electrum = { version = "0.24", default-features = false }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
+# Silent payment addresses (sp1…) are bech32m, longer than bitcoin's own.
+bech32 = "0.11"
 
 
 [dev-dependencies]
 tempfile = "3"
+# Bitcoin Core's own consensus code (tests only): proves transactions that
+# spend silent payment coins are valid, signatures and all.
+bitcoinconsensus = "0.106"

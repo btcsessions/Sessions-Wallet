@@ -359,6 +359,11 @@ pub struct Config {
     /// backup's `layouts`, not its `config` (see `backup::POS`).
     #[serde(default)]
     pub pos: crate::pos::PosSettings,
+    /// Silent payments receiving (see `silent`). Off unless switched on.
+    /// Shared by linked devices through the backup's `layouts`, not its
+    /// `config` (see `backup::SILENT`).
+    #[serde(default)]
+    pub silent: crate::silent::SilentSettings,
 }
 
 /// A node saved under a name.
@@ -471,6 +476,7 @@ impl Config {
             nodes: Vec::new(),
             shared_node: None,
             pos: Default::default(),
+            silent: Default::default(),
         }
     }
 

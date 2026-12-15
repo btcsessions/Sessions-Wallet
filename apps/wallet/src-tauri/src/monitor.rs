@@ -864,6 +864,9 @@ impl ElectrumSession<'_> {
                             self.changed(conn, &hash, account).await?;
                         }
                     }
+                    // Only a scanning server sends these, on a connection
+                    // of its own (rail-onchain's `silent_watch`).
+                    Some(Notification::Silent { .. }) => {}
                 },
                 cmd = rx.recv() => match cmd {
                     None => return Ok(()),

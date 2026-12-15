@@ -9,6 +9,7 @@ import type {
   ConnectionTest,
   NodeList,
   PosSettings,
+  SilentView,
   ChainStatus,
   SyncDirection,
   AccountInfo,
@@ -411,6 +412,12 @@ export interface WalletApi {
   posSettings(): Promise<PosSettings>;
   /** Save them (checked: names, prices, accounts). Returns them tidied. */
   savePosSettings(settings: PosSettings): Promise<PosSettings>;
+  /** Silent payments receiving (Settings › Privacy). */
+  silentView(): Promise<SilentView>;
+  /** The whole setting each time. `server`: your own; null: the public one. */
+  silentSet(on: boolean, account: string, server: string | null): Promise<SilentView>;
+  /** Look again from the very beginning. */
+  silentRescan(): Promise<SilentView>;
   /** The saved nodes and the one this device uses. */
   nodes(): Promise<NodeList>;
   /** Save a node under a name, or rename a saved one. `url` in any form the address box takes. `select`: use it on this device. */

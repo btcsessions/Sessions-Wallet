@@ -354,6 +354,9 @@ pub struct Utxo {
     pub frozen: bool,
     /// Sits on one of our change addresses.
     pub change: bool,
+    /// Received at the account's reusable (silent payment) address.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
 }
 
 /// A priced, ready-to-confirm payment. Opaque `handle` is rail-specific.
