@@ -380,6 +380,13 @@ async fn a_payment_is_found_joins_the_balance_and_confirms() {
     f.live(&address, &pay2, 4);
     until("second payment", || async { status(&a).await.balance_sat == 57_000 }).await;
 
+    // The transaction screen says what's known of it, and offers no
+    // speed-up (it isn't ours to bump).
+    let d = a.tx_details(&pay.compute_txid().to_string()).await.unwrap();
+    assert_eq!((d.confirmations, d.block_height, d.can_speed_up, d.can_cancel), (2, Some(899_999), false, false));
+    let d2 = a.tx_details(&pay2.compute_txid().to_string()).await.unwrap();
+    assert_eq!((d2.confirmations, d2.block_height), (0, None));
+
     // Kept on disk: reopening has them without asking anyone.
     drop(a);
     let before = f.chain.lock().unwrap().connections;
@@ -630,6 +637,27 @@ async fn looking_further_back_and_a_restored_start() {
 }
 
 #[tokio::test]
+async fn a_damaged_file_never_stops_the_account_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = silent::Store::path_for(&dir.path().join("savings.db"));
+    std::fs::create_dir_all(dir.path()).unwrap();
+    std::fs::write(&path, b"{ not json").unwrap();
+    let a = hot(dir.path());
+    own_coin(&a, 30_000, 1).await;
+    // The account works as ever; silent payments are simply off.
+    assert_eq!(a.info().await.unwrap().balance.confirmed, 30_000);
+    assert!(a.prepare_send(req(Some(10_000))).await.is_ok());
+    assert_eq!((status(&a).await.on, status(&a).await.coins), (false, 0));
+    // The bad file is kept aside, not deleted.
+    assert!(!path.exists() && path.with_extension("json.bad").exists());
+    // A file from a newer version with fields this one doesn't know still reads.
+    std::fs::write(&path, br#"{"on":false,"start_height":900000,"something_new":[1,2,3],"coins":[]}"#).unwrap();
+    drop(a);
+    let a = hot(dir.path());
+    assert_eq!(status(&a).await.start_height, 900_000);
+}
+
+#[tokio::test]
 async fn other_kinds_of_account_have_none_of_it() {
     let dir = tempfile::tempdir().unwrap();
     let hardware = Custody::Hardware { device: "Coldcard Q".into(), fingerprint: "73c5da0a".into() };
@@ -774,7 +802,25 @@ async fn live_frigate() {
         if s.phase == "ready" {
             println!("watcher up to date in {:?}: {s:?}", started.elapsed());
             assert_eq!((s.coins, s.scanned_to >= tip, s.start_height >= tip - 6), (0, true, true));
-            return;
+            // 3. "Look further back": the whole of Taproot's history, timed.
+            let started = std::time::Instant::now();
+            a.silent_rescan(709_632).await.unwrap();
+            let mut last = String::new();
+            for _ in 0..3000 {
+                let s = status(&a).await;
+                let line = format!("{} {:?}", s.phase, s.percent);
+                if line != last {
+                    println!("full scan +{:?}: {line}", started.elapsed());
+                    last = line;
+                }
+                if s.phase == "ready" {
+                    println!("full scan from 709,632 done in {:?}", started.elapsed());
+                    return;
+                }
+                assert_ne!(s.phase, "error", "{:?}", s.error);
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            panic!("the full scan didn't finish in ten minutes: {:?}", status(&a).await);
         }
         assert_ne!(s.phase, "error", "{:?}", s.error);
         tokio::time::sleep(Duration::from_millis(200)).await;

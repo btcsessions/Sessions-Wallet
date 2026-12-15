@@ -374,14 +374,29 @@ impl Store {
         db_path.with_extension("silent.json")
     }
 
-    pub fn load(path: std::path::PathBuf) -> Result<Self> {
+    /// Read an account's store. A file that can't be read never stops the
+    /// account itself from opening: it's set aside (`….silent.json.bad`)
+    /// and the account opens with the feature off. Its coins are found
+    /// again by scanning once it's switched back on.
+    pub fn load(path: std::path::PathBuf) -> Self {
         let mut store = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Store>(&bytes).map_err(|e| Error::Storage(format!("silent payments file: {e}")))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
-            Err(e) => return Err(Error::Storage(e.to_string())),
+            Ok(bytes) => match serde_json::from_slice::<Store>(&bytes) {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::warn!("silent payments file unreadable ({e}); set aside");
+                    let _ = std::fs::rename(&path, path.with_extension("json.bad"));
+                    Store::default()
+                }
+            },
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!("silent payments file: {e}");
+                }
+                Store::default()
+            }
         };
         store.path = Some(path);
-        Ok(store)
+        store
     }
 
     /// Written to a new file and moved into place, so a crash can't leave half of it.

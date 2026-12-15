@@ -312,7 +312,7 @@ impl OnchainAccount {
                 let store = if in_memory {
                     silent::Store::default()
                 } else {
-                    silent::Store::load(silent::Store::path_for(&cfg.db_path))?
+                    silent::Store::load(silent::Store::path_for(&cfg.db_path))
                 };
                 // So the wallet can price transactions that spend these coins.
                 for c in &store.coins {
@@ -3673,5 +3673,280 @@ mod tests {
         assert_eq!(change.len(), 1);
         assert_eq!(change[0].txid, txid2);
         assert_eq!(change[0].label.as_deref(), Some("Laptop"));
+    }
+
+    // ── ordinary accounts, pinned ──────────────────────────────────────────
+    //
+    // What hot, hardware, watch-only and multisig accounts build, sign and
+    // report, written out in a form that doesn't depend on the builder's
+    // random ordering (inputs and outputs sorted; signatures left out, since
+    // they follow the ordering). The same text, run against 0.1.91's code
+    // and against this one, must come out identical.
+
+    fn pin_psbt(p: &Psbt) -> String {
+        let tx = &p.unsigned_tx;
+        let mut ins: Vec<String> = tx
+            .input
+            .iter()
+            .zip(&p.inputs)
+            .map(|(i, pi)| {
+                format!(
+                    "in {} seq={:x} wutxo={:?} nwutxo={:?} bip32={:?} signed_by={:?} ws={:?} rs={:?} sighash={:?} tapkeys={:?} tapint={:?} final={}",
+                    i.previous_output,
+                    i.sequence.0,
+                    pi.witness_utxo.as_ref().map(|o| (o.value.to_sat(), o.script_pubkey.to_hex_string())),
+                    pi.non_witness_utxo.as_ref().map(|t| t.compute_txid()),
+                    pi.bip32_derivation,
+                    pi.partial_sigs.keys().collect::<Vec<_>>(),
+                    pi.witness_script.as_ref().map(|s| s.to_hex_string()),
+                    pi.redeem_script.as_ref().map(|s| s.to_hex_string()),
+                    pi.sighash_type,
+                    pi.tap_key_origins.keys().collect::<Vec<_>>(),
+                    pi.tap_internal_key,
+                    pi.final_script_witness.is_some() || pi.final_script_sig.is_some(),
+                )
+            })
+            .collect();
+        ins.sort();
+        let mut outs: Vec<String> = tx
+            .output
+            .iter()
+            .zip(&p.outputs)
+            .map(|(o, po)| {
+                format!(
+                    "out {} {} bip32={:?} ws={:?} rs={:?}",
+                    o.script_pubkey.to_hex_string(),
+                    o.value.to_sat(),
+                    po.bip32_derivation,
+                    po.witness_script.as_ref().map(|s| s.to_hex_string()),
+                    po.redeem_script.as_ref().map(|s| s.to_hex_string()),
+                )
+            })
+            .collect();
+        outs.sort();
+        format!("v={} lock={}\n{}\n{}\n", tx.version, tx.lock_time, ins.join("\n"), outs.join("\n"))
+    }
+
+    fn pin_quote(q: &SendQuote) -> String {
+        let (psbt, pj) = OnchainAccount::decode_handle(&q.handle).unwrap();
+        let mut s = format!(
+            "amount={} fee={} method={:?} private={} payjoin={} uri={:?} needs={:?} notes={:?} parts={}\n{}",
+            q.amount_sat,
+            q.fee_sat,
+            q.method,
+            q.private,
+            q.payjoin,
+            pj,
+            q.needs_signature.as_ref().map(|n| n.signatures_needed),
+            q.notes,
+            q.parts.len(),
+            pin_psbt(&psbt),
+        );
+        if let Some(n) = &q.needs_signature {
+            s += "exported:\n";
+            s += &pin_psbt(&OnchainAccount::psbt_from_b64(&n.psbt_base64).unwrap());
+        }
+        s
+    }
+
+    /// A finished transaction: its parts, sorted; each input's public key
+    /// (the last witness item) in place of its signature.
+    fn pin_tx(tx: &Transaction) -> String {
+        let mut ins: Vec<String> = tx
+            .input
+            .iter()
+            .map(|i| {
+                format!(
+                    "in {} seq={:x} sig={} witness_items={} last={}",
+                    i.previous_output,
+                    i.sequence.0,
+                    i.script_sig.to_hex_string(),
+                    i.witness.len(),
+                    i.witness.last().map(|w| if w.len() == 33 { w.iter().map(|b| format!("{b:02x}")).collect::<String>() } else { format!("{} bytes", w.len()) }).unwrap_or_default(),
+                )
+            })
+            .collect();
+        ins.sort();
+        let mut outs: Vec<String> = tx.output.iter().map(|o| format!("out {} {}", o.script_pubkey.to_hex_string(), o.value.to_sat())).collect();
+        outs.sort();
+        format!("v={} lock={}\n{}\n{}\n", tx.version, tx.lock_time, ins.join("\n"), outs.join("\n"))
+    }
+
+    async fn pin_account(a: &OnchainAccount) -> String {
+        let info = serde_json::to_string(&a.info().await.unwrap()).unwrap();
+        let mut pays: Vec<String> = a
+            .payments(50)
+            .await
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let mut v = serde_json::to_value(p).unwrap();
+                // Unconfirmed ones are stamped with the time the test ran.
+                v.as_object_mut().unwrap().remove("timestamp");
+                v.to_string()
+            })
+            .collect();
+        pays.sort();
+        let mut coins: Vec<String> = a.list_utxos().await.unwrap().iter().map(|u| serde_json::to_string(u).unwrap()).collect();
+        coins.sort();
+        format!("info {info}\npayments\n{}\ncoins\n{}\n", pays.join("\n"), coins.join("\n"))
+    }
+
+    async fn pin_everything() -> String {
+        use std::fmt::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let master = Seed::from_phrase(ABANDON).unwrap().master_xpriv(Network::Bitcoin).unwrap();
+        let mut out = String::new();
+        // Transactions built here get a different id each run (their parts
+        // are ordered at random), so they go by a name instead.
+        let mut built: Vec<(String, String)> = Vec::new();
+        let other = |name: &str, custody: Custody, signer: Option<Xpriv>, descriptors: DescriptorPair| {
+            OnchainAccount::open(OnchainConfig {
+                id: name.into(),
+                name: name.into(),
+                network: Network::Bitcoin,
+                db_path: dir.path().join(format!("{name}.db")),
+                esplora_url: None,
+                electrum_url: None,
+                descriptors,
+                custody,
+                signer,
+                payjoin_receive: false,
+                payjoin_dir: None,
+                group: None,
+                account_index: None,
+            })
+            .unwrap()
+        };
+        let coin_req = |sats: u64, coins: Vec<String>| SendRequest { coins: Some(coins), ..send_req(sats) };
+        let max_req = || SendRequest { amount_sat: None, send_max: true, ..send_req(0) };
+
+        // Hot: one coin; two coins both needed; everything; a coin picked by
+        // hand; signed and sent; then sped up and cancelled.
+        {
+            let d = dir.path().join("hot");
+            std::fs::create_dir_all(&d).unwrap();
+            let a = hot(&d);
+            let first = fund_confirmed(&a, 0, 150_000, 1).await;
+            writeln!(out, "## hot, one coin, 40,000\n{}", pin_quote(&a.prepare_send(send_req(40_000)).await.unwrap())).unwrap();
+            let second = fund_confirmed(&a, 1, 80_000, 2).await;
+            writeln!(out, "## hot, two coins, 200,000\n{}", pin_quote(&a.prepare_send(send_req(200_000)).await.unwrap())).unwrap();
+            writeln!(out, "## hot, everything\n{}", pin_quote(&a.prepare_send(max_req()).await.unwrap())).unwrap();
+            writeln!(out, "## hot, the second coin by hand, 30,000\n{}", pin_quote(&a.prepare_send(coin_req(30_000, vec![format!("{second}:0")])).await.unwrap())).unwrap();
+            writeln!(out, "## hot, too much\n{:?}", a.prepare_send(send_req(900_000)).await.map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            let mut labelled = coin_req(60_000, vec![format!("{first}:0")]);
+            labelled.note = Some("rent".into());
+            let q = a.prepare_send(labelled).await.unwrap();
+            let tx = broadcast_offline(&a, &q, None).await;
+            built.push((tx.compute_txid().to_string(), "HOT-SENT".into()));
+            writeln!(out, "## hot, sent\n{}{}", pin_tx(&tx), pin_account(&a).await).unwrap();
+            let txid = tx.compute_txid().to_string();
+            let mut details = serde_json::to_value(a.tx_details(&txid).await.unwrap()).unwrap();
+            // To the byte, these follow the signature's length (71 or 72 bytes).
+            details.as_object_mut().unwrap().remove("feeRate");
+            details.as_object_mut().unwrap().remove("vsize");
+            writeln!(out, "## hot, details\n{details}").unwrap();
+            for action in [BumpAction::SpeedUp, BumpAction::Cancel] {
+                let q = a.prepare_bump(&txid, action, FeePriority::Custom(12)).await.unwrap();
+                writeln!(out, "## hot, {action:?}\n{}", pin_quote(&q)).unwrap();
+            }
+            let q = a.prepare_bump(&txid, BumpAction::SpeedUp, FeePriority::Custom(12)).await.unwrap();
+            let tx2 = broadcast_offline(&a, &q, None).await;
+            built.push((tx2.compute_txid().to_string(), "HOT-SPED-UP".into()));
+            writeln!(out, "## hot, sped up\n{}{}", pin_tx(&tx2), pin_account(&a).await).unwrap();
+        }
+
+        // Hardware (a Coldcard-style native segwit account) and watch-only.
+        let single = descriptors::hot_single_sig(&master, Network::Bitcoin, 0).unwrap();
+        for (name, custody) in [
+            ("hardware", Custody::Hardware { device: "Coldcard Q".into(), fingerprint: "73c5da0a".into() }),
+            ("watch", Custody::WatchOnly),
+        ] {
+            let a = other(name, custody, None, single.clone());
+            fund_confirmed(&a, 0, 150_000, 3).await;
+            fund_confirmed(&a, 1, 80_000, 4).await;
+            for (what, r) in [("200,000", send_req(200_000)), ("everything", max_req())] {
+                let q = a.prepare_send(r).await;
+                writeln!(out, "## {name}, {what}\n{}", match &q { Ok(q) => pin_quote(q), Err(e) => format!("refused: {e}\n") }).unwrap();
+            }
+            if name == "hardware" {
+                // The "device" signs; the wallet finishes and records it.
+                let q = a.prepare_send(send_req(200_000)).await.unwrap();
+                let mut p = OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+                p.sign(&master, &bdk_wallet::bitcoin::secp256k1::Secp256k1::new()).unwrap();
+                let tx = broadcast_offline(&a, &q, Some(p.to_string())).await;
+                built.push((tx.compute_txid().to_string(), "HARDWARE-SENT".into()));
+                writeln!(out, "## hardware, sent\n{}", pin_tx(&tx)).unwrap();
+                let txid = tx.compute_txid().to_string();
+                for action in [BumpAction::SpeedUp, BumpAction::Cancel] {
+                    let q = a.prepare_bump(&txid, action, FeePriority::Custom(12)).await.unwrap();
+                    writeln!(out, "## hardware, {action:?}\n{}", pin_quote(&q)).unwrap();
+                }
+            }
+            writeln!(out, "## {name}, account\n{}", pin_account(&a).await).unwrap();
+        }
+
+        // BitBox02, taproot: what its PSBT carries.
+        {
+            let d = dir.path().join("bitbox");
+            std::fs::create_dir_all(&d).unwrap();
+            let a = bitbox_account(&d, bitbox::ScriptKind::Tr);
+            fund_confirmed(&a, 0, 150_000, 5).await;
+            writeln!(out, "## bitbox taproot, 40,000\n{}", pin_quote(&a.prepare_send(send_req(40_000)).await.unwrap())).unwrap();
+        }
+
+        // A 2-of-2 vault with this phone's key in it.
+        {
+            let theirs = Seed::from_phrase("legal winner thank year wave sausage worth useful legal winner thank yellow").unwrap().master_xpriv(Network::Bitcoin).unwrap();
+            let keys = [
+                descriptors::multisig_cosigner_key(&master, Network::Bitcoin, 0).unwrap(),
+                descriptors::multisig_cosigner_key(&theirs, Network::Bitcoin, 0).unwrap(),
+            ];
+            let pair = descriptors::multisig(2, &keys).unwrap();
+            let custody = Custody::Multisig { threshold: 2, total: 2, local_signers: 1 };
+            let a = other("vault", custody.clone(), Some(master), pair.clone());
+            let cosigner = other("cosigner", custody, Some(theirs), pair);
+            fund_confirmed(&a, 0, 150_000, 6).await;
+            fund_confirmed(&a, 1, 80_000, 7).await;
+            let q = a.prepare_send(send_req(200_000)).await.unwrap();
+            writeln!(out, "## vault, 200,000\n{}", pin_quote(&q)).unwrap();
+            let mut theirs_psbt = OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+            cosigner.sign_locally(&mut theirs_psbt).unwrap();
+            let tx = broadcast_offline(&a, &q, Some(theirs_psbt.to_string())).await;
+            built.push((tx.compute_txid().to_string(), "VAULT-SENT".into()));
+            writeln!(out, "## vault, sent\n{}{}", pin_tx(&tx), pin_account(&a).await).unwrap();
+        }
+        for (txid, name) in &built {
+            for vout in 0..4 {
+                out = out.replace(&format!("{txid}:{vout}"), &format!("{name}:*"));
+                out = out.replace(&format!("\"txid\":\"{txid}\",\"vout\":{vout}"), &format!("\"txid\":\"{name}\",\"vout\":\"*\""));
+            }
+            out = out.replace(txid, name);
+        }
+        out
+    }
+
+    fn pin_hash(text: &str) -> String {
+        use bdk_wallet::bitcoin::hashes::{sha256, Hash};
+        sha256::Hash::hash(text.as_bytes()).to_string()
+    }
+
+    /// Hot, hardware, watch-only and vault accounts build, sign and report
+    /// exactly what 0.1.91 did. The fixture was written by this same test
+    /// text running on 0.1.91's code (commit cdb2ece), before silent
+    /// payments touched the send path. It only changes on purpose.
+    #[tokio::test]
+    async fn ordinary_accounts_are_exactly_as_in_0_1_91() {
+        let now = pin_everything().await;
+        let then = include_str!("../tests/fixtures/ordinary-accounts-0.1.91.txt");
+        if now != then {
+            for (i, (a, b)) in then.lines().zip(now.lines()).enumerate() {
+                if a != b {
+                    panic!("line {} differs from 0.1.91:\n  then: {a}\n  now:  {b}", i + 1);
+                }
+            }
+            panic!("differs from 0.1.91 in length: {} lines then, {} now", then.lines().count(), now.lines().count());
+        }
+        assert_eq!(pin_hash(&now), "69dc173a29f717fe7868575d9641e78c58468026ab379031ecacc26b8481b0f4");
     }
 }
