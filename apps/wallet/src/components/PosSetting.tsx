@@ -1,43 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { PosItem } from "../api/types";
 import { ItemDialog, MAX_ITEMS } from "../pos/ItemEditor";
 import { itemTint, lightningTargets, money, monogram, onchainTargets, POS_CURRENCIES, posCurrency, posRoutes, usePos } from "../state/pos";
 import { useWallet } from "../state/store";
 import { AccountPicker } from "./Dropdown";
-import { Icon, type IconName } from "./Icon";
+import { Icon } from "./Icon";
+import { Row, SwitchCell } from "./settingsUi";
 
 /** Settings › Point of sale, and the four screens under it. */
 export type PosPage = "pos" | "pos-items" | "pos-currency" | "pos-payments" | "pos-device";
-
-/** A row with the app's switch on the right. */
-function SwitchCell({ title, sub, checked, disabled, onChange }: { title: string; sub?: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button className="cell switch-cell" role="switch" aria-checked={checked} disabled={disabled} onClick={() => onChange(!checked)}>
-      <span className="grow gift-lines">
-        <span className="row-title">{title}</span>
-        {sub && <span className="row-sub">{sub}</span>}
-      </span>
-      <span className={`toggle${checked ? " on" : ""}`} aria-hidden>
-        <span />
-      </span>
-    </button>
-  );
-}
-
-function Row({ icon, tint, title, sub, onClick }: { icon: IconName; tint: string; title: string; sub: ReactNode; onClick: () => void }) {
-  return (
-    <button className="cell settings-row" onClick={onClick}>
-      <span className="settings-icon" style={{ background: tint }} aria-hidden>
-        <Icon name={icon} size={18} />
-      </span>
-      <span className="grow gift-lines">
-        <span className="row-title">{title}</span>
-        <span className="row-sub">{sub}</span>
-      </span>
-      <Icon name="chevron" size={16} />
-    </button>
-  );
-}
 
 export function PosSetting({ page, go }: { page: PosPage; go: (p: PosPage) => void }) {
   const { settings, save, setEnabled, till, setTill, openTill, load } = usePos();

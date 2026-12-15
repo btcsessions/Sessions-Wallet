@@ -2,8 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { AlertsStatus } from "../api/types";
 import { useWallet } from "../state/store";
-
-const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
+import { Row, SwitchCell } from "./settingsUi";
 
 /** Settings: payment notifications, and watching with the app closed. */
 export function AlertsSetting() {
@@ -63,24 +62,11 @@ export function AlertsSetting() {
   return (
     <>
       <p className="group-label">Payment alerts</p>
-      <div className="group">
-        <label className="cell">
-          <span className="grow">Notify me when payments arrive</span>
-          <input type="checkbox" role="switch" checked={on} disabled={busy} onChange={(e) => void setNotify(e.target.checked)} style={SWITCH} />
-        </label>
-        <label className="cell">
-          <span className="grow">Keep watching when the app is closed</span>
-          <input type="checkbox" role="switch" checked={alerts.background} disabled={busy} onChange={(e) => void setBackground(e.target.checked)} style={SWITCH} />
-        </label>
+      <div className="group settings-menu">
+        <SwitchCell icon="bell" tint="#c2410c" title="Notify me when payments arrive" sub="While the app is open or was used recently" checked={on} disabled={busy} onChange={(v) => void setNotify(v)} />
+        <SwitchCell icon="eye" tint="#8a5cf6" title="Keep watching when closed" sub="Alerts even after you close the app" checked={alerts.background} disabled={busy} onChange={(v) => void setBackground(v)} />
         {alerts.background && !status.unrestricted && (
-          <button className="cell" onClick={() => void unrestrict()} disabled={busy}>
-            <span className="grow" style={{ textAlign: "left" }}>
-              Allow alerts with the screen off
-            </span>
-            <span className="value" style={{ color: "var(--accent-ink)" }}>
-              Allow
-            </span>
-          </button>
+          <Row icon="phone" tint="#3478f6" title="Allow alerts with the screen off" sub="Android may pause the wallet otherwise" value={<span style={{ color: "var(--accent-ink, var(--accent))" }}>Allow</span>} end={null} disabled={busy} onClick={() => void unrestrict()} />
         )}
       </div>
       <p className="group-note">

@@ -372,7 +372,16 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
           <div className="balance-sub">to {to(request)}</div>
           {request.type === "silentPayment" && (
             <p className="group-note" style={{ margin: "10px auto 0", maxWidth: 320, textAlign: "center" }}>
-              Sent from Spending to a one-time on-chain address only the recipient can recognise.
+              {(() => {
+                const payer = accounts.find((x) => x.id === (plan?.legs[0]?.from ?? from));
+                const oneTime = "a one-time on-chain address only the recipient can recognise";
+                if (!plan || !payer) return `Paid to ${oneTime}.`;
+                // A second step: this account can't pay a reusable address itself
+                // (its keys aren't on this device), so Spending does.
+                if (plan.legs.length > 1 && payer.rail === "onchain") return `${payer.name}'s keys aren't on this device, which paying a reusable address needs. So this goes through Spending, which pays ${oneTime}.`;
+                if (payer.rail === "onchain") return `Sent straight from ${payer.name}, in one transaction, to ${oneTime}.`;
+                return `Sent from ${payer.name} to ${oneTime}.`;
+              })()}
             </p>
           )}
           {(request.type === "bitcoinAddress" || request.type === "liquidAddress" || request.type === "silentPayment") && (

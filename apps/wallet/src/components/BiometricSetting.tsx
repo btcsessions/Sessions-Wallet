@@ -3,6 +3,7 @@ import { api } from "../api";
 import { isBiometricError, type BiometricStatus } from "../api/types";
 import { errorText } from "../format";
 import { useWallet } from "../state/store";
+import { SwitchCell } from "./settingsUi";
 
 const LABEL: Record<BiometricStatus["kind"], string> = { fingerprint: "fingerprint", face: "face", biometric: "fingerprint or face" };
 
@@ -52,21 +53,19 @@ export function BiometricSetting() {
 
   return (
     <>
-      <p className="group-label">Security</p>
-      <div className="group">
-        <label className="cell">
-          <span className="grow">Unlock with {what}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={status.enabled || asking}
-            disabled={!status.available || busy}
-            onChange={(e) => (e.target.checked ? setAsking(true) : asking ? setAsking(false) : void turnOff())}
-            style={{ flex: "none", width: 22, height: 22, accentColor: "var(--accent)" }}
-          />
-        </label>
+      <p className="group-label">Unlocking</p>
+      <div className="group settings-menu">
+        <SwitchCell
+          icon="shield"
+          tint="#2e9e5b"
+          title={what === "fingerprint or face" ? "Fingerprint or face" : `Unlock with ${what}`}
+          sub="Skip typing your passcode"
+          checked={status.enabled || asking}
+          disabled={!status.available || busy}
+          onChange={(on) => (on ? setAsking(true) : asking ? setAsking(false) : void turnOff())}
+        />
         {asking && (
-          <label className="cell">
+          <label className="cell field-row">
             <span className="grow">Passcode</span>
             <input
               type="password"
@@ -86,7 +85,7 @@ export function BiometricSetting() {
         </button>
       ) : (
         <p className="group-note">
-          {status.available ? `Skip typing your passcode. It still works, and it's needed if your ${what} changes.` : (status.reason ?? "This device doesn't have a fingerprint or face sensor that apps can use.")}
+          {status.available ? `Your passcode still works, and it's needed if your ${what} changes.` : (status.reason ?? "This device doesn't have a fingerprint or face sensor that apps can use.")}
         </p>
       )}
     </>

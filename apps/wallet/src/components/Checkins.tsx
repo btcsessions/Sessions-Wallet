@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FactRow, TickRow } from "./settingsUi";
 import { api } from "../api";
 import type { AccountInfo, BackupStatus } from "../api/types";
 import { useWallet } from "../state/store";
@@ -162,25 +163,17 @@ export function CheckinSetting() {
   const c = synced.checkins;
   return (
     <>
-      <p className="group-label">Backup check-ins</p>
-      <div className="chips" style={{ flexWrap: "wrap" }}>
+      <div className="group settings-menu">
+        <FactRow icon="clock" tint="#8a5cf6" title={c.everyDays ? "A reminder on the home screen" : "No reminders"} sub="To test your backup and check your hardware wallets" />
+      </div>
+      <div className="group" role="radiogroup" aria-label="How often">
         {CHECKIN_CHOICES.map((o) => (
-          <button
-            key={o.days}
-            className="chip"
-            aria-pressed={c.everyDays === o.days}
-            onClick={() => setSynced("checkins", { ...c, everyDays: o.days, lastAt: c.lastAt || now(), snoozedAt: undefined })}
-          >
-            {o.label}
-          </button>
+          <TickRow key={o.days} role="radio" title={o.label} on={c.everyDays === o.days} onClick={() => setSynced("checkins", { ...c, everyDays: o.days, lastAt: c.lastAt || now(), snoozedAt: undefined })} />
         ))}
       </div>
-      <p className="group-note">
-        {c.everyDays ? "A reminder on the home screen to test your backup and check your hardware wallets. " : "No reminders. "}
-        <button className="text-button" style={{ padding: 0, fontSize: "inherit" }} onClick={() => open({ name: "checkin" })}>
-          Check in now
-        </button>
-      </p>
+      <button className="btn block" onClick={() => open({ name: "checkin" })}>
+        Check in now
+      </button>
     </>
   );
 }

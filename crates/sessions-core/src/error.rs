@@ -19,7 +19,9 @@ pub enum Error {
     /// A plain, user-facing validation message.
     #[error("{0}")]
     Invalid(String),
-    #[error("not enough funds: need {needed} sats, have {available} sats")]
+    /// `needed` is the amount asked for (rails report it before fees), so
+    /// when the balance does reach it, the fee is what's short.
+    #[error("{}", insufficient(*.needed, *.available))]
     InsufficientFunds { needed: u64, available: u64 },
     #[error("couldn't recognise that payment request")]
     UnrecognisedRequest,
@@ -49,5 +51,26 @@ impl Error {
 impl serde::Serialize for Error {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.to_string())
+    }
+}
+
+fn insufficient(needed: u64, available: u64) -> String {
+    if available >= needed {
+        format!("This account's {available} sats don't cover the amount and the network fee")
+    } else {
+        format!("not enough funds: need {needed} sats, have {available} sats")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_by_the_fee_says_so() {
+        let e = Error::InsufficientFunds { needed: 44_037, available: 44_037 };
+        assert_eq!(e.to_string(), "This account's 44037 sats don't cover the amount and the network fee");
+        let e = Error::InsufficientFunds { needed: 60_000, available: 44_037 };
+        assert_eq!(e.to_string(), "not enough funds: need 60000 sats, have 44037 sats");
     }
 }

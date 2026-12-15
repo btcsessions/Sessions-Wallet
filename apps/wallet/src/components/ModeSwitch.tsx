@@ -18,9 +18,7 @@ export function ModeSwitch({ compact = false }: { compact?: boolean }) {
       </div>
       {!compact && (
         <p className="group-note" style={{ margin: "8px 16px 0" }}>
-          {advanced
-            ? "Adds hot on-chain, vault, ecash and watch-only accounts, coin control and labels, custom fees, private sends, the network fees module, your own server, and technical details like xpubs."
-            : "Spending, hardware wallets and the essentials. Switch to Advanced for vaults, ecash, coin control, custom fees and more."}
+          {advanced ? "Advanced adds vaults, ecash, coin control, custom fees, private sends, your own node and technical details." : "Spending, hardware wallets and the essentials. Advanced adds vaults, coin control, custom fees and more."}
         </p>
       )}
     </div>

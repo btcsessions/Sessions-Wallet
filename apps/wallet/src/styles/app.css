@@ -9370,3 +9370,118 @@ input.pos-field {
   font-size: 15px;
   letter-spacing: 0.01em;
 }
+
+/* ───────── Settings pages in the Point of sale style, 0.1.93 ───────── */
+
+/* A row's state on the right ("Set up", "Connect"), before its chevron. */
+.settings-value {
+  flex: none;
+  font-size: 14px;
+}
+
+/* A switch row that also carries an icon tile. */
+.cell.switch-cell.settings-row {
+  text-align: left;
+}
+
+/* How something stands, at the top of a page. */
+.group.status-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+
+.status-card .status-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--label-2);
+  background: var(--fill);
+}
+
+.status-card.ok .status-icon {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+
+.status-card.warn .status-icon {
+  color: var(--orange, #ff9f0a);
+  background: color-mix(in srgb, var(--orange, #ff9f0a) 14%, transparent);
+}
+
+.status-card.bad .status-icon {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 14%, transparent);
+}
+
+.status-card .text-button {
+  flex: none;
+  min-height: 44px;
+}
+
+/* A tick list: the tick sits where a chevron would. */
+.cell.tick-row {
+  min-height: 52px;
+  gap: 12px;
+  text-align: left;
+}
+
+.cell.tick-row > svg {
+  flex: none;
+  color: var(--accent-ink, var(--accent));
+}
+
+.cell.tick-row.busy {
+  opacity: 0.85;
+}
+
+.cell.tick-row:disabled {
+  opacity: 0.45;
+}
+
+/* Appearance: a titled row with the three-way switch under it, in one card. */
+.cell.look-head {
+  padding-bottom: 4px;
+  min-height: 0;
+  border-bottom: 0;
+}
+
+.look-body {
+  padding: 4px 14px 14px;
+}
+
+.look-body .segmented {
+  margin: 0;
+}
+
+/* Two buttons side by side. */
+.button-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* A text field that is a row of its own (a passcode, an address). */
+.cell.field-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.toggle-button {
+  flex: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+}
+
+.toggle-button:disabled {
+  opacity: 0.45;
+}

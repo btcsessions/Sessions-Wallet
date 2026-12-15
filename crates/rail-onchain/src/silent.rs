@@ -31,6 +31,11 @@ sha256t_hash_newtype! {
     /// `hash_BIP0352/Label`
     #[hash_newtype(forward)]
     struct LabelHash(_);
+
+    struct InputsTag = hash_str("BIP0352/Inputs");
+    /// `hash_BIP0352/Inputs`
+    #[hash_newtype(forward)]
+    struct InputsHash(_);
 }
 
 /// The most outputs of one transaction looked for (the BIP's `K_max`).
@@ -103,6 +108,110 @@ fn encode_address(scan: &PublicKey, spend: &PublicKey, network: Network) -> Stri
     data.extend_from_slice(&spend.serialize());
     // Version 0 ("q"), then the two keys; bech32m, longer than a normal address.
     data.into_iter().bytes_to_fes().with_checksum::<bech32::Bech32m>(&hrp).with_witness_version(bech32::Fe32::Q).chars().collect()
+}
+
+// ── paying someone else's reusable address ──────────────────────────────────
+
+/// Someone's reusable address, read: their two public keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recipient {
+    pub scan: PublicKey,
+    /// Their spend key (with their label already in it, if the address has one).
+    pub spend: PublicKey,
+}
+
+/// Read an `sp1…` address for `network` (`tsp1…` off mainnet).
+pub fn decode_address(address: &str, network: Network) -> Result<Recipient> {
+    use bech32::primitives::decode::CheckedHrpstring;
+    let mut parsed = CheckedHrpstring::new::<bech32::Bech32m>(address.trim()).map_err(|_| bad("that isn't a valid reusable address"))?;
+    let hrp = parsed.hrp().to_lowercase();
+    let expected = if network == Network::Bitcoin { "sp" } else { "tsp" };
+    if hrp != expected {
+        return Err(if hrp == "sp" || hrp == "tsp" { Error::Network("that address is for a different network".into()) } else { bad("that isn't a reusable address") });
+    }
+    // Version 0 ("q") is the only one there is. A later one may mean
+    // something this wallet doesn't know how to pay.
+    match parsed.remove_witness_version() {
+        Some(v) if v == bech32::Fe32::Q => {}
+        _ => return Err(bad("that address is a newer kind this wallet can't pay yet")),
+    }
+    let data: Vec<u8> = parsed.byte_iter().collect();
+    if data.len() != 66 {
+        return Err(bad("that isn't a valid reusable address"));
+    }
+    let key = |b: &[u8]| PublicKey::from_slice(b).map_err(|_| bad("that isn't a valid reusable address"));
+    Ok(Recipient { scan: key(&data[..33])?, spend: key(&data[33..])? })
+}
+
+/// One input of the paying transaction that counts towards the shared
+/// secret, with the key that signs for it.
+pub struct InputKey {
+    pub key: SecretKey,
+    /// A Taproot input: its key counts as the one with an even Y.
+    pub taproot: bool,
+}
+
+/// The Taproot keys that pay `recipients`, in the order given, from a
+/// transaction whose counted inputs have the keys `inputs` and whose
+/// inputs (all of them) are `outpoints`.
+///
+/// The result depends on exactly which coins are spent: change the inputs
+/// and every output here has to be worked out again.
+pub fn pay_keys(inputs: &[InputKey], outpoints: &[bitcoin::OutPoint], recipients: &[Recipient]) -> Result<Vec<XOnlyPublicKey>> {
+    let secp = Secp256k1::new();
+    if inputs.is_empty() || outpoints.is_empty() {
+        return Err(bad("there are no coins to pay from"));
+    }
+    // a = the sum of the input keys. Summed on top of a throwaway number
+    // that is taken off at the end, so a running total that happens to pass
+    // through zero doesn't stop a sum that doesn't end there.
+    let blind = SecretKey::from_slice(&bitcoin::hashes::sha256::Hash::hash(&inputs.iter().flat_map(|i| i.key.secret_bytes()).chain(*b"sessions/sum").collect::<Vec<u8>>()).to_byte_array())
+        .map_err(|_| bad("the keys couldn't be added up"))?;
+    let mut sum = blind;
+    for i in inputs {
+        let key = if i.taproot && i.key.x_only_public_key(&secp).1 == secp256k1::Parity::Odd { i.key.negate() } else { i.key };
+        sum = sum.add_tweak(&Scalar::from(key)).map_err(|_| bad("the keys couldn't be added up"))?;
+    }
+    let a = sum.add_tweak(&Scalar::from(blind.negate())).map_err(|_| bad("these coins can't pay a reusable address together"))?;
+    // input_hash = hash(smallest outpoint ‖ A)
+    let smallest = outpoints.iter().map(bitcoin::consensus::serialize).min().expect("not empty");
+    let mut engine = InputsHash::engine();
+    engine.input(&smallest);
+    engine.input(&a.public_key(&secp).serialize());
+    let input_hash = Scalar::from_be_bytes(InputsHash::from_engine(engine).to_byte_array()).map_err(|_| bad("the coins' hash came out unusable"))?;
+    let partial = a.mul_tweak(&input_hash).map_err(|_| bad("the coins' hash came out unusable"))?;
+
+    // Recipients who share a scan key take numbers 0, 1, 2… between them.
+    let mut counts: Vec<(PublicKey, u32)> = Vec::new();
+    let mut out = Vec::with_capacity(recipients.len());
+    for r in recipients {
+        let k = match counts.iter_mut().find(|(scan, _)| *scan == r.scan) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                counts.push((r.scan, 0));
+                0
+            }
+        };
+        if k >= K_MAX {
+            return Err(bad("too many payments to one recipient in one transaction"));
+        }
+        let shared = r.scan.mul_tweak(&secp, &Scalar::from(partial)).map_err(|_| bad("the shared secret came out unusable"))?;
+        let mut engine = SharedSecretHash::engine();
+        engine.input(&shared.serialize());
+        engine.input(&k.to_be_bytes());
+        let t_k = Scalar::from_be_bytes(SharedSecretHash::from_engine(engine).to_byte_array()).map_err(|_| bad("an output's number came out unusable"))?;
+        let p = r.spend.add_exp_tweak(&secp, &t_k).map_err(|_| bad("an output's key came out unusable"))?;
+        out.push(p.x_only_public_key().0);
+    }
+    Ok(out)
+}
+
+/// The script (a Taproot address) for one of [`pay_keys`]' keys.
+pub fn pay_script_for(key: XOnlyPublicKey) -> bitcoin::ScriptBuf {
+    bitcoin::ScriptBuf::new_p2tr_tweaked(bitcoin::key::TweakedPublicKey::dangerous_assume_tweaked(key))
 }
 
 /// One output of a transaction that is ours.
@@ -191,6 +300,21 @@ pub(crate) fn pay_script(keys: &Keys, tweak: &PublicKey, k: u32) -> bitcoin::Scr
     let t_k = Scalar::from_be_bytes(SharedSecretHash::from_engine(engine).to_byte_array()).unwrap();
     let p_k = keys.spend_public().add_exp_tweak(&secp, &t_k).unwrap();
     bitcoin::ScriptBuf::new_p2tr_tweaked(bitcoin::key::TweakedPublicKey::dangerous_assume_tweaked(p_k.x_only_public_key().0))
+}
+
+/// A transaction's public tweak data, as a scanning server works it out
+/// from the chain (tests only): `input_hash · A`, where A is the sum of the
+/// inputs' public keys (Taproot ones as their even-Y key).
+#[cfg(test)]
+pub(crate) fn server_tweak(input_keys: &[PublicKey], outpoints: &[bitcoin::OutPoint]) -> PublicKey {
+    let secp = Secp256k1::new();
+    let a = PublicKey::combine_keys(&input_keys.iter().collect::<Vec<_>>()).unwrap();
+    let smallest = outpoints.iter().map(bitcoin::consensus::serialize).min().unwrap();
+    let mut engine = InputsHash::engine();
+    engine.input(&smallest);
+    engine.input(&a.serialize());
+    let input_hash = Scalar::from_be_bytes(InputsHash::from_engine(engine).to_byte_array()).unwrap();
+    a.mul_tweak(&secp, &input_hash).unwrap()
 }
 
 /// The same, to the change label (as Sparrow, on the same phrase, pays its change).
@@ -364,8 +488,23 @@ pub struct Store {
     /// Transactions that spent such coins: what the history shows for the
     /// ones the wallet's own database holds no part of.
     pub sent: Vec<Sent>,
+    /// Payments this account made to other people's reusable addresses
+    /// (the last hundred).
+    pub paid: Vec<Paid>,
     #[serde(skip)]
     path: Option<std::path::PathBuf>,
+}
+
+/// A transaction this account sent that pays someone's reusable address.
+/// Kept so a replacement that spends other coins can work the output out
+/// again (it depends on the coins spent).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Paid {
+    pub txid: bitcoin::Txid,
+    /// The `sp1…` address paid.
+    pub address: String,
+    /// The output that pays it in that transaction.
+    pub script: bitcoin::ScriptBuf,
 }
 
 /// A transaction that spent coins received by silent payment.
@@ -488,6 +627,129 @@ mod tests {
             spend: SecretKey::from_str(m["spend_priv_key"].as_str().unwrap()).unwrap(),
             network: Network::Bitcoin,
         }
+    }
+
+    /// Which of a vector's inputs count, by the BIP's rules, and with which
+    /// key. (The wallet itself only ever spends its own native segwit and
+    /// Taproot key-path coins, which always count; the vectors also cover
+    /// kinds it never makes, so the rules for those live here, in the test.)
+    fn counted(vin: &Value) -> Option<InputKey> {
+        use bitcoin::hashes::hash160;
+        let spk = unhex(vin["prevout"]["scriptPubKey"]["hex"].as_str().unwrap());
+        let script_sig = unhex(vin["scriptSig"].as_str().unwrap());
+        let key = SecretKey::from_str(vin["private_key"].as_str().unwrap()).unwrap();
+        // The witness, as a list of items.
+        let raw = unhex(vin["txinwitness"].as_str().unwrap());
+        let mut witness: Vec<Vec<u8>> = Vec::new();
+        if !raw.is_empty() {
+            let mut at = 1;
+            for _ in 0..raw[0] {
+                let len = raw[at] as usize;
+                witness.push(raw[at + 1..at + 1 + len].to_vec());
+                at += 1 + len;
+            }
+        }
+        let h160 = |b: &[u8]| hash160::Hash::hash(b).to_byte_array().to_vec();
+        let compressed = |b: &[u8]| b.len() == 33 && (b[0] == 2 || b[0] == 3);
+        // Pay to public key hash: the key is wherever in the script it hashes right.
+        if spk.len() == 25 && spk[..3] == [0x76, 0xa9, 0x14] && spk[23..] == [0x88, 0xac] {
+            let found = (33..=script_sig.len()).rev().any(|end| {
+                let chunk = &script_sig[end - 33..end];
+                compressed(chunk) && h160(chunk) == spk[3..23]
+            });
+            return found.then_some(InputKey { key, taproot: false });
+        }
+        // Native segwit, or the same wrapped in a script hash.
+        let wrapped = spk.len() == 23 && spk[..2] == [0xa9, 0x14] && script_sig.len() == 23 && script_sig[..3] == [0x16, 0x00, 0x14];
+        if (spk.len() == 22 && spk[..2] == [0x00, 0x14]) || wrapped {
+            return witness.last().is_some_and(|k| compressed(k)).then_some(InputKey { key, taproot: false });
+        }
+        // Taproot: not when spent by script with the "nobody's key" internal key.
+        if spk.len() == 34 && spk[..2] == [0x51, 0x20] {
+            const NUMS: &str = "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0";
+            if witness.len() > 1 && witness.last().is_some_and(|w| w.first() == Some(&0x50)) {
+                witness.pop();
+            }
+            if witness.len() > 1 && witness.last().is_some_and(|cb| cb.len() >= 33 && hex(&cb[1..33]) == NUMS) {
+                return None;
+            }
+            return Some(InputKey { key, taproot: true });
+        }
+        None
+    }
+
+    /// Every sending case in the BIP's vectors: from the inputs' keys and
+    /// the recipients' addresses, the outputs come out as one of the sets
+    /// the BIP allows, and where the BIP says sending fails, it fails.
+    #[test]
+    fn the_bips_sending_vectors() {
+        let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+        let (mut cases, mut outputs_checked, mut refused) = (0, 0, 0);
+        for vector in vectors.as_array().unwrap() {
+            let comment = vector["comment"].as_str().unwrap();
+            for sending in vector["sending"].as_array().unwrap() {
+                let (given, expected) = (&sending["given"], &sending["expected"]);
+                let vins = given["vin"].as_array().unwrap();
+                let inputs: Vec<InputKey> = vins.iter().filter_map(counted).collect();
+                let outpoints: Vec<bitcoin::OutPoint> = vins
+                    .iter()
+                    .map(|v| bitcoin::OutPoint { txid: v["txid"].as_str().unwrap().parse().unwrap(), vout: v["vout"].as_u64().unwrap() as u32 })
+                    .collect();
+                let mut recipients = Vec::new();
+                for r in given["recipients"].as_array().unwrap() {
+                    let address = r["address"].as_str().unwrap();
+                    let to = decode_address(address, Network::Bitcoin).unwrap_or_else(|e| panic!("{comment}: {address}: {e}"));
+                    // The address reads as the keys the vector lists.
+                    assert_eq!(to.scan.to_string(), r["scan_pub_key"].as_str().unwrap(), "{comment}");
+                    assert_eq!(to.spend.to_string(), r["spend_pub_key"].as_str().unwrap(), "{comment}");
+                    for _ in 0..r.get("count").and_then(Value::as_u64).unwrap_or(1) {
+                        recipients.push(to.clone());
+                    }
+                }
+                let allowed: Vec<Vec<String>> = expected["outputs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|set| {
+                        let mut set: Vec<String> = set.as_array().unwrap().iter().map(|o| o.as_str().unwrap().to_string()).collect();
+                        set.sort();
+                        set
+                    })
+                    .collect();
+                cases += 1;
+                match pay_keys(&inputs, &outpoints, &recipients) {
+                    Ok(keys) => {
+                        let mut got: Vec<String> = keys.iter().map(|k| hex(&k.serialize())).collect();
+                        got.sort();
+                        outputs_checked += got.len();
+                        assert!(allowed.contains(&got), "{comment}: got {got:?}, allowed {allowed:?}");
+                    }
+                    Err(e) => {
+                        refused += 1;
+                        assert_eq!(allowed, vec![Vec::<String>::new()], "{comment}: refused ({e}) but the BIP expects outputs");
+                    }
+                }
+            }
+        }
+        // All of them ran, most with outputs, and exactly the BIP's three
+        // failures failed (no usable inputs, keys that cancel out, too many).
+        assert_eq!((cases, refused), (31, 3));
+        assert!(outputs_checked >= 35, "{outputs_checked}");
+    }
+
+    #[test]
+    fn addresses_that_arent_payable_are_refused() {
+        let ours = "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv";
+        assert!(decode_address(ours, Network::Bitcoin).is_ok());
+        assert!(decode_address(&ours.to_uppercase(), Network::Bitcoin).is_ok());
+        // Mainnet address on testnet, a changed letter, an ordinary address.
+        assert!(matches!(decode_address(ours, Network::Testnet), Err(Error::Network(_))));
+        assert!(decode_address(&ours.replace("pkqwv", "pkqwx"), Network::Bitcoin).is_err());
+        assert!(decode_address("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", Network::Bitcoin).is_err());
+        // What we make reads back as our own keys.
+        let k = Keys { scan: SecretKey::from_slice(&[7; 32]).unwrap(), spend: SecretKey::from_slice(&[9; 32]).unwrap(), network: Network::Testnet };
+        let back = decode_address(&k.address(), Network::Testnet).unwrap();
+        assert_eq!((back.scan, back.spend), (k.scan_public(), k.spend_public()));
     }
 
     /// Every receiving case in the BIP's test vectors: the address, which

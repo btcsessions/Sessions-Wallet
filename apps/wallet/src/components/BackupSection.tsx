@@ -5,6 +5,7 @@ import { isBackupTestError, type BackupStatus, type BackupTest, type BackupTestM
 import { errorText } from "../format";
 import { useWallet } from "../state/store";
 import { Icon } from "./Icon";
+import { FactRow, StatusCard } from "./settingsUi";
 
 function ago(ts: number): string {
   const s = Math.max(0, Math.floor(Date.now() / 1000) - ts);
@@ -15,7 +16,7 @@ function ago(ts: number): string {
 }
 
 /** Backup status, "back up now", and (Advanced) adding a passkey backup. */
-export function BackupSection({ onStatus }: { onStatus?: (s: BackupStatus) => void }) {
+export function BackupSection({ onStatus, onShowPhrase }: { onStatus?: (s: BackupStatus) => void; onShowPhrase?: () => void }) {
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
   const notify = useWallet((s) => s.notify);
   const [status, setStatus] = useState<BackupStatus | null>(null);
@@ -100,39 +101,47 @@ export function BackupSection({ onStatus }: { onStatus?: (s: BackupStatus) => vo
   const methods = [status.passkey && "passkey", status.phrase && "recovery phrase"].filter(Boolean).join(" and ");
   return (
     <>
-      <p className="group-label">Backup</p>
-      <div className="group">
-        <div className="cell">
-          <span className="grow">Backed up with</span>
-          <span className="value">{methods || "Nothing yet"}</span>
-        </div>
-        <div className="cell">
-          <span className="grow">Accounts, labels and layout</span>
-          <span className="value" style={{ color: status.lastError ? "var(--red, #ff453a)" : undefined }}>
-            {status.pending ? "Saving…" : status.lastError ? "Not saved" : status.lastBackupAt ? `Saved ${ago(status.lastBackupAt)}` : "Not saved yet"}
-          </span>
-        </div>
+      {/* How the backup stands, and the one thing to do about it. */}
+      {!status.phrase && status.seedOrigin === "phrase" ? (
+        <StatusCard
+          icon="warn"
+          tone="warn"
+          title="Recovery phrase not confirmed"
+          sub={passkeys && PASSKEY_BACKUPS && !status.passkey ? "Write it down, or add a passkey backup" : "Write it down, then test it"}
+          action={onShowPhrase ? { label: "Show", onClick: onShowPhrase, strong: true } : undefined}
+        />
+      ) : status.lastError ? (
+        <StatusCard icon="warn" tone="bad" title="The last save didn't go through" sub="It retries on its own" />
+      ) : (
+        <StatusCard icon="check" tone="ok" title="Backed up" sub={status.lastTestedAt ? `Last tested ${ago(status.lastTestedAt)}` : "Not tested yet"} />
+      )}
+      <div className="group settings-menu">
+        <FactRow
+          icon="stack"
+          tint="#1f8fd6"
+          title="Accounts, labels and layout"
+          bad={!!status.lastError}
+          sub={`${status.pending ? "Saving…" : status.lastError ? "Not saved" : status.lastBackupAt ? `Saved ${ago(status.lastBackupAt)}` : "Not saved yet"} · ${status.relays.length} independent servers`}
+        />
+        <FactRow icon="key" tint="#c2410c" title="Backed up with" sub={methods ? methods[0].toUpperCase() + methods.slice(1) : "Nothing yet"} />
       </div>
-      <p className="group-note">
+      {!testing && (
+        <div className="button-pair">
+          <button className="btn" disabled={!!busy} onClick={() => void act("now")}>
+            {busy === "now" ? "Backing up…" : "Back up now"}
+          </button>
+          <button className="btn" disabled={!!busy} onClick={() => (setTesting(true), setResult(null))}>
+            Test my backup
+          </button>
+        </div>
+      )}
+      <p className="group-note" style={{ marginTop: 0 }}>
         {status.lastError
           ? `Last attempt failed: ${status.lastError}. It retries on its own.`
-          : `Encrypted so only your ${methods || "phrase or passkey"} can open it, and stored on ${status.relays.length} independent servers. Saved automatically when anything changes.`}
+          : `Encrypted so only your ${methods || "phrase or passkey"} can open it. Saved automatically when anything changes.`}
       </p>
-      {!status.phrase && status.seedOrigin === "phrase" && (
-        <p className="notice">
-          <Icon name="warn" size={16} /> You haven't confirmed writing down your recovery phrase.
-          {passkeys && PASSKEY_BACKUPS && !status.passkey ? " Add a passkey backup, or show the phrase below and write it down." : " Show it below and write it down."}
-        </p>
-      )}
       <div style={{ display: "grid", gap: 10, marginBottom: 22 }}>
-        <button className="btn block" disabled={!!busy} onClick={() => void act("now")}>
-          {busy === "now" ? "Backing up…" : "Back up now"}
-        </button>
-        {!testing ? (
-          <button className="btn block" disabled={!!busy} onClick={() => (setTesting(true), setResult(null))}>
-            Test my backup{status.lastTestedAt ? ` · last passed ${ago(status.lastTestedAt)}` : ""}
-          </button>
-        ) : (
+        {!testing ? null : (
           <div className="group" style={{ padding: 14, margin: 0 }}>
             <p style={{ margin: "0 0 10px", color: "var(--label-2)", fontSize: 15 }}>
               Checks that your backup would restore this wallet. Nothing is changed.

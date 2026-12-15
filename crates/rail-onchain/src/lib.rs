@@ -35,7 +35,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 pub use bdk_esplora::esplora_client;
-use bdk_wallet::bitcoin::{Address, Amount, FeeRate, OutPoint, Psbt};
+use bdk_wallet::bitcoin::{Address, Amount, FeeRate, OutPoint, Psbt, ScriptBuf};
 use bdk_wallet::chain::ChainPosition;
 use bdk_wallet::file_store::Store;
 use bdk_wallet::{ChangeSet, KeychainKind, PersistedWallet, SignOptions, Wallet};
@@ -176,6 +176,10 @@ struct Inner {
     /// Coins received by silent payment, kept beside the wallet's own
     /// database (BDK can't know them). Empty unless the feature was ever on.
     silent: silent::Store,
+    /// Quoted payments to someone's reusable address, by the quoted
+    /// transaction's id: the `sp1…` address and the output that pays it.
+    /// Written down for good when the transaction is broadcast.
+    silent_quotes: std::collections::HashMap<bdk_wallet::bitcoin::Txid, (String, ScriptBuf)>,
 }
 
 pub struct OnchainAccount {
@@ -349,6 +353,7 @@ impl OnchainAccount {
                 labels,
                 pending: Default::default(),
                 silent: silent_store,
+                silent_quotes: Default::default(),
             })),
         })
     }
@@ -635,6 +640,11 @@ impl Rail for OnchainAccount {
             receives: vec![Method::BitcoinAddress],
             pays: if matches!(self.custody, Custody::WatchOnly) {
                 vec![]
+            } else if self.silent.is_some() {
+                // A hot account of this device's phrase holds every key of
+                // every coin it spends, which is what paying a reusable
+                // (silent payment) address takes.
+                vec![Method::BitcoinAddress, Method::SilentPayment]
             } else {
                 vec![Method::BitcoinAddress]
             },
@@ -773,24 +783,44 @@ impl Rail for OnchainAccount {
     }
 
     async fn prepare_send(&self, req: SendRequest) -> Result<SendQuote> {
-        let PaymentRequest::BitcoinAddress {
-            address,
-            amount_sat: req_amount,
-            payjoin: payjoin_uri,
-            ..
-        } = &req.destination
-        else {
-            return Err(Error::Unsupported(
-                "pay that from an on-chain account".into(),
-            ));
+        // Someone's reusable (silent payment) address: only an account that
+        // holds the key of every coin it spends can pay one. The real output
+        // is worked out from the coins once they are chosen, so the
+        // transaction is first built to a stand-in of the same size.
+        let silent_to = match &req.destination {
+            PaymentRequest::SilentPayment { address } if self.silent.is_some() => {
+                Some((address.clone(), silent::decode_address(address, self.network.to_bitcoin())?))
+            }
+            _ => None,
         };
-        if matches!(self.custody, Custody::WatchOnly) {
-            return Err(Error::Unsupported("spend from a watch-only account".into()));
-        }
-        let address = Address::from_str(address)
-            .map_err(err)?
-            .require_network(self.network.to_bitcoin())
-            .map_err(|_| Error::Network("that address is for a different network".into()))?;
+        let (no_amount, no_payjoin) = (None, None);
+        let (address, req_amount, payjoin_uri) = match (&req.destination, &silent_to) {
+            (PaymentRequest::BitcoinAddress { address, amount_sat, payjoin, .. }, _) => {
+                if matches!(self.custody, Custody::WatchOnly) {
+                    return Err(Error::Unsupported("spend from a watch-only account".into()));
+                }
+                let address = Address::from_str(address)
+                    .map_err(err)?
+                    .require_network(self.network.to_bitcoin())
+                    .map_err(|_| Error::Network("that address is for a different network".into()))?;
+                (address, amount_sat, payjoin)
+            }
+            (_, Some((sp, _))) => {
+                use bdk_wallet::bitcoin::hashes::{sha256, Hash};
+                static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let stand_in = sha256::Hash::hash(format!("sessions/stand-in/{sp}/{n}/{}", now()).as_bytes());
+                let program = bdk_wallet::bitcoin::WitnessProgram::new(bdk_wallet::bitcoin::WitnessVersion::V1, stand_in.as_byte_array()).map_err(err)?;
+                let script = ScriptBuf::new_witness_program(&program);
+                let address = Address::from_script(&script, self.network.to_bitcoin()).map_err(err)?;
+                (address, &no_amount, &no_payjoin)
+            }
+            _ => {
+                return Err(Error::Unsupported(
+                    "pay that from an on-chain account".into(),
+                ))
+            }
+        };
         let fee_rate = self.fee_rate(req.fee).await?;
 
         let mut inner = self.inner.lock().await;
@@ -800,13 +830,15 @@ impl Rail for OnchainAccount {
             labels,
             pending,
             silent,
+            silent_quotes,
             ..
         } = &mut *inner;
         // Coins received by silent payment are spendable like any others,
         // but the wallet database doesn't know them: they are handed to the
         // transaction builder one by one. Everything silent-payment below
         // is empty, and does nothing, for an account that holds none.
-        let private_wanted = req.style == SpendStyle::Private;
+        // (Private mode's layout isn't made for a reusable address.)
+        let private_wanted = req.style == SpendStyle::Private && silent_to.is_none();
         // Picked by hand (coin control), split from the wallet's own.
         let mut silent_chosen: Vec<silent::Coin> = Vec::new();
         let own_names: Option<Vec<String>> = req.coins.as_ref().map(|coins| {
@@ -870,7 +902,7 @@ impl Rail for OnchainAccount {
         let payjoin = payjoin_uri.is_some()
             && matches!(self.custody, Custody::Hot)
             && !req.send_max;
-        let private = req.style == SpendStyle::Private;
+        let private = private_wanted;
         // Private: payjoin when the recipient offers it, else the
         // coinjoin-style layout (payjoin's receiver rebuilds it anyway).
         let decoy = private && !payjoin;
@@ -1047,6 +1079,29 @@ impl Rail for OnchainAccount {
                 })?
             }
         };
+        // A reusable address: now that the coins are chosen, put the real
+        // output where the stand-in is. Nothing is signed yet.
+        let mut psbt = psbt;
+        let mut paid_script = address.script_pubkey();
+        if let Some((sp, to)) = &silent_to {
+            let real = self.silent_pay_script(&psbt, silent, to)?;
+            let mut swapped = 0;
+            for o in psbt.unsigned_tx.output.iter_mut().filter(|o| o.script_pubkey == paid_script) {
+                o.script_pubkey = real.clone();
+                swapped += 1;
+            }
+            if swapped != 1 {
+                return Err(Error::Invalid("Silent payments: the payment's output went missing".into()));
+            }
+            paid_script = real.clone();
+            if silent_quotes.len() >= 64 {
+                silent_quotes.clear();
+            }
+            silent_quotes.insert(psbt.unsigned_tx.compute_txid(), (sp.clone(), real));
+            if req.style == SpendStyle::Private {
+                notes.push("Private mode isn't available when paying a reusable address, so this goes as a normal payment. The recipient's address on the chain is new and unlinkable either way.".into());
+            }
+        }
         // Label the transaction once it's broadcast.
         if let Some(note) = labels::clean(req.note.clone()) {
             pending.remember(psbt.unsigned_tx.compute_txid(), note);
@@ -1075,7 +1130,7 @@ impl Rail for OnchainAccount {
             .persist(conn)
             .map_err(|e| Error::Storage(e.to_string()))?;
 
-        let spk = address.script_pubkey();
+        let spk = paid_script;
         let amount_sat: u64 = psbt
             .unsigned_tx
             .output
@@ -1091,6 +1146,9 @@ impl Rail for OnchainAccount {
             payjoin_uri.as_deref().filter(|_| payjoin),
         )?;
         quote.private = private;
+        if silent_to.is_some() {
+            quote.method = Method::SilentPayment;
+        }
         Ok(quote)
     }
 
@@ -1390,6 +1448,53 @@ fn silent_effects(store: &silent::Store) -> std::collections::HashMap<bdk_wallet
 }
 
 impl OnchainAccount {
+    /// The output that pays `to` from exactly the coins `psbt` spends
+    /// (BIP352: it is made from the spent coins' keys, so it is only right
+    /// for this set of inputs). Every input must be a coin whose key this
+    /// account holds: its own native segwit coins and coins received at its
+    /// reusable address. Anything else is refused.
+    fn silent_pay_script(&self, psbt: &Psbt, store: &silent::Store, to: &silent::Recipient) -> Result<ScriptBuf> {
+        use bdk_wallet::bitcoin::secp256k1::Secp256k1;
+        let unsupported = || Error::Unsupported("pay a reusable address with these coins".into());
+        let (Some(watch), Some(master)) = (&self.silent, &self.signer) else {
+            return Err(unsupported());
+        };
+        let secp = Secp256k1::new();
+        let mut keys = Vec::with_capacity(psbt.inputs.len());
+        for (txin, input) in psbt.unsigned_tx.input.iter().zip(&psbt.inputs) {
+            if let Some(coin) = store.coin(&txin.previous_output) {
+                let pair = silent::output_key(&watch.keys, &coin.tweak_bytes()?, &coin.x_only()?)?;
+                keys.push(silent::InputKey { key: pair.secret_key(), taproot: true });
+                continue;
+            }
+            let script = match (&input.witness_utxo, &input.non_witness_utxo) {
+                (Some(o), _) => o.script_pubkey.clone(),
+                (None, Some(tx)) => tx
+                    .output
+                    .get(txin.previous_output.vout as usize)
+                    .map(|o| o.script_pubkey.clone())
+                    .ok_or_else(unsupported)?,
+                _ => return Err(unsupported()),
+            };
+            // The key that signs for it, found by its path and checked
+            // against the coin's own address.
+            let key = input
+                .bip32_derivation
+                .values()
+                .filter_map(|(_, path)| master.derive_priv(&secp, path).ok())
+                .map(|x| x.private_key)
+                .find(|k| {
+                    let public = bdk_wallet::bitcoin::CompressedPublicKey(k.public_key(&secp));
+                    ScriptBuf::new_p2wpkh(&public.wpubkey_hash()) == script
+                })
+                .ok_or_else(unsupported)?;
+            keys.push(silent::InputKey { key, taproot: false });
+        }
+        let outpoints: Vec<OutPoint> = psbt.unsigned_tx.input.iter().map(|i| i.previous_output).collect();
+        let key = silent::pay_keys(&keys, &outpoints, std::slice::from_ref(to))?;
+        Ok(silent::pay_script_for(key[0]))
+    }
+
     /// Whether this account can receive silent payments at all: only the
     /// plain hot account of this device's phrase.
     pub fn silent_capable(&self) -> bool {
@@ -1694,14 +1799,27 @@ impl OnchainAccount {
             labels,
             pending,
             silent,
+            silent_quotes,
             ..
         } = &mut *inner;
         record_tx(wallet, tx.clone());
         wallet
             .persist(conn)
             .map_err(|e| Error::Storage(e.to_string()))?;
+        // A payment to someone's reusable address: remember which output
+        // pays it, for a replacement that has to work it out again.
+        let paid = silent_quotes.remove(&quoted_txid).filter(|(_, script)| tx.output.iter().any(|o| o.script_pubkey == *script));
+        let noted = match paid {
+            Some((address, script)) => {
+                silent.paid.push(silent::Paid { txid: tx.compute_txid(), address, script });
+                let extra = silent.paid.len().saturating_sub(100);
+                silent.paid.drain(..extra);
+                true
+            }
+            None => false,
+        };
         // Coins received by silent payment that it spends are spent now.
-        if silent.note_spend(tx, 0, now(), true) {
+        if silent.note_spend(tx, 0, now(), true) || noted {
             if let Err(e) = silent.save() {
                 // Already broadcast: don't turn this into a failed send.
                 tracing::warn!("couldn't save the silent payment coins: {e}");
@@ -3775,7 +3893,12 @@ mod tests {
     }
 
     async fn pin_account(a: &OnchainAccount) -> String {
-        let info = serde_json::to_string(&a.info().await.unwrap()).unwrap();
+        // On purpose, since 0.1.93: a hot account of this device's phrase
+        // also says it can pay reusable (silent payment) addresses. That
+        // one word is taken out here; everything else must match 0.1.91.
+        let info = serde_json::to_string(&a.info().await.unwrap())
+            .unwrap()
+            .replace(r#""pays":["bitcoinAddress","silentPayment"]"#, r#""pays":["bitcoinAddress"]"#);
         let mut pays: Vec<String> = a
             .payments(50)
             .await

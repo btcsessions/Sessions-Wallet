@@ -242,9 +242,13 @@ impl Wallet {
         let mut legs = plan.legs.into_iter();
         let leg = legs.next().ok_or(Error::NoRoute)?;
         let remaining: Vec<Leg> = legs.collect();
-        // Draining only makes sense when this leg is the whole payment and
-        // pays straight to an address (not through a swap).
-        let send_max = send_max && remaining.is_empty() && !matches!(leg, Leg::ViaSwap { .. });
+        // Draining works when this leg pays straight to an address (not
+        // through a swap). With legs after it (an on-chain account paying
+        // something only Spending can pay), the first leg still empties the
+        // account, and the later legs pay on what it sent after its fee
+        // (`amount_sat` below). Until 0.1.93 a second leg switched this off,
+        // and the account was asked for its whole balance plus the fee.
+        let send_max = send_max && !matches!(leg, Leg::ViaSwap { .. });
         let (quote, swap_fee_sat) = self
             .prepare_leg(
                 &leg,
@@ -930,6 +934,45 @@ mod tests {
         );
         w.confirm(prepared, FeePriority::Normal).await.unwrap();
         assert_eq!(*savings.balance.lock().unwrap(), 0);
+    }
+
+    /// An on-chain account paying something only Spending can pay.
+    async fn two_leg_wallet() -> (Wallet, Arc<MockRail>, Arc<MockRail>) {
+        use Method::*;
+        let w = Wallet::new();
+        let savings = MockRail::new("savings", RailKind::Onchain, 44_037, &[BitcoinAddress], &[BitcoinAddress], 300);
+        let spending = MockRail::new("spending", RailKind::Spark, 50_000, &[SparkAddress, Bolt11, BitcoinAddress], &[SparkAddress, Bolt11, BitcoinAddress, SilentPayment], 2);
+        w.add_account(savings.clone()).await;
+        w.add_account(spending.clone()).await;
+        (w, savings, spending)
+    }
+    const SP: &str = "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv";
+
+    #[tokio::test]
+    async fn send_all_through_another_account_empties_the_first() {
+        let (w, savings, spending) = two_leg_wallet().await;
+        let plan = w.plan_payment(SP, Some(44_037), Some("savings".into())).await.unwrap();
+        assert_eq!(plan.legs.len(), 2);
+        let spend = SpendOptions { send_max: true, ..Default::default() };
+        let prepared = w
+            .prepare_styled(plan, FeePriority::Normal, SpendStyle::Efficient, Some(spend))
+            .await
+            .unwrap();
+        assert_eq!((prepared.amount_sat, prepared.quote.fee_sat, prepared.hops_after), (44_037 - 300, 300, 1));
+        let ex = w.confirm(prepared, FeePriority::Normal).await.unwrap();
+        assert_eq!(*savings.balance.lock().unwrap(), 0);
+        // The recipient is paid what the first leg sent after its fee.
+        assert_eq!(ex.payments.len(), 2);
+        assert_eq!(spending.sent.lock().unwrap().last().unwrap().1, 44_037 - 300);
+    }
+
+    #[tokio::test]
+    async fn a_two_leg_payment_of_the_whole_balance_is_still_short_without_send_all() {
+        let (w, savings, _) = two_leg_wallet().await;
+        let plan = w.plan_payment(SP, Some(44_037), Some("savings".into())).await.unwrap();
+        let e = w.prepare(plan, FeePriority::Normal).await.unwrap_err();
+        assert!(matches!(e, Error::InsufficientFunds { .. }), "{e:?}");
+        assert_eq!(*savings.balance.lock().unwrap(), 44_037);
     }
 
     #[tokio::test]

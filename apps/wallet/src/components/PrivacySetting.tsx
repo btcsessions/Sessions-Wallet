@@ -4,12 +4,12 @@ import type { AccountInfo, TorCheck, TorStatus } from "../api/types";
 import { errorText } from "../format";
 import { mintLabel, setEcash, useEcashOff, useEcashWallets } from "../state/ecash";
 import { silentLine, useSilent } from "../state/silent";
+import { Toggle } from "./settingsUi";
 import { useWallet } from "../state/store";
 import { deviceTor, setTor, torLine, torPending, TOR_PARTS, useGroupTorRestart, useLinkedDevices, useTorStatus } from "../state/tor";
 import { Icon, type IconName } from "./Icon";
 import { SelectRow } from "./ui";
 
-const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
 /** The accounts that can offer payjoin when receiving: hot on-chain ones. */
 function payjoinAccounts(accounts: AccountInfo[]): AccountInfo[] {
@@ -63,7 +63,7 @@ function PayjoinRow({ account }: { account: AccountInfo }) {
   return (
     <label className="cell">
       <span className="grow">{account.name}</span>
-      <input type="checkbox" role="switch" aria-label={`Payjoin when receiving into ${account.name}`} checked={!!on} disabled={on === null} onChange={(e) => void toggle(e.target.checked)} style={SWITCH} />
+      <Toggle label={`Payjoin when receiving into ${account.name}`} checked={!!on} disabled={on === null} onChange={(v) => void toggle(v)} />
     </label>
   );
 }
@@ -151,7 +151,7 @@ function SilentSetting() {
               {line.tone === "off" ? "One address to share, again and again" : line.text}
             </span>
           </span>
-          {busy ? <span className="spinner small" aria-label="Switching" /> : <input type="checkbox" role="switch" aria-label="Silent payments" checked={view.on} onChange={(e) => flip(e.target.checked)} style={SWITCH} />}
+          {busy ? <span className="spinner small" aria-label="Switching" /> : <Toggle label="Silent payments" checked={view.on} onChange={flip} />}
         </label>
         {view.accounts.length > 1 ? (
           <SelectRow label="Receives into" value={account} onChange={(id) => void apply(view.on, id, view.ownServer)} options={view.accounts.map((a) => ({ value: a.id, label: a.name }))} />
@@ -500,7 +500,7 @@ export function PrivacySetting({ view, go }: { view: PrivacyView; go: (v: Privac
           {switchingTor ? (
             <span className="spinner small" aria-label="Switching" />
           ) : (
-            <input type="checkbox" role="switch" aria-label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(e) => void flipTor(e.target.checked)} style={SWITCH} />
+            <Toggle label="Use Tor" checked={torOn} disabled={!tor || (!tor.available && !torOn)} onChange={(v) => void flipTor(v)} />
           )}
         </label>
         {torOn && (

@@ -21,7 +21,7 @@ use bdk_wallet::{KeychainKind, Wallet};
 use sessions_core::types::*;
 use sessions_core::{Error, Result};
 
-use crate::{err, Inner, OnchainAccount};
+use crate::{err, silent, Inner, OnchainAccount};
 
 /// BIP125 incremental relay fee: 1 sat/vB.
 const INCREMENTAL_KWU: u64 = 250;
@@ -269,6 +269,8 @@ impl OnchainAccount {
             conn,
             labels,
             pending,
+            silent,
+            silent_quotes,
             ..
         } = &mut *inner;
         let a = analyse(wallet, txid)?;
@@ -278,7 +280,7 @@ impl OnchainAccount {
                 "This transaction is already confirmed".into(),
             ));
         }
-        let (psbt, notes) = match action {
+        let (mut psbt, notes) = match action {
             BumpAction::SpeedUp if a.can_replace(true) => {
                 rbf_speed_up(wallet, txid, &a, target, frozen)?
             }
@@ -297,6 +299,25 @@ impl OnchainAccount {
         };
         // A replacement (not a CPFP child) keeps the original's label.
         let replaces = action == BumpAction::Cancel || a.can_replace(true);
+        // The original paid someone's reusable address, and this replaces it
+        // with the same payment: that output was made from the coins spent,
+        // so it is worked out again for the coins this one spends (the same
+        // output when the coins are the same, as they nearly always are).
+        if action == BumpAction::SpeedUp && replaces {
+            if let Some(paid) = silent.paid.iter().find(|p| p.txid == txid).cloned() {
+                let to = silent::decode_address(&paid.address, self.network.to_bitcoin())?;
+                let real = self.silent_pay_script(&psbt, silent, &to)?;
+                let mut swapped = 0;
+                for o in psbt.unsigned_tx.output.iter_mut().filter(|o| o.script_pubkey == paid.script) {
+                    o.script_pubkey = real.clone();
+                    swapped += 1;
+                }
+                if swapped != 1 {
+                    return Err(Error::Invalid("Silent payments: the payment's output went missing from the replacement".into()));
+                }
+                silent_quotes.insert(psbt.unsigned_tx.compute_txid(), (paid.address, real));
+            }
+        }
         if let Some(l) = labels.tx(&txid).filter(|_| replaces) {
             pending.remember(psbt.unsigned_tx.compute_txid(), l.to_string());
         }

@@ -716,6 +716,175 @@ async fn other_kinds_of_account_have_none_of_it() {
     assert_eq!(status(&second).await.address, silent::Keys::derive(&master(), bitcoin::Network::Bitcoin, 1).unwrap().address());
 }
 
+// ── paying someone else's reusable address ──────────────────────────────────
+
+const LEGAL: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+
+/// The person being paid: another phrase's reusable address.
+fn payee() -> silent::Keys {
+    let m = Seed::from_phrase(LEGAL).unwrap().master_xpriv(Network::Bitcoin).unwrap();
+    silent::Keys::derive(&m, bitcoin::Network::Bitcoin, 0).unwrap()
+}
+
+fn sp_req(to: &silent::Keys, sats: Option<u64>) -> SendRequest {
+    SendRequest { destination: PaymentRequest::SilentPayment { address: to.address() }, ..req(sats) }
+}
+
+/// What the payee's wallet would find in `tx`, going only by what is on
+/// the chain: the inputs' public keys (as a scanning server reads them from
+/// the witnesses and the spent outputs) and the payee's own keys.
+/// Returns the amounts found.
+async fn payee_finds(a: &OnchainAccount, to: &silent::Keys, tx: &Transaction) -> Vec<u64> {
+    let inner = a.inner.lock().await;
+    let public: Vec<PublicKey> = tx
+        .input
+        .iter()
+        .map(|i| match inner.silent.coin(&i.previous_output) {
+            // Taproot: the output's own key, taken as the even one.
+            Some(c) => PublicKey::from_x_only_public_key(c.x_only().unwrap(), bitcoin::secp256k1::Parity::Even),
+            // Native segwit: the key shown in the witness.
+            None => PublicKey::from_slice(i.witness.last().unwrap()).unwrap(),
+        })
+        .collect();
+    let outpoints: Vec<OutPoint> = tx.input.iter().map(|i| i.previous_output).collect();
+    let tweak = silent::server_tweak(&public, &outpoints);
+    let outputs: Vec<(u32, &bitcoin::Script)> = tx.output.iter().enumerate().filter(|(_, o)| o.script_pubkey.is_p2tr()).map(|(i, o)| (i as u32, o.script_pubkey.as_script())).collect();
+    silent::scan(to, &tweak, &outputs, &[]).unwrap().iter().map(|f| tx.output[f.vout as usize].value.to_sat()).collect()
+}
+
+#[tokio::test]
+async fn a_hot_account_pays_a_reusable_address_in_one_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    own_coin(&a, 150_000, 1).await;
+    own_coin(&a, 80_000, 2).await;
+    let to = payee();
+    // The account says it can, so the planner sends it straight here.
+    assert!(a.info().await.unwrap().pays.contains(&Method::SilentPayment));
+
+    let q = a.prepare_send(sp_req(&to, Some(200_000))).await.unwrap();
+    assert_eq!((q.method, q.amount_sat, q.payjoin, q.private), (Method::SilentPayment, 200_000, false, false));
+    assert!(q.needs_signature.is_none());
+    let tx = send_checked(&a, &q).await;
+    // Two of our coins in, the payment and our change out; nothing else.
+    assert_eq!((tx.input.len(), tx.output.len()), (2, 2));
+    // The payee, from the chain alone, finds exactly that payment.
+    assert_eq!(payee_finds(&a, &to, &tx).await, vec![200_000]);
+    // Someone else's keys find nothing in it (and neither do ours).
+    assert!(payee_finds(&a, &keys(), &tx).await.is_empty());
+    // History: one outgoing payment of 200,000.
+    let p = a.payments(10).await.unwrap();
+    let sent = p.iter().find(|p| p.id == tx.compute_txid().to_string()).unwrap();
+    assert_eq!((sent.direction, sent.amount_sat, sent.fee_sat), (Direction::Outgoing, 200_000, q.fee_sat));
+
+    // Everything that's left (the change), in one go.
+    let left = a.info().await.unwrap().balance.confirmed;
+    let q = a.prepare_send(sp_req(&to, None)).await.unwrap();
+    assert_eq!(q.amount_sat + q.fee_sat, left);
+    let all = send_checked(&a, &q).await;
+    assert_eq!(all.output.len(), 1);
+    assert_eq!(payee_finds(&a, &to, &all).await, vec![left - q.fee_sat]);
+    assert_eq!(a.info().await.unwrap().balance.confirmed, 0);
+}
+
+#[tokio::test]
+async fn paying_a_reusable_address_with_coins_received_at_ours() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    let f = frigate(&keys().address()).await;
+    f.pays(&payment(3, 50_000), 3, 899_000);
+    own_coin(&a, 30_000, 1).await;
+    on(&a, &f).await;
+    let to = payee();
+    // Needs both kinds of coin: an ordinary one and a Taproot one whose key
+    // is spend key + tweak.
+    let q = a.prepare_send(sp_req(&to, Some(60_000))).await.unwrap();
+    let tx = send_checked(&a, &q).await;
+    assert_eq!(tx.input.len(), 2);
+    assert_eq!(payee_finds(&a, &to, &tx).await, vec![60_000]);
+    // Private mode isn't for these: it goes as a normal payment, and says so.
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    own_coin(&a, 150_000, 1).await;
+    let mut private = sp_req(&to, Some(20_000));
+    private.style = SpendStyle::Private;
+    let q = a.prepare_send(private).await.unwrap();
+    assert!(!q.private && q.notes.iter().any(|n| n.contains("Private mode isn't available")));
+    let tx = send_checked(&a, &q).await;
+    assert_eq!(payee_finds(&a, &to, &tx).await, vec![20_000]);
+}
+
+#[tokio::test]
+async fn speeding_up_or_cancelling_a_payment_to_a_reusable_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    own_coin(&a, 50_000, 1).await;
+    let to = payee();
+    let q = a.prepare_send(sp_req(&to, Some(30_000))).await.unwrap();
+    let first = send_checked(&a, &q).await;
+    let txid = first.compute_txid().to_string();
+    let paid_script = |tx: &Transaction| tx.output.iter().find(|o| o.script_pubkey.is_p2tr()).unwrap().script_pubkey.clone();
+
+    // A modest speed-up takes the fee from the change: same coin, so the
+    // very same output, and the payee still finds it.
+    let bump = a.prepare_bump(&txid, BumpAction::SpeedUp, FeePriority::Custom(10)).await.unwrap();
+    let (p, _) = OnchainAccount::decode_handle(&bump.handle).unwrap();
+    assert_eq!(p.unsigned_tx.input.len(), 1);
+    assert_eq!(paid_script(&p.unsigned_tx), paid_script(&first));
+
+    // A second coin arrives; a steep speed-up now has to add it. The
+    // output is made from the coins spent, so it is worked out again:
+    // a different address on the chain, and still the payee's.
+    own_coin(&a, 80_000, 2).await;
+    let bump = a.prepare_bump(&txid, BumpAction::SpeedUp, FeePriority::Custom(400)).await.unwrap();
+    let replaced = send_checked(&a, &bump).await;
+    assert_eq!(replaced.input.len(), 2);
+    assert_ne!(paid_script(&replaced), paid_script(&first));
+    assert_eq!(payee_finds(&a, &to, &replaced).await, vec![30_000]);
+    // (With the old output it would have gone to nobody.)
+    let mut wrong = replaced.clone();
+    for o in wrong.output.iter_mut().filter(|o| o.script_pubkey.is_p2tr()) {
+        o.script_pubkey = paid_script(&first);
+    }
+    assert!(payee_finds(&a, &to, &wrong).await.is_empty());
+
+    // The replacement can be sped up again, and it can be cancelled:
+    // everything comes back, nothing goes to the payee.
+    let rid = replaced.compute_txid().to_string();
+    let again = a.prepare_bump(&rid, BumpAction::SpeedUp, FeePriority::Custom(450)).await.unwrap();
+    let (p, _) = OnchainAccount::decode_handle(&again.handle).unwrap();
+    assert_eq!(paid_script(&p.unsigned_tx), paid_script(&replaced));
+    let cancel = a.prepare_bump(&rid, BumpAction::Cancel, FeePriority::Custom(450)).await.unwrap();
+    let cancelled = send_checked(&a, &cancel).await;
+    assert!(payee_finds(&a, &to, &cancelled).await.is_empty());
+    assert!(cancelled.output.iter().all(|o| o.script_pubkey.is_p2wpkh()));
+}
+
+#[tokio::test]
+async fn only_a_hot_account_pays_reusable_addresses_and_only_real_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = payee();
+    let hardware = Custody::Hardware { device: "Coldcard Q".into(), fingerprint: "73c5da0a".into() };
+    for (n, custody) in [hardware, Custody::WatchOnly].into_iter().enumerate() {
+        let a = OnchainAccount::open(config(&dir.path().join(n.to_string()), custody, false)).unwrap();
+        own_coin(&a, 150_000, 1).await;
+        // It doesn't claim to (so the planner routes through Spending) ...
+        assert!(!a.info().await.unwrap().pays.contains(&Method::SilentPayment));
+        // ... and refuses if asked anyway.
+        assert!(matches!(a.prepare_send(sp_req(&to, Some(20_000))).await, Err(Error::Unsupported(_))));
+    }
+    let a = hot(&dir.path().join("hot"));
+    own_coin(&a, 150_000, 1).await;
+    let bad = |address: &str| SendRequest { destination: PaymentRequest::SilentPayment { address: address.into() }, ..req(Some(20_000)) };
+    // A testnet address, a damaged one, and more than there is.
+    let testnet = silent::Keys { network: bitcoin::Network::Testnet, ..to.clone() }.address();
+    assert!(matches!(a.prepare_send(bad(&testnet)).await, Err(Error::Network(_))));
+    assert!(a.prepare_send(bad(&to.address().replace('q', "p"))).await.is_err());
+    assert!(matches!(a.prepare_send(sp_req(&to, Some(900_000))).await, Err(Error::InsufficientFunds { .. })));
+    // Nothing was spent or reserved by the refusals.
+    assert_eq!(a.info().await.unwrap().balance.confirmed, 150_000);
+}
+
 /// Live check against the public scanning server (manual, and in CI on the
 /// `silent-check` branch): `cargo test -p rail-onchain live_frigate -- --ignored --nocapture`.
 /// A throwaway key made on the spot: no real wallet's scan key is sent.

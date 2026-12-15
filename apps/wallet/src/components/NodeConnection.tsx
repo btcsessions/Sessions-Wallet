@@ -7,6 +7,7 @@ import { useWallet } from "../state/store";
 import { Icon } from "./Icon";
 import { confirmDialog } from "./Confirm";
 import type { DropdownOption } from "./Dropdown";
+import { Row, StatusCard, TickRow } from "./settingsUi";
 
 /** On your own network (no need to warn about an unencrypted link). */
 export function isLocalHost(url: string): boolean {
@@ -142,7 +143,9 @@ const PUBLIC = "public";
  * adds one. An address is tested before it's saved, in whatever form it
  * was pasted.
  */
-export function NodeConnection() {
+export type NodeView = "main" | "node" | "public" | "more";
+
+export function NodeConnection({ view, go }: { view: NodeView; go: (v: NodeView) => void }) {
   const notify = useWallet((s) => s.notify);
   const status = useChainStatus();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -153,7 +156,6 @@ export function NodeConnection() {
   const [name, setName] = useState("");
   const [esplora, setEsplora] = useState("");
   const [breezKey, setBreezKey] = useState("");
-  const [more, setMore] = useState(false);
   const [test, setTest] = useState<ConnectionTest | null>(null);
   const [testing, setTesting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -164,7 +166,6 @@ export function NodeConnection() {
     setSettings(s);
     setList(l);
     setEsplora(s.esploraUrl ?? "");
-    if (s.esploraUrl) setMore(true);
   };
   useEffect(() => {
     void load().catch(() => {});
@@ -331,253 +332,250 @@ export function NodeConnection() {
   const moreChanged = esplora.trim() !== (settings?.esploraUrl ?? "") || !!breezKey.trim();
   const who = status?.custom ? (status.name ?? hostOf(status.server)) : null;
 
-  return (
-    <>
-      <p className="group-label">Connection</p>
-      <div className="group">
-        <div className="cell">
-          {switching ? (
-            <span className="spinner small" aria-hidden />
-          ) : (
-            <span
-              aria-hidden
-              style={{ width: 10, height: 10, borderRadius: 5, flex: "none", background: !status ? "var(--label-3)" : status.connected ? "var(--green)" : "var(--red)" }}
-            />
-          )}
-          <span className="grow">
-            {switching ? `Switching to ${switching === PUBLIC ? "the public servers" : nameOf(switching)}…` : !status ? "Checking…" : status.connected ? (who ? `Connected to ${who}` : "Connected to public servers") : who ? `Can't reach ${who}` : "Not connected"}
-            {switching ? <div className="row-sub">A home node can take up to half a minute</div> : null}
-            {!switching && status?.connected && status.height ? <div className="row-sub num">Block {formatSats(status.height)}</div> : null}
-            {!switching && status && !status.connected && status.error ? <div className="row-sub">{status.error}</div> : null}
-          </span>
-          {status?.needsPermission ? (
-            <button className="text-button strong" onClick={() => void allowLocalNetwork()}>
-              Allow
-            </button>
-          ) : (
-            <button className="text-button" onClick={() => void refreshChainStatus()}>
-              Check
-            </button>
-          )}
-        </div>
-      </div>
+  const usingPublic = !current || !!pickedPublic;
 
-      <p className="group-label">Bitcoin node</p>
-      <div className="group">
-        <div role="radiogroup" aria-label="Bitcoin node">
-          {options.map((o) => {
+  // ── Advanced › More options ──
+  if (view === "more")
+    return (
+      <>
+        <div className="group">
+          <label className="cell field-row">
+            <span className="grow">Esplora server</span>
+            <input value={esplora} onChange={(e) => setEsplora(e.target.value)} placeholder="Optional" inputMode="url" autoCapitalize="off" spellCheck={false} style={{ textAlign: "right" }} />
+          </label>
+          <label className="cell field-row">
+            <span className="grow">Breez API key</span>
+            <input
+              type="password"
+              value={breezKey}
+              onChange={(e) => setBreezKey(e.target.value)}
+              placeholder={settings?.hasBreezKey ? "Saved" : "Needed for Spending"}
+              autoCapitalize="off"
+              spellCheck={false}
+              style={{ textAlign: "right" }}
+            />
+          </label>
+        </div>
+        <p className="group-note">An Esplora server (https://…) is used only when no node is chosen.</p>
+        {moreChanged && (
+          <button className="btn primary block" style={{ marginBottom: 22 }} disabled={busy} onClick={() => void saveMore()}>
+            Save
+          </button>
+        )}
+        <div className="group settings-menu">
+          <Row icon="copy" tint="#5b6cf0" title="Copy connection log" sub="Server addresses and timings only" end="copy" onClick={() => void copyLog()} />
+        </div>
+        <p className="group-note">The log helps when a node won't connect.</p>
+      </>
+    );
+
+  // ── Advanced › Public server ──
+  if (view === "public")
+    return (
+      <>
+        <div className="group" role="radiogroup" aria-label="Public server">
+          {[null, ...publics].map((p) => {
+            const value = p ? p.url : PUBLIC;
             const now = switching ?? current ?? PUBLIC;
-            // A public server picked by name still counts as "Public servers".
-            const on = o.value === PUBLIC ? now === PUBLIC || publics.some((p) => p.url === now) : now === o.value;
-            const busyHere = switching === o.value;
+            // An onion address can't be reached with Tor off.
+            const blocked = !!p?.onion && !torOn;
+            const tag = !p ? null : p.onion ? (torOn ? "Tor only" : "Needs Tor") : !torOn ? null : p.tor ? "Works with Tor" : "Refuses Tor";
             return (
-              <button key={o.value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} onClick={() => !(o.value === PUBLIC && on) && void pick(o.value)}>
-                <span aria-hidden className="node-dot" style={{ background: on ? "var(--accent)" : "var(--label-3)" }} />
-                <span className="grow">
-                  {o.label}
-                  <div className={`row-sub${o.value === PUBLIC ? "" : " mono"}`}>{o.detail}</div>
-                </span>
-                {busyHere ? <span className="spinner small" aria-label="Switching" /> : on ? <Icon name="check" size={20} stroke={2.6} /> : null}
-              </button>
+              <TickRow
+                key={value}
+                role="radio"
+                title={p ? p.name : "Automatic"}
+                sub={!p ? (torOn ? "From the servers that work with Tor" : "Recommended") : undefined}
+                on={now === value}
+                busy={switching === value}
+                disabled={blocked}
+                tag={tag && <span className={`node-tag${p && torOn && !p.tor && !p.onion ? " bad" : p && (p.tor || p.onion) && torOn ? " ok" : ""}`}>{tag}</span>}
+                onClick={() => void pick(value)}
+              />
             );
           })}
         </div>
-        {!adding && (
-          <button className="cell" onClick={() => (setAdding(true), setEditing(false))}>
-            <Icon name="plus" size={18} />
-            <span className="grow">Add a node</span>
-          </button>
-        )}
-        {!adding && saved.length > 0 && (
-          <button className="cell" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-            <Icon name="edit" size={18} />
-            <span className="grow">{editing ? "Done" : "Rename or remove"}</span>
-          </button>
-        )}
-      </div>
-      {!adding && !editing && (
-        <p className="group-note" style={{ marginTop: -8 }}>
-          {pickedPublic
-            ? "This device stays on the server you picked. If it stops answering, the wallet tells you instead of switching."
-            : current
-              ? "This device uses your node only, with no fallback, so nothing else sees your addresses."
-              : "Without a node of your own, the wallet uses well-known public servers."}{" "}
-          Each device makes its own choice; saved nodes show on all of them.
+        <p className="group-note">
+          {!usingPublic ? `This device is on your own node (${nameOf(current!)}). Picking a server here switches it to that public server. ` : ""}
+          Whoever runs a server can see which addresses your wallet asks about. Your own node avoids that.
         </p>
-      )}
+      </>
+    );
 
-      {!adding && !editing && (!current || pickedPublic) && publics.length > 0 && (
-        <>
-          <p className="group-label">Public server</p>
-          <div className="group" role="radiogroup" aria-label="Public server">
-            {[null, ...publics].map((p) => {
-              const value = p ? p.url : PUBLIC;
-              const now = switching ?? current ?? PUBLIC;
-              const on = now === value;
-              const busyHere = switching === value;
-              // An onion address can't be reached with Tor off.
-              const blocked = !!p?.onion && !torOn;
-              const tag = !p ? null : p.onion ? (torOn ? "Tor only" : "Needs Tor") : !torOn ? null : p.tor ? "Works with Tor" : "Refuses Tor";
-              return (
-                <button key={value} className={`cell node-row${busyHere ? " busy" : ""}`} role="radio" aria-checked={on} disabled={blocked} onClick={() => void pick(value)}>
-                  <span aria-hidden className="node-dot" style={{ background: on ? "var(--accent)" : "var(--label-3)" }} />
-                  <span className="grow">
-                    {p ? p.name : "Automatic"}
-                    {!p && <div className="row-sub">{torOn ? "From the servers that work with Tor" : "Recommended"}</div>}
-                  </span>
-                  {tag && <span className={`node-tag${p && torOn && !p.tor && !p.onion ? " bad" : p && (p.tor || p.onion) && torOn ? " ok" : ""}`}>{tag}</span>}
-                  {busyHere ? <span className="spinner small" aria-label="Switching" /> : on ? <Icon name="check" size={20} stroke={2.6} /> : null}
-                </button>
-              );
-            })}
-          </div>
-          <p className="group-note">Whoever runs a server can see which addresses your wallet asks about. Your own node avoids that.</p>
-        </>
-      )}
-
-      {editing && !adding && (
-        <div className="group">
-          {saved.map((n) => (
-            <div className="cell" key={n.id}>
-              <span className="grow">
-                <input
-                  className="editable"
-                  aria-label={`Name for ${displayUrl(n.id)}`}
-                  defaultValue={n.name}
-                  maxLength={32}
-                  style={{ width: "100%" }}
-                  onBlur={(e) => void rename(n.id, e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-                />
-                <div className="row-sub mono">{displayUrl(n.id)}</div>
-              </span>
-              <button className="icon-button" aria-label={`Forget ${n.name}`} disabled={busy} onClick={() => void forget(n.id)}>
-                <Icon name="trash" size={18} />
+  // ── Advanced › Bitcoin node ──
+  if (view === "node")
+    return (
+      <>
+        {!adding && !editing && (
+          <>
+            <div className="group">
+              <div role="radiogroup" aria-label="Bitcoin node">
+                {options.map((o) => {
+                  const now = switching ?? current ?? PUBLIC;
+                  // A public server picked by name still counts as "Public servers".
+                  const on = o.value === PUBLIC ? now === PUBLIC || publics.some((p) => p.url === now) : now === o.value;
+                  return <TickRow key={o.value} role="radio" title={o.label} sub={o.detail} mono={o.value !== PUBLIC} on={on} busy={switching === o.value} onClick={() => !(o.value === PUBLIC && on) && void pick(o.value)} />;
+                })}
+              </div>
+              <button className="cell" onClick={() => setAdding(true)}>
+                <Icon name="plus" size={18} />
+                <span className="grow">Add a node</span>
               </button>
             </div>
-          ))}
-        </div>
-      )}
+            <p className="group-note">
+              {switching
+                ? `Switching to ${switching === PUBLIC ? "the public servers" : nameOf(switching)}… a home node can take up to half a minute.`
+                : pickedPublic
+                  ? "This device stays on the server you picked. If it stops answering, the wallet tells you instead of switching."
+                  : current
+                    ? "This device uses your node only, with no fallback, so nothing else sees your addresses."
+                    : "Without a node of your own, the wallet uses well-known public servers."}{" "}
+              Each device makes its own choice. Saved nodes show on all of them.
+            </p>
+            {saved.length > 0 && (
+              <button className="btn block" onClick={() => setEditing(true)}>
+                Rename or remove
+              </button>
+            )}
+          </>
+        )}
 
-      {adding && (
-        <>
-          <p className="group-label">Add a node</p>
-          <div className="group">
-            <label className="cell">
-              <span className="visually-hidden">Node address</span>
-              <input
-                style={{ flex: 1 }}
-                value={address}
-                onChange={(e) => (setAddress(e.target.value), setTest(null))}
-                onBlur={() => address.trim() && !test && !testing && void runTest()}
-                placeholder="umbrel.local:50001"
-                inputMode="url"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                className="mono"
-              />
-              {address && (
-                <button className="icon-button" aria-label="Clear" onClick={(e) => (e.preventDefault(), setAddress(""), setTest(null))}>
-                  <Icon name="close" size={16} />
+        {editing && !adding && (
+          <>
+            <div className="group">
+              {saved.map((n) => (
+                <div className="cell" key={n.id}>
+                  <span className="grow">
+                    <input
+                      className="editable"
+                      aria-label={`Name for ${displayUrl(n.id)}`}
+                      defaultValue={n.name}
+                      maxLength={32}
+                      style={{ width: "100%" }}
+                      onBlur={(e) => void rename(n.id, e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                    />
+                    <div className="row-sub mono">{displayUrl(n.id)}</div>
+                  </span>
+                  <button className="icon-button" aria-label={`Forget ${n.name}`} disabled={busy} onClick={() => void forget(n.id)}>
+                    <Icon name="trash" size={18} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="group-note">Tap a name to change it. Removing a node takes it off the list on all your linked devices.</p>
+            <button className="btn block" onClick={() => setEditing(false)}>
+              Done
+            </button>
+          </>
+        )}
+
+        {adding && (
+          <>
+            <p className="group-label">Add a node</p>
+            <div className="group">
+              <label className="cell field-row">
+                <span className="visually-hidden">Node address</span>
+                <input
+                  value={address}
+                  onChange={(e) => (setAddress(e.target.value), setTest(null))}
+                  onBlur={() => address.trim() && !test && !testing && void runTest()}
+                  placeholder="umbrel.local:50001"
+                  inputMode="url"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className="mono"
+                />
+                {address && (
+                  <button className="icon-button" aria-label="Clear" onClick={(e) => (e.preventDefault(), setAddress(""), setTest(null))}>
+                    <Icon name="close" size={16} />
+                  </button>
+                )}
+              </label>
+              <label className="cell field-row">
+                <span className="grow">Name</span>
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home node" maxLength={32} style={{ textAlign: "right" }} />
+              </label>
+            </div>
+            {!test && !testing && (
+              <p className="group-note" style={{ marginTop: -8 }}>
+                Paste the address however your node shows it (Umbrel: Electrs or Fulcrum › Connect). Your device needs to be on the same network as the node, or a VPN like Tailscale.
+              </p>
+            )}
+            {testing && (
+              <p className="group-note" role="status" style={{ marginTop: -8 }}>
+                Looking for your node… a home node can take up to half a minute.
+              </p>
+            )}
+            {test?.ok && (
+              <p className="notice ok" role="status">
+                <strong>Found your node.</strong> <span className="mono">{displayUrl(test.url ?? "")}</span>
+                <br />
+                Block {formatSats(test.height ?? 0)} · {test.millis < 1500 ? `${test.millis} ms` : `${(test.millis / 1000).toFixed(1)} s`}
+                {test.encrypted ? " · encrypted" : isLocalHost(test.url ?? address) ? " · on your network" : ""}
+              </p>
+            )}
+            {test && !test.ok && (
+              <p className="field-error" role="alert" style={{ marginTop: -6 }}>
+                <Icon name="warn" size={14} /> {test.error}
+              </p>
+            )}
+            {plain && (
+              <p className="field-error" role="alert">
+                <Icon name="warn" size={14} /> Not encrypted: anyone between you and this server can see your addresses. Use ssl:// unless it's on a network you trust.
+              </p>
+            )}
+            <div className="button-pair">
+              <button className="btn" disabled={testing || busy} onClick={closeForm}>
+                Cancel
+              </button>
+              <button className="btn primary" disabled={testing || busy || !address.trim()} onClick={() => void add()}>
+                {testing ? "Testing…" : busy ? "Connecting…" : "Save and connect"}
+              </button>
+            </div>
+            {test && !test.ok && address.trim() && (
+              <p style={{ textAlign: "center", margin: "0 0 10px" }}>
+                <button className="text-button" disabled={busy || testing} onClick={() => void runTest()}>
+                  Try again
                 </button>
-              )}
-            </label>
-            <label className="cell">
-              <span className="grow">Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home node" maxLength={32} style={{ textAlign: "right" }} />
-            </label>
-          </div>
-          {!test && !testing && (
-            <p className="group-note" style={{ marginTop: -8 }}>
-              Paste the address however your node shows it (Umbrel: Electrs or Fulcrum › Connect). Your device needs to be on the same network as the node, or a VPN like Tailscale.
-            </p>
-          )}
-          {testing && (
-            <p className="group-note" role="status" style={{ marginTop: -8 }}>
-              Looking for your node… a home node can take up to half a minute.
-            </p>
-          )}
-          {test?.ok && (
-            <p className="notice ok" role="status">
-              <strong>Found your node.</strong> <span className="mono">{displayUrl(test.url ?? "")}</span>
-              <br />
-              Block {formatSats(test.height ?? 0)} · {test.millis < 1500 ? `${test.millis} ms` : `${(test.millis / 1000).toFixed(1)} s`}
-              {test.encrypted ? " · encrypted" : isLocalHost(test.url ?? address) ? " · on your network" : ""}
-            </p>
-          )}
-          {test && !test.ok && (
-            <p className="field-error" role="alert" style={{ marginTop: -6 }}>
-              <Icon name="warn" size={14} /> {test.error}
-            </p>
-          )}
-          {plain && (
-            <p className="field-error" role="alert">
-              <Icon name="warn" size={14} /> Not encrypted: anyone between you and this server can see your addresses. Use ssl:// unless it's on a network you trust.
-            </p>
-          )}
-          <div style={{ display: "flex", gap: 10, marginBottom: 10 }}>
-            <button className="btn" style={{ flex: 1 }} disabled={testing || busy} onClick={closeForm}>
-              Cancel
-            </button>
-            <button className="btn primary" style={{ flex: 1 }} disabled={testing || busy || !address.trim()} onClick={() => void add()}>
-              {testing ? "Testing…" : busy ? "Connecting…" : "Save and connect"}
-            </button>
-          </div>
-          {test && !test.ok && address.trim() && (
-            <p style={{ textAlign: "center", margin: "0 0 10px" }}>
-              <button className="text-button" disabled={busy || testing} onClick={() => void runTest()}>
-                Try again
-              </button>
-              {" · "}
-              <button className="text-button" disabled={busy} onClick={() => void add(true)}>
-                Save anyway
-              </button>
-            </p>
-          )}
-        </>
-      )}
+                {" · "}
+                <button className="text-button" disabled={busy} onClick={() => void add(true)}>
+                  Save anyway
+                </button>
+              </p>
+            )}
+          </>
+        )}
+      </>
+    );
 
-      <p style={{ textAlign: "center", margin: "4px 0 10px" }}>
-        <button className="text-button subtle" aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? "Fewer options" : "More options"}
-        </button>
-      </p>
-      {more && (
-        <>
-          <div className="group">
-            <label className="cell">
-              <span className="grow">Esplora server</span>
-              <input value={esplora} onChange={(e) => setEsplora(e.target.value)} placeholder="Optional" inputMode="url" autoCapitalize="off" spellCheck={false} style={{ textAlign: "right" }} />
-            </label>
-            <label className="cell">
-              <span className="grow">Breez API key</span>
-              <input
-                type="password"
-                value={breezKey}
-                onChange={(e) => setBreezKey(e.target.value)}
-                placeholder={settings?.hasBreezKey ? "Saved" : "Needed for Spending"}
-                autoCapitalize="off"
-                spellCheck={false}
-                style={{ textAlign: "right" }}
-              />
-            </label>
-            <button className="cell" onClick={() => void copyLog()}>
-              <Icon name="copy" size={18} />
-              <span className="grow">Copy connection log</span>
-            </button>
-          </div>
-          <p className="group-note" style={{ marginTop: -8 }}>
-            An Esplora server (https://…) is used only when no node is chosen. The log helps when a node won't connect.
-          </p>
-          {moreChanged && (
-            <button className="btn primary block" style={{ marginBottom: 10 }} disabled={busy} onClick={() => void saveMore()}>
-              Save
-            </button>
-          )}
-        </>
-      )}
-      <div style={{ height: 12 }} />
+  // ── Advanced ──
+  const nodeLine = switching ? "Switching…" : current && !pickedPublic ? nameOf(current) : "Public servers";
+  return (
+    <>
+      <StatusCard
+        icon={!status ? "server" : status.connected ? "check" : "warn"}
+        tone={switching || !status ? "idle" : status.connected ? "ok" : "bad"}
+        busy={!!switching}
+        title={switching ? `Switching to ${switching === PUBLIC ? "the public servers" : nameOf(switching)}…` : !status ? "Checking…" : status.connected ? (who ? `Connected to ${who}` : "Connected to public servers") : who ? `Can't reach ${who}` : "Not connected"}
+        sub={
+          switching ? (
+            "A home node can take up to half a minute"
+          ) : status?.connected && status.height ? (
+            <span className="num">Block {formatSats(status.height)}</span>
+          ) : status && !status.connected && status.error ? (
+            status.error
+          ) : undefined
+        }
+        action={status?.needsPermission ? { label: "Allow", onClick: () => void allowLocalNetwork(), strong: true } : { label: "Check", onClick: () => void refreshChainStatus() }}
+      />
+      <p className="group-label">Connection</p>
+      <div className="group settings-menu">
+        <Row icon="server" tint="#d4730b" title="Bitcoin node" sub={nodeLine} onClick={() => go("node")} />
+        {publics.length > 0 && <Row icon="globe" tint="#1f8fd6" title="Public server" sub={pickedPublic ? pickedPublic.name : usingPublic ? "Automatic" : "Not in use: your own node is"} onClick={() => go("public")} />}
+        <Row icon="list" tint="#5b6cf0" title="More options" sub="Esplora, connection log" onClick={() => go("more")} />
+      </div>
     </>
   );
 }

@@ -5,10 +5,8 @@ import { useFreedomia } from "../state/freedomia";
 import { useSpend } from "../state/spend";
 import { useWallet } from "../state/store";
 import { confirmDialog } from "./Confirm";
-import { Icon } from "./Icon";
+import { Row, SwitchCell } from "./settingsUi";
 import { useBusy } from "./ui";
-
-const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
 /** Settings: the Spend tab, and the Bitrefill sign-in. */
 export function SpendSetting() {
@@ -57,42 +55,25 @@ export function SpendSetting() {
 
   return (
     <>
-      <p className="group-label">Spend tab</p>
       <div className="group">
-        <label className="cell">
-          <span className="grow">Spend tab</span>
-          <input type="checkbox" role="switch" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} style={SWITCH} />
-        </label>
-        {enabled && view?.signedIn && (
-          <button className="cell" disabled={busy} onClick={leave}>
-            <span className="grow">Sign out of Bitrefill</span>
-            <Icon name="chevron" size={16} />
-          </button>
-        )}
-        {enabled && (
-          <button className="cell" disabled={busy} onClick={copyDetails}>
-            <span className="grow">Copy details for support</span>
-            <Icon name="copy" size={16} />
-          </button>
-        )}
+        <SwitchCell title="Spend tab" sub="Gift cards from Bitrefill, paid from Spending" checked={enabled} onChange={setEnabled} />
       </div>
+      <p className="group-note">An early version. Bitrefill sees what you buy; this wallet's other accounts stay out of it.</p>
+      {enabled && view?.signedIn && (
+        <>
+          <p className="group-label">Bitrefill</p>
+          <div className="group settings-menu">
+            <Row icon="bag" tint="#c2477f" title="Sign out of Bitrefill" sub="Your saved cards stay in the wallet" disabled={busy} onClick={leave} />
+          </div>
+        </>
+      )}
       {enabled && map.where && (
         <>
           <p className="group-label">BTC Map</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "btcmap" })}>
-              <span className="grow">Looks around</span>
-              <span className="value">{map.where.kind === "city" ? map.where.name : "Your location"}</span>
-              <Icon name="chevron" size={16} />
-            </button>
-            <button className="cell" disabled={busy} onClick={updateMap}>
-              <span className="grow">Update the list of places</span>
-              <Icon name="refresh" size={16} />
-            </button>
-            <button className="cell" disabled={busy} onClick={removeMap}>
-              <span className="grow">Turn BTC Map off</span>
-              <Icon name="chevron" size={16} />
-            </button>
+          <div className="group settings-menu">
+            <Row icon="globe" tint="#2e9e5b" title="Looks around" sub={map.where.kind === "city" ? map.where.name : "Your location"} onClick={() => open({ name: "btcmap" })} />
+            <Row icon="refresh" tint="#1f8fd6" title="Update the list of places" sub="Saved on this device" end="refresh" disabled={busy} onClick={updateMap} />
+            <Row icon="close" tint="#5b6478" title="Turn BTC Map off" sub="Removes its list from this device" disabled={busy} onClick={removeMap} />
           </div>
           <p className="group-note">
             The list of places is saved on this device and searched here, so where you are is never sent anywhere. BTC Map sees a download of the list, and which place you open.
@@ -102,25 +83,23 @@ export function SpendSetting() {
       {enabled && (freedomia.view?.signedIn || (freedomia.view?.cards.length ?? 0) > 0) && (
         <>
           <p className="group-label">Freedomia</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "freedomia" })}>
-              <span className="grow">Cards</span>
-              <span className="value">{freedomia.view?.signedIn ? "Signed in" : "Signed out"}</span>
-              <Icon name="chevron" size={16} />
-            </button>
-            <button className="cell" disabled={busy} onClick={leaveFreedomia}>
-              <span className="grow">Sign out of Freedomia</span>
-              <Icon name="chevron" size={16} />
-            </button>
+          <div className="group settings-menu">
+            <Row icon="card" tint="#8a5cf6" title="Cards" sub={freedomia.view?.signedIn ? "Signed in" : "Signed out"} onClick={() => open({ name: "freedomia" })} />
+            <Row icon="close" tint="#5b6478" title="Sign out of Freedomia" sub="Your account and cards aren't touched" disabled={busy} onClick={leaveFreedomia} />
           </div>
           <p className="group-note">
             You sign in on Freedomia's own page; the wallet never sees your password. It keeps the sign-in, your cards' last four digits and their Lightning addresses on this device only, and asks Freedomia for balances only when you tap refresh.
           </p>
         </>
       )}
-      <p className="group-note">
-        An early version. A Spend tab for buying gift cards from Bitrefill with the sats in Spending, and keeping them in the wallet. Bitrefill sees what you buy; this wallet's other accounts stay out of it.
-      </p>
+      {enabled && (
+        <>
+          <p className="group-label">Help</p>
+          <div className="group settings-menu">
+            <Row icon="copy" tint="#3478f6" title="Copy details for support" sub="Version and settings, never keys" end="copy" disabled={busy} onClick={copyDetails} />
+          </div>
+        </>
+      )}
     </>
   );
 }

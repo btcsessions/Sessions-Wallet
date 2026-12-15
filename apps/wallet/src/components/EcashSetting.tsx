@@ -3,9 +3,8 @@ import { mintLabel, openMints, setEcash, useEcashOff, useEcashWallets } from "..
 import { useWallet } from "../state/store";
 import { confirmDialog } from "./Confirm";
 import { Icon } from "./Icon";
+import { Row, SwitchCell } from "./settingsUi";
 import { useBusy } from "./ui";
-
-const SWITCH = { flex: "none", width: 22, height: 22, accentColor: "var(--accent)" } as const;
 
 /** Settings → Ecash: the switch and your ecash wallets. Each wallet's mints are on its own Mints screen; which wallet private Lightning uses is on Settings → Privacy. */
 export function EcashSetting() {
@@ -31,50 +30,48 @@ export function EcashSetting() {
   return (
     <>
       <div className="group">
-        <label className="cell">
-          <span className="grow gift-lines">
-            <span className="row-title">Ecash</span>
-            <span className="row-sub">{off ? "Off on all your devices" : "Ecash accounts and private Lightning"}</span>
-          </span>
-          <input type="checkbox" role="switch" aria-label="Ecash" checked={!off} disabled={busy} onChange={(e) => toggleAll(e.target.checked)} style={SWITCH} />
-        </label>
+        <SwitchCell title="Ecash" sub={off ? "Off on all your devices" : "Private, instant sats held by a mint"} checked={!off} disabled={busy} onChange={(on) => void toggleAll(on)} />
       </div>
       <p className="group-note">
         {off
           ? held > 0
             ? `Nothing is contacting your mints. ${formatSats(held)} sats are still held there; turn ecash on to use them.`
             : "Nothing is contacting your mints. Turn it on to use ecash and private Lightning again."
-          : "Ecash is private, instant sats held by a mint. Private Lightning payments pass through one too. Turning this off applies to every linked device."}
+          : "Private Lightning payments pass through a mint too. Turning this off applies to every linked device."}
       </p>
 
       {!off && (
         <>
           <p className="group-label">{wallets.length > 1 ? "Ecash wallets" : "Ecash wallet"}</p>
-          <div className="group">
+          <div className="group settings-menu">
             {wallets.map((w) => {
               const paused = w.mints.filter((m) => !m.active).length;
               const down = w.mints.some((m) => m.active && contact[m.id]?.error);
               const what = w.mints.length > 1 ? `${w.mints.length} mints` : mintLabel(w.mints[0]);
               return (
-                <button className="cell" key={w.id} onClick={() => (w.active ? openMints(w.id) : void setEcash({ pausedMints: (privacy.pausedMints ?? []).filter((id) => !w.mints.some((m) => m.id === id)) }))} disabled={busy}>
-                  <span className="grow gift-lines">
-                    <span className="row-title">{w.name}</span>
-                    <span className="row-sub">
+                <Row
+                  key={w.id}
+                  icon="coins"
+                  tint="#3fa8d4"
+                  title={w.name}
+                  sub={
+                    <>
                       {what}
                       {!w.active ? " · paused" : paused ? ` · ${paused} paused` : ""}
                       {down && <span style={{ color: "var(--red)" }}> · one can't be reached</span>}
                       {` · ${formatSats(w.balanceSat)} sats`}
-                    </span>
-                  </span>
-                  {w.active ? <Icon name="chevron" size={16} /> : <span style={{ color: "var(--accent)" }}>Switch on</span>}
-                </button>
+                    </>
+                  }
+                  value={w.active ? undefined : <span style={{ color: "var(--accent-ink, var(--accent))" }}>Switch on</span>}
+                  end={w.active ? "chevron" : null}
+                  disabled={busy}
+                  onClick={() => (w.active ? openMints(w.id) : void setEcash({ pausedMints: (privacy.pausedMints ?? []).filter((id) => !w.mints.some((m) => m.id === id)) }))}
+                />
               );
             })}
             <button className="cell" onClick={() => open({ name: "add-account", kind: "ecash" })}>
-              <span className="grow" style={{ color: "var(--accent)" }}>
-                {wallets.length ? "New ecash wallet" : "Add an ecash wallet"}
-              </span>
-              <Icon name="plus" size={16} />
+              <Icon name="plus" size={18} />
+              <span className="grow">{wallets.length ? "New ecash wallet" : "Add an ecash wallet"}</span>
             </button>
           </div>
           <p className="group-note">

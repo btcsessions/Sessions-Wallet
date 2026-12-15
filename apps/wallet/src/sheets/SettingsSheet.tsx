@@ -7,14 +7,15 @@ import { ModeSwitch } from "../components/ModeSwitch";
 import { BackupSection } from "../components/BackupSection";
 import { BiometricSetting } from "../components/BiometricSetting";
 import { AlertsSetting } from "../components/AlertsSetting";
-import { CheckinSetting } from "../components/Checkins";
+import { CHECKIN_CHOICES, CheckinSetting } from "../components/Checkins";
+import { Row, TickRow, Tile } from "../components/settingsUi";
 import type { BackupStatus } from "../api/types";
 import { Icon, type IconName } from "../components/Icon";
 import { useSpend } from "../state/spend";
-import { NodeConnection } from "../components/NodeConnection";
+import { NodeConnection, type NodeView } from "../components/NodeConnection";
 import { AutoLockSetting } from "../components/AutoLockSetting";
 import { SpendSetting } from "../components/SpendSetting";
-import { TradeSetting } from "../components/TradeSetting";
+import { TradeSetting, type TradePage } from "../components/TradeSetting";
 import { useTrade } from "../state/trade";
 import { EcashSetting } from "../components/EcashSetting";
 import { useEcashOff } from "../state/ecash";
@@ -22,13 +23,49 @@ import { PosSetting, type PosPage } from "../components/PosSetting";
 import { PrivacySetting, usePayjoinCount, type PrivacyView } from "../components/PrivacySetting";
 import { posCurrency, posRoutes, usePos } from "../state/pos";
 
-const CURRENCIES = ["CAD", "USD", "EUR", "GBP", "AUD", "CHF", "JPY"];
+const CURRENCIES: { code: string; name: string }[] = [
+  { code: "CAD", name: "Canadian dollar" },
+  { code: "USD", name: "US dollar" },
+  { code: "EUR", name: "Euro" },
+  { code: "GBP", name: "British pound" },
+  { code: "AUD", name: "Australian dollar" },
+  { code: "CHF", name: "Swiss franc" },
+  { code: "JPY", name: "Japanese yen" },
+];
 
-type Page = "menu" | "display" | "wallet" | "security" | "privacy" | "privacy-tor" | "privacy-onchain" | "privacy-payjoin" | "privacy-lightning" | "privacy-silent" | "backup" | "spend" | "trade" | "pos" | "pos-items" | "pos-currency" | "pos-payments" | "pos-device" | "ecash" | "advanced";
+type Page =
+  | "menu"
+  | "display"
+  | "display-currencies"
+  | "wallet"
+  | "security"
+  | "privacy"
+  | "privacy-tor"
+  | "privacy-onchain"
+  | "privacy-payjoin"
+  | "privacy-lightning"
+  | "privacy-silent"
+  | "backup"
+  | "backup-checkins"
+  | "spend"
+  | "trade"
+  | "trade-well"
+  | "trade-hodl"
+  | "pos"
+  | "pos-items"
+  | "pos-currency"
+  | "pos-payments"
+  | "pos-device"
+  | "ecash"
+  | "advanced"
+  | "advanced-node"
+  | "advanced-public"
+  | "advanced-more";
 
 const TITLES: Record<Page, string> = {
   menu: "Settings",
   display: "Display",
+  "display-currencies": "Currencies",
   wallet: "Wallet",
   security: "Security",
   privacy: "Privacy",
@@ -38,8 +75,11 @@ const TITLES: Record<Page, string> = {
   "privacy-lightning": "Lightning",
   "privacy-silent": "Silent payments",
   backup: "Backup & devices",
+  "backup-checkins": "Check-ins",
   spend: "Spend",
   trade: "Buy/Sell",
+  "trade-well": "Bitcoin Well",
+  "trade-hodl": "Hodl Hodl",
   pos: "Point of sale",
   "pos-items": "Items",
   "pos-currency": "Currency",
@@ -47,7 +87,13 @@ const TITLES: Record<Page, string> = {
   "pos-device": "This device",
   ecash: "Ecash",
   advanced: "Advanced",
+  "advanced-node": "Bitcoin node",
+  "advanced-public": "Public server",
+  "advanced-more": "More options",
 };
+
+/** What a page's Back button says (shorter than the page's own title where that's long). */
+const BACK: Partial<Record<Page, string>> = { backup: "Backup" };
 
 /** The point of sale's line in the menu: what it takes and where it goes. */
 function posSub(pos: import("../api/types").PosSettings, routes: ReturnType<typeof posRoutes>, currency: string): string {
@@ -84,10 +130,14 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const pos = usePos((s) => s.settings);
   const verified = useWallet((s) => s.synced.verified);
   const currency = useWallet((s) => s.currency);
+  const checkinEvery = useWallet((s) => s.synced.checkins.everyDays);
+  const checkinLabel = CHECKIN_CHOICES.find((c) => c.days === checkinEvery)?.label ?? "Off";
   const [page, setPage] = useState<Page>(first && first in TITLES ? (first as Page) : "menu");
   const [phrase, setPhrase] = useState<string | null>(null);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [passcode, setPasscode] = useState("");
+  /** Security: the passcode is being asked for, to show the recovery phrase. */
+  const [asking, setAsking] = useState(false);
   const [busy, run] = useBusy();
   useSecureScreen(!!phrase);
   const advanced = layout?.advanced ?? false;
@@ -117,6 +167,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
     // The words don't stay on screen behind another page.
     setPhrase(null);
     setPasscode("");
+    setAsking(false);
     setPage(p);
     // Each page starts at its top.
     requestAnimationFrame(() => document.querySelector(".sheet-body, .sheet")?.scrollTo?.({ top: 0 }));
@@ -126,18 +177,20 @@ export function SettingsSheet({ page: first }: { page?: string }) {
     run(async () => {
       setPhrase(await (await api()).revealPhrase(passcode));
       setPasscode("");
+      setAsking(false);
     });
 
-  // The screens under Privacy step back to Privacy; everything else to the menu.
-  // The same for the screens under Point of sale.
+  // A screen under a page ("privacy-tor", "pos-items", "advanced-node")
+  // steps back to that page; a page steps back to the menu.
   const under = page.startsWith("privacy-");
-  const parent: Page = under ? "privacy" : page.startsWith("pos-") ? "pos" : "menu";
+  const parent: Page = page.includes("-") ? (page.slice(0, page.indexOf("-")) as Page) : "menu";
   const back =
     page === "menu" ? undefined : (
       <button className="text-button" onClick={() => go(parent)}>
-        <Icon name="back" size={18} /> {TITLES[parent]}
+        <Icon name="back" size={18} /> {BACK[parent] ?? TITLES[parent]}
       </button>
     );
+  const codes = CURRENCIES.map((c) => c.code);
 
   return (
     <Sheet title={TITLES[page]} left={back}>
@@ -194,24 +247,30 @@ export function SettingsSheet({ page: first }: { page?: string }) {
 
       {page === "display" && (
         <>
-          <ThemePicker />
-      <p className="group-label">Currencies</p>
-      <div className="chips" style={{ flexWrap: "wrap" }}>
-        {CURRENCIES.map((c) => {
-          const on = currencies.includes(c);
-          return (
-            <button
-              key={c}
-              className="chip"
-              aria-pressed={on}
-              onClick={() => setCurrencies(on ? currencies.filter((x) => x !== c) : CURRENCIES.filter((x) => x === c || currencies.includes(x)))}
-            >
-              {c}
-            </button>
-          );
-        })}
-      </div>
-      <p className="group-note">Pick one or more. Tap your balance to switch between sats, BTC and each of these.</p>
+          <ThemePicker onCurrencies={() => go("display-currencies")} currencies={currencies} />
+          <p className="group-note">Tap your balance to switch between sats, BTC and each currency you pick.</p>
+        </>
+      )}
+
+      {page === "display-currencies" && (
+        <>
+          <div className="group" aria-label="Currencies">
+            {CURRENCIES.map((c) => {
+              const on = currencies.includes(c.code);
+              return (
+                <TickRow
+                  key={c.code}
+                  role="checkbox"
+                  title={c.code}
+                  sub={c.name}
+                  on={on}
+                  // Kept in the list's order, whatever order they were ticked in.
+                  onClick={() => setCurrencies(on ? currencies.filter((x) => x !== c.code) : codes.filter((x) => x === c.code || currencies.includes(x)))}
+                />
+              );
+            })}
+          </div>
+          <p className="group-note">Pick one or more. Tap your balance to switch between sats, BTC and each of these.</p>
         </>
       )}
 
@@ -220,17 +279,9 @@ export function SettingsSheet({ page: first }: { page?: string }) {
           <p className="group-label">Mode</p>
           <ModeSwitch />
           <p className="group-label">Accounts and people</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "accounts" })}>
-              <span className="grow">All accounts</span>
-              <span className="value">{accounts.length}</span>
-              <Icon name="chevron" size={16} />
-            </button>
-            <button className="cell" onClick={() => open({ name: "contacts" })}>
-              <span className="grow">Contacts</span>
-              <span className="value">{contacts.length || ""}</span>
-              <Icon name="chevron" size={16} />
-            </button>
+          <div className="group settings-menu">
+            <Row icon="wallet" tint="#d4730b" title="All accounts" sub={accounts.length === 1 ? "1 wallet" : `${accounts.length} wallets`} onClick={() => open({ name: "accounts" })} />
+            <Row icon="user" tint="#3478f6" title="Contacts" sub={contacts.length ? `${contacts.length} saved` : "People you pay often"} onClick={() => open({ name: "contacts" })} />
           </div>
           <AlertsSetting />
         </>
@@ -266,23 +317,36 @@ export function SettingsSheet({ page: first }: { page?: string }) {
         </>
       ) : (
         <>
-          <div className="group">
-            <label className="cell">
-              <span className="grow">Passcode</span>
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="off" data-1p-ignore data-lpignore="true"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                style={{ textAlign: "right" }}
-              />
-            </label>
+          <div className="group settings-menu">
+            {!asking ? (
+              <Row icon="key" tint="#c2410c" title="Show recovery phrase" sub="Asks for your passcode first" onClick={() => setAsking(true)} />
+            ) : (
+              <label className="cell field-row">
+                <span className="grow">Passcode</span>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off" data-1p-ignore data-lpignore="true"
+                  autoFocus
+                  value={passcode}
+                  onChange={(e) => setPasscode(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && passcode.length >= 6 && !busy && reveal()}
+                  style={{ textAlign: "right" }}
+                />
+              </label>
+            )}
           </div>
           <p className="group-note">These words restore every account in this wallet. Anyone who sees them can take your bitcoin.</p>
-          <button className="btn block" disabled={passcode.length < 6 || busy} onClick={reveal}>
-            Show recovery phrase
-          </button>
+          {asking && (
+            <div className="button-pair">
+              <button className="btn" disabled={busy} onClick={() => (setAsking(false), setPasscode(""))}>
+                Cancel
+              </button>
+              <button className="btn primary" disabled={passcode.length < 6 || busy} onClick={reveal}>
+                Show
+              </button>
+            </div>
+          )}
         </>
       )}
             </>
@@ -292,41 +356,36 @@ export function SettingsSheet({ page: first }: { page?: string }) {
 
       {page === "backup" && (
         <>
-          <BackupSection onStatus={setBackup} />
-          <CheckinSetting />
-          <p className="group-label">Devices</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "devices" })}>
-              <span className="grow">Linked devices</span>
-              <span className="value">Phone and computer</span>
-              <Icon name="chevron" size={16} />
-            </button>
+          <BackupSection onStatus={setBackup} onShowPhrase={() => go("security")} />
+          <p className="group-label">Reminders and devices</p>
+          <div className="group settings-menu">
+            <Row icon="clock" tint="#8a5cf6" title="Backup check-ins" sub={checkinLabel} onClick={() => go("backup-checkins")} />
+            <Row icon="phone" tint="#2e9e5b" title="Linked devices" sub="Phone and computer" onClick={() => open({ name: "devices" })} />
           </div>
         </>
       )}
+      {page === "backup-checkins" && <CheckinSetting />}
 
       {page === "spend" && <SpendSetting />}
-      {page === "trade" && <TradeSetting />}
+      {(page === "trade" || page.startsWith("trade-")) && <TradeSetting page={page as TradePage} go={go} />}
       {(page === "pos" || page.startsWith("pos-")) && <PosSetting page={page as PosPage} go={go} />}
       {page === "ecash" && <EcashSetting />}
       {(page === "privacy" || under) && (
         <PrivacySetting view={under ? (page.slice("privacy-".length) as PrivacyView) : "main"} go={(v) => go(v === "main" ? "privacy" : (`privacy-${v}` as Page))} />
       )}
 
-      {page === "advanced" && (
+      {(page === "advanced" || page.startsWith("advanced-")) && (
         <>
-      <NodeConnection />
-          <p className="group-label">Apps and identity</p>
-          <div className="group">
-            <button className="cell" onClick={() => open({ name: "nwc" })}>
-              <span className="grow">Connected apps (Nostr Wallet Connect)</span>
-              <Icon name="chevron" size={16} />
-            </button>
-            <button className="cell" onClick={() => open({ name: "nostr-id" })}>
-              <span className="grow">Nostr identity (group vaults)</span>
-              <Icon name="chevron" size={16} />
-            </button>
-          </div>
+          <NodeConnection view={page === "advanced" ? "main" : (page.slice("advanced-".length) as NodeView)} go={(v) => go(v === "main" ? "advanced" : (`advanced-${v}` as Page))} />
+          {page === "advanced" && (
+            <>
+              <p className="group-label">Apps and identity</p>
+              <div className="group settings-menu">
+                <Row icon="link" tint="#8a5cf6" title="Connected apps" sub="Nostr Wallet Connect" onClick={() => open({ name: "nwc" })} />
+                <Row icon="user" tint="#2e9e5b" title="Nostr identity" sub="Used for group vaults" onClick={() => open({ name: "nostr-id" })} />
+              </div>
+            </>
+          )}
         </>
       )}
     </Sheet>
@@ -339,7 +398,7 @@ const APPEARANCES: { id: Appearance; label: string }[] = [
   { id: "dark", label: "Dark" },
 ];
 
-function ThemePicker() {
+function ThemePicker({ currencies, onCurrencies }: { currencies: string[]; onCurrencies: () => void }) {
   const { theme, appearance, setTheme, setAppearance } = useWallet();
   return (
     <>
@@ -367,16 +426,25 @@ function ThemePicker() {
           );
         })}
       </div>
-      <p className="group-label">Appearance</p>
-      <div className="segmented" role="radiogroup" aria-label="Appearance">
-        {APPEARANCES.map((a) => (
-          <button key={a.id} role="radio" aria-checked={a.id === appearance} aria-pressed={a.id === appearance} onClick={() => setAppearance(a.id)}>
-            {a.label}
-          </button>
-        ))}
+      <p className="group-label">Look</p>
+      <div className="group settings-menu">
+        <div className="cell settings-row look-head">
+          <Tile icon="photo" tint="#5b6cf0" />
+          <span className="grow gift-lines">
+            <span className="row-title">Appearance</span>
+          </span>
+        </div>
+        <div className="look-body">
+          <div className="segmented" role="radiogroup" aria-label="Appearance">
+            {APPEARANCES.map((a) => (
+              <button key={a.id} role="radio" aria-checked={a.id === appearance} aria-pressed={a.id === appearance} onClick={() => setAppearance(a.id)}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Row icon="coins" tint="#2e9e5b" title="Currencies" sub={currencies.join(", ") || "Sats only"} onClick={onCurrencies} />
       </div>
     </>
   );
 }
-
-/** tcp:// and http:// send everything in the clear. */
