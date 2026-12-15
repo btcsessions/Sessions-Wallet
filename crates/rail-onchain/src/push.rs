@@ -125,7 +125,7 @@ impl Drop for PushConn {
     }
 }
 
-trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
+pub(crate) trait Io: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 
 async fn tcp(server: &ServerUrl) -> std::io::Result<tokio::net::TcpStream> {
