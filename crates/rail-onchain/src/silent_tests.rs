@@ -677,6 +677,45 @@ async fn live_frigate() {
     let k = silent::Keys::derive(&throwaway, bitcoin::Network::Bitcoin, 0).unwrap();
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
 
+    // 0. Every line the server sends, unparsed, for a minute and a half.
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let io = crate::push::connect_stream(&server).await.expect("connects");
+        let (r, mut w) = tokio::io::split(io);
+        let mut lines = tokio::io::BufReader::new(r).lines();
+        let t0 = std::time::Instant::now();
+        let send = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "server.version", "params": ["SessionsWallet", "1.4"]}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "blockchain.headers.subscribe", "params": []}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "blockchain.silentpayments.subscribe", "params": [hex(&k.scan.secret_bytes()), hex(&k.spend_public().serialize()), 980_000]}),
+        ];
+        for m in &send {
+            w.write_all(format!("{m}\n").as_bytes()).await.unwrap();
+        }
+        w.flush().await.unwrap();
+        let mut pinged = false;
+        while t0.elapsed() < Duration::from_secs(90) {
+            match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
+                Ok(Ok(Some(l))) => {
+                    let shown: String = l.chars().take(600).collect();
+                    println!("raw +{:?}: {shown}", t0.elapsed());
+                }
+                Ok(other) => {
+                    println!("raw +{:?}: connection ended: {other:?}", t0.elapsed());
+                    break;
+                }
+                Err(_) => {
+                    println!("raw +{:?}: (10 s of silence)", t0.elapsed());
+                    if !pinged {
+                        pinged = true;
+                        w.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"server.ping\",\"params\":[]}\n").await.unwrap();
+                        w.flush().await.unwrap();
+                    }
+                }
+            }
+        }
+    }
+
     // 1. The raw conversation, printed, so its real shape is on record.
     let started = std::time::Instant::now();
     let (conn, mut notes) = PushConn::open(&server).await.expect("connects");

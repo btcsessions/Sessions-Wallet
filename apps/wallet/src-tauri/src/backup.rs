@@ -504,6 +504,8 @@ pub async fn gather(state: &AppState) -> Result<Value> {
         o.remove("nodes");
         // The point of sale travels among `layouts` too (see `POS`).
         o.remove("pos");
+        // ... and so does the silent payments setting (see `SILENT`).
+        o.remove("silent");
         // When this device last tested the backup: local, and testing must
         // not count as a change to back up.
         if let Some(b) = o.get_mut("backup").and_then(Value::as_object_mut) {
@@ -869,6 +871,13 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
         .pointer(&format!("/layouts/{POS}"))
         .and_then(|p| serde_json::from_value(p.clone()).ok())
         .unwrap_or_else(|| u.config.pos.clone());
+    // Silent payments; likewise. (The accounts are reopened below, which
+    // is where a changed setting takes effect.)
+    restored.silent = snap
+        .data
+        .pointer(&format!("/layouts/{SILENT}"))
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .unwrap_or_else(|| u.config.silent.clone());
     // What this device knows adds to what the backup says.
     let (local, saved) = (&u.config.backup, &restored.backup);
     restored.backup = BackupFlags {
@@ -969,6 +978,8 @@ const SPEND: &str = "spend";
 const NODES: &str = "nodes";
 /// Where the point of sale's settings sit among `layouts` (not a kind of device).
 const POS: &str = "pos";
+/// Where the silent payments setting sits among `layouts` (not a kind of device).
+const SILENT: &str = "silent";
 /// How often to look for the other devices' changes, once linked.
 const PULL_LINKED: Duration = Duration::from_secs(2 * 60);
 /// … and when this is the only device (picks up a new link).
@@ -1067,6 +1078,12 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     // anywhere, its settings always travel (turned off, they say so).
     if config.pos != crate::pos::PosSettings::default() || layouts.contains_key(POS) {
         layouts.insert(POS.into(), serde_json::to_value(&config.pos).unwrap_or(Value::Null));
+    }
+    // Silent payments, for the same reason: once switched on anywhere, the
+    // setting always travels (switched off, it says so), with the height
+    // each account started at.
+    if config.silent != crate::silent::SilentSettings::default() || layouts.contains_key(SILENT) {
+        layouts.insert(SILENT.into(), serde_json::to_value(&config.silent).unwrap_or(Value::Null));
     }
     let mut devices = from_base("devices");
     let today = now_secs() / 86_400 * 86_400;
@@ -1744,6 +1761,96 @@ mod tests {
         apply(&a, &snap_of(old, 3)).await.unwrap();
         assert_eq!(node(&a).1.len(), 2);
         assert_eq!(node(&a).0.as_deref(), Some(HOME));
+    }
+
+    /// The silent payments setting travels among `layouts`, with the height
+    /// each account started at, and never through `config`. A restored
+    /// wallet (or a linked device) switches the same account on, on the
+    /// same server, scanning from the same height. A snapshot from a
+    /// version without it leaves ours.
+    #[tokio::test]
+    async fn silent_payments_setting_travels_between_linked_devices() {
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let setting_of = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().config.silent.clone();
+        async fn status_of(s: &AppState, id: &sessions_core::AccountId) -> rail_onchain::silent_watch::Status {
+            let account = s.inner.lock().await.as_ref().unwrap().onchain.get(id).cloned().unwrap();
+            account.silent_status().await.unwrap()
+        }
+        // A server address nothing answers at: nothing leaves this machine.
+        const OWN: &str = "tcp://127.0.0.1:9";
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        let id = a
+            .add_account(AccountSpec::Savings { id: "savings".into(), name: "On-Chain".into(), account_index: 0, payjoin_receive: false })
+            .await
+            .unwrap();
+        // Never switched on: nothing extra in the backup, nothing on disk.
+        let fresh = gather(&a).await.unwrap();
+        assert!(fresh["layouts"].get("silent").is_none() && fresh["config"].get("silent").is_none());
+        assert!(!status_of(&a, &id).await.on);
+        let on_disk = |dir: &std::path::Path| {
+            fn walk(d: &std::path::Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if p.is_dir() { walk(&p, out) } else { out.push(p.to_string_lossy().into_owned()) }
+                }
+            }
+            let mut out = Vec::new();
+            walk(dir, &mut out);
+            out.into_iter().filter(|f| f.ends_with(".silent.json")).count()
+        };
+        assert_eq!(on_disk(dir_a.path()), 0);
+
+        // Only an on-chain account kept on this device can have it.
+        assert!(crate::silent::set(&a, true, "spending".into(), None).await.is_err());
+        assert!(crate::silent::set(&a, true, id.clone(), Some("ftp://nope".into())).await.is_err());
+        assert_eq!(setting_of(&a), crate::silent::SilentSettings::default());
+
+        crate::silent::set(&a, true, id.clone(), Some(OWN.into())).await.unwrap();
+        // (The height it starts at is learned on the first connection; here, given.)
+        {
+            let account = a.inner.lock().await.as_ref().unwrap().onchain.get(&id).cloned().unwrap();
+            account.silent_set(true, None, Some(927_400)).await.unwrap();
+        }
+        let view = crate::silent::view(&a).await.unwrap();
+        assert!(view.on && view.account == Some(id.clone()) && view.own_server.as_deref() == Some(OWN));
+        assert!(view.status.as_ref().unwrap().address.starts_with("sp1q"));
+        assert_eq!(on_disk(dir_a.path()), 1);
+        let from_a = gather(&a).await.unwrap();
+        assert!(from_a["config"].get("silent").is_none());
+        assert_eq!(from_a["layouts"]["silent"], serde_json::json!({ "on": true, "account": id, "server": OWN, "starts": { id.0.clone(): 927_400 } }));
+
+        // The computer restores it: same account, same server, same height,
+        // same address (the same phrase).
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true)
+            .await
+            .unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        assert_eq!(setting_of(&b), setting_of(&a));
+        let (sa, sb) = (status_of(&a, &id).await, status_of(&b, &id).await);
+        assert!(sb.on);
+        assert_eq!((sb.start_height, &sb.server, &sb.address), (927_400, &sa.server, &sa.address));
+        assert!(sb.server.contains("127.0.0.1:9"));
+
+        // An older version's snapshot has no `layouts.silent`: ours stays.
+        let mut old = from_a.clone();
+        old["layouts"].as_object_mut().unwrap().remove("silent");
+        apply(&b, &snap_of(old, 2)).await.unwrap();
+        assert!(setting_of(&b).on && status_of(&b, &id).await.on);
+
+        // Switched off on the phone: the computer stops too. What it knows stays.
+        crate::silent::set(&a, false, id.clone(), Some(OWN.into())).await.unwrap();
+        let off = gather(&a).await.unwrap();
+        assert_eq!(off["layouts"]["silent"]["on"], false);
+        assert_eq!(off["layouts"]["silent"]["starts"][&id.0], 927_400);
+        apply(&b, &snap_of(off, 3)).await.unwrap();
+        let sb = status_of(&b, &id).await;
+        assert!(!sb.on && sb.phase == "off");
+        assert_eq!(sb.start_height, 927_400);
     }
 
     /// The point of sale's settings travel among `layouts`, item by item,

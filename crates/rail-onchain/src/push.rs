@@ -167,7 +167,7 @@ async fn tcp(server: &ServerUrl) -> std::io::Result<tokio::net::TcpStream> {
     Err(last)
 }
 
-async fn connect_stream(server: &ServerUrl) -> std::io::Result<Box<dyn Io>> {
+pub(crate) async fn connect_stream(server: &ServerUrl) -> std::io::Result<Box<dyn Io>> {
     let tcp = tcp(server).await?;
     tcp.set_nodelay(true)?;
     if !server.tls {
