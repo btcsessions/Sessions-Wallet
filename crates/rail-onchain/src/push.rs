@@ -33,7 +33,29 @@ pub enum Notification {
         hash: String,
         status: Option<String>,
     },
+    /// A scanning server's word on a silent payments subscription.
+    Silent {
+        /// The reusable address the subscription is for.
+        address: String,
+        /// How far its scan of the past is, in thousandths. 1000: up to
+        /// date, and everything from here on is live.
+        permille: u16,
+        history: Vec<SilentTx>,
+    },
 }
+
+/// A transaction a scanning server says pays a silent payment address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SilentTx {
+    /// Block height; 0 while in the mempool.
+    pub height: u32,
+    pub txid: String,
+    /// Hex of the transaction's tweak key (33 bytes), made from its inputs.
+    pub tweak_key: String,
+}
+
+/// The method of a scanning server's subscription and its notifications.
+pub const SILENT_SUBSCRIBE: &str = "blockchain.silentpayments.subscribe";
 
 /// Parse a notification (`{"method": …, "params": […]}`).
 pub fn parse_notification(msg: &Value) -> Option<Notification> {
@@ -49,6 +71,30 @@ pub fn parse_notification(msg: &Value) -> Option<Notification> {
             hash: params.first()?.as_str()?.to_string(),
             status: params.get(1).and_then(Value::as_str).map(str::to_string),
         }),
+        SILENT_SUBSCRIBE => {
+            let progress = params.get(1)?.as_f64()?;
+            if !(0.0..=1.0).contains(&progress) {
+                return None;
+            }
+            let history = params
+                .get(2)?
+                .as_array()?
+                .iter()
+                .filter_map(|t| {
+                    Some(SilentTx {
+                        height: u32::try_from(t.get("height")?.as_i64()?.max(0)).ok()?,
+                        txid: t.get("tx_hash")?.as_str()?.to_string(),
+                        tweak_key: t.get("tweak_key")?.as_str()?.to_string(),
+                    })
+                })
+                .collect();
+            Some(Notification::Silent {
+                address: params.first()?.get("address")?.as_str()?.to_string(),
+                // Only a full 1.0 counts as up to date.
+                permille: if progress >= 1.0 { 1000 } else { ((progress * 1000.0) as u16).min(999) },
+                history,
+            })
+        }
         _ => None,
     }
 }
@@ -408,6 +454,30 @@ pub(crate) mod tests {
                 status: None
             })
         );
+        // The example in Frigate's README.
+        let sub = json!({"address": "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv", "labels": [0], "start_height": 882000});
+        assert_eq!(
+            parse_notification(&json!({
+                "jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe",
+                "params": [sub, 1.0, [
+                    {"height": 890004, "tx_hash": "acc3758bd2a26f869fcc67d48ff30b96464d476bca82c1cd6656e7d506816412", "tweak_key": "0314bec14463d6c0181083d607fecfba67bb83f95915f6f247975ec566d5642ee8"},
+                    {"height": 0, "tx_hash": "f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16", "tweak_key": "03aeea547819c08413974e2ab2b12212e007166bb2058f88b009e082b9b4914a58"}
+                ]]
+            })),
+            Some(Notification::Silent {
+                address: "sp1qqgste7k9hx0qftg6qmwlkqtwuy6cycyavzmzj85c6qdfhjdpdjtdgqjuexzk6murw56suy3e0rd2cgqvycxttddwsvgxe2usfpxumr70xc9pkqwv".into(),
+                permille: 1000,
+                history: vec![
+                    SilentTx { height: 890004, txid: "acc3758bd2a26f869fcc67d48ff30b96464d476bca82c1cd6656e7d506816412".into(), tweak_key: "0314bec14463d6c0181083d607fecfba67bb83f95915f6f247975ec566d5642ee8".into() },
+                    SilentTx { height: 0, txid: "f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16".into(), tweak_key: "03aeea547819c08413974e2ab2b12212e007166bb2058f88b009e082b9b4914a58".into() },
+                ],
+            })
+        );
+        // Still scanning the past: never reported as up to date.
+        assert!(matches!(
+            parse_notification(&json!({"method": "blockchain.silentpayments.subscribe", "params": [sub, 0.9996, []]})),
+            Some(Notification::Silent { permille: 999, .. })
+        ));
         assert_eq!(parse_notification(&json!({"id": 1, "result": 5})), None);
         assert_eq!(
             parse_notification(&json!({"method": "x", "params": []})),

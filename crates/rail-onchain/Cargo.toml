@@ -38,3 +38,6 @@ bech32 = "0.11"
 
 [dev-dependencies]
 tempfile = "3"
+# Bitcoin Core's own consensus code (tests only): proves transactions that
+# spend silent payment coins are valid, signatures and all.
+bitcoinconsensus = "0.106"

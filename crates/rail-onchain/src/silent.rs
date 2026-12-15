@@ -179,6 +179,20 @@ pub fn scan(keys: &Keys, tweak: &PublicKey, outputs: &[(u32, &bitcoin::Script)],
     Ok(found)
 }
 
+/// What a sender would pay to (tests only): the `k`th output for a
+/// transaction whose public tweak data is `tweak`.
+#[cfg(test)]
+pub(crate) fn pay_script(keys: &Keys, tweak: &PublicKey, k: u32) -> bitcoin::ScriptBuf {
+    let secp = Secp256k1::new();
+    let shared = tweak.mul_tweak(&secp, &Scalar::from(keys.scan)).unwrap();
+    let mut engine = SharedSecretHash::engine();
+    engine.input(&shared.serialize());
+    engine.input(&k.to_be_bytes());
+    let t_k = Scalar::from_be_bytes(SharedSecretHash::from_engine(engine).to_byte_array()).unwrap();
+    let p_k = keys.spend_public().add_exp_tweak(&secp, &t_k).unwrap();
+    bitcoin::ScriptBuf::new_p2tr_tweaked(bitcoin::key::TweakedPublicKey::dangerous_assume_tweaked(p_k.x_only_public_key().0))
+}
+
 /// The private key for one of our outputs: the spend key plus its tweak.
 /// Checked against the output's own key (`x_only`) before it's handed back,
 /// so a wrong tweak can never produce a signature for someone else's coin.
@@ -191,6 +205,238 @@ pub fn output_key(keys: &Keys, tweak: &[u8; 32], x_only: &XOnlyPublicKey) -> Res
         return Err(bad("a coin's key doesn't match its address. It was left alone"));
     }
     Ok(pair)
+}
+
+// ── spending ────────────────────────────────────────────────────────────────
+
+/// Weight of what a Taproot key spend adds to an input: one 64-byte
+/// signature in the witness (count byte + length byte + signature).
+pub const SPEND_WEIGHT: bitcoin::Weight = bitcoin::Weight::from_wu(66);
+
+/// The sequence number these inputs get: replaceable (BIP125), like every
+/// other input this wallet makes.
+pub const SEQUENCE: bitcoin::Sequence = bitcoin::Sequence::ENABLE_RBF_NO_LOCKTIME;
+
+/// Sign and complete every input of `psbt` that spends one of `coins`.
+/// Other inputs are left exactly as they are. Returns how many were signed.
+///
+/// Each signature commits to every input's amount and address (BIP341), so
+/// every input needs its previous output in the PSBT.
+pub fn sign_inputs(keys: &Keys, coins: &[Coin], psbt: &mut bitcoin::Psbt) -> Result<usize> {
+    use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
+    let ours: Vec<(usize, &Coin)> = psbt
+        .unsigned_tx
+        .input
+        .iter()
+        .enumerate()
+        .filter_map(|(i, input)| coins.iter().find(|c| c.outpoint == input.previous_output).map(|c| (i, c)))
+        .filter(|(i, _)| psbt.inputs.get(*i).is_some_and(|p| p.final_script_witness.is_none()))
+        .collect();
+    if ours.is_empty() {
+        return Ok(0);
+    }
+    let mut spent = Vec::with_capacity(psbt.inputs.len());
+    for (i, input) in psbt.unsigned_tx.input.iter().enumerate() {
+        let p = psbt.inputs.get(i).ok_or_else(|| bad("the transaction is missing an input's details"))?;
+        let out = match (&p.witness_utxo, &p.non_witness_utxo) {
+            (Some(o), _) => o.clone(),
+            (None, Some(tx)) if tx.compute_txid() == input.previous_output.txid => tx
+                .output
+                .get(input.previous_output.vout as usize)
+                .cloned()
+                .ok_or_else(|| bad("the transaction is missing an input's details"))?,
+            _ => return Err(bad("the transaction is missing an input's details")),
+        };
+        spent.push(out);
+    }
+    let secp = Secp256k1::new();
+    let mut cache = SighashCache::new(&psbt.unsigned_tx);
+    let mut done = Vec::with_capacity(ours.len());
+    for (i, coin) in &ours {
+        // What we're about to sign for must be the coin we know.
+        if spent[*i] != coin.txout() {
+            return Err(bad("a coin in the transaction doesn't match what was received"));
+        }
+        let pair = output_key(keys, &coin.tweak_bytes()?, &coin.x_only()?)?;
+        let hash = cache
+            .taproot_key_spend_signature_hash(*i, &Prevouts::All(&spent), TapSighashType::Default)
+            .map_err(|e| bad(&format!("couldn't work out what to sign: {e}")))?;
+        let msg = secp256k1::Message::from_digest(hash.to_byte_array());
+        let signature = secp.sign_schnorr_no_aux_rand(&msg, &pair);
+        secp.verify_schnorr(&signature, &msg, &coin.x_only()?)
+            .map_err(|_| bad("a signature didn't check out"))?;
+        done.push((*i, bitcoin::taproot::Signature { signature, sighash_type: TapSighashType::Default }));
+    }
+    for (i, sig) in done {
+        let input = &mut psbt.inputs[i];
+        input.final_script_witness = Some(bitcoin::Witness::p2tr_key_spend(&sig));
+        // Finished: nothing else about this input needs to travel.
+        input.partial_sigs.clear();
+        input.tap_key_sig = None;
+        input.bip32_derivation.clear();
+        input.tap_key_origins.clear();
+        input.tap_internal_key = None;
+    }
+    Ok(ours.len())
+}
+
+// ── what's kept ─────────────────────────────────────────────────────────────
+
+/// A coin received by silent payment. BDK can't know it (its key isn't one
+/// of the account's descriptors'), so it's kept here, beside BDK's database.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Coin {
+    pub outpoint: bitcoin::OutPoint,
+    pub value_sat: u64,
+    pub script: bitcoin::ScriptBuf,
+    /// Hex of the 32 bytes to add to the spend key.
+    pub tweak: String,
+    /// Block height; 0 while unconfirmed.
+    pub height: u32,
+    /// Unix seconds: the block's time when known, else when it was first seen here.
+    pub time: u64,
+    /// Paid to our change label.
+    #[serde(default)]
+    pub change: bool,
+    /// The transaction that spends it, once one is known.
+    #[serde(default)]
+    pub spent_by: Option<bitcoin::Txid>,
+    /// That transaction's block height; 0 while unconfirmed.
+    #[serde(default)]
+    pub spent_height: u32,
+    /// Unix seconds when this wallet sent that transaction itself (0: the
+    /// server told us of it). For a while after, the server not knowing the
+    /// spend yet doesn't make the coin spendable again.
+    #[serde(default)]
+    pub spent_at: u64,
+}
+
+impl Coin {
+    pub fn tweak_bytes(&self) -> Result<[u8; 32]> {
+        let bytes: Vec<u8> = (0..self.tweak.len()).step_by(2).filter_map(|i| self.tweak.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+        <[u8; 32]>::try_from(bytes).map_err(|_| bad("a coin's tweak isn't readable"))
+    }
+
+    pub fn x_only(&self) -> Result<XOnlyPublicKey> {
+        if !self.script.is_p2tr() {
+            return Err(bad("a coin isn't at a Taproot address"));
+        }
+        XOnlyPublicKey::from_slice(&self.script.as_bytes()[2..34]).map_err(|_| bad("a coin's address isn't readable"))
+    }
+
+    /// What a transaction builder needs to spend it: the output itself.
+    /// (No derivation paths: no descriptor or hardware device knows this key.)
+    pub fn psbt_input(&self) -> bitcoin::psbt::Input {
+        bitcoin::psbt::Input { witness_utxo: Some(self.txout()), ..Default::default() }
+    }
+
+    pub fn txout(&self) -> bitcoin::TxOut {
+        bitcoin::TxOut { value: bitcoin::Amount::from_sat(self.value_sat), script_pubkey: self.script.clone() }
+    }
+}
+
+/// An account's silent payments, as saved next to its database
+/// (`<name>.silent.json`). Absent file: never switched on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Store {
+    /// Receiving is switched on. Off: nothing is asked of any server, but
+    /// coins already found stay part of the account.
+    pub on: bool,
+    /// Nothing before this height is looked for.
+    pub start_height: u32,
+    /// The server said it was up to date as of this height.
+    pub scanned_to: u32,
+    /// The scanning server (`ssl://host:port`); none: the public one.
+    pub server: Option<String>,
+    pub coins: Vec<Coin>,
+    /// Transactions that spent such coins: what the history shows for the
+    /// ones the wallet's own database holds no part of.
+    pub sent: Vec<Sent>,
+    #[serde(skip)]
+    path: Option<std::path::PathBuf>,
+}
+
+/// A transaction that spent coins received by silent payment.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Sent {
+    pub txid: bitcoin::Txid,
+    /// 0 when it isn't known (sent from another wallet on the same phrase,
+    /// together with coins this one doesn't know).
+    pub fee_sat: u64,
+    /// Unix seconds: when it was sent or first seen, or its block's time.
+    pub time: u64,
+}
+
+impl Store {
+    /// Where an account's store goes, from its database's path.
+    pub fn path_for(db_path: &std::path::Path) -> std::path::PathBuf {
+        db_path.with_extension("silent.json")
+    }
+
+    pub fn load(path: std::path::PathBuf) -> Result<Self> {
+        let mut store = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<Store>(&bytes).map_err(|e| Error::Storage(format!("silent payments file: {e}")))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Store::default(),
+            Err(e) => return Err(Error::Storage(e.to_string())),
+        };
+        store.path = Some(path);
+        Ok(store)
+    }
+
+    /// Written to a new file and moved into place, so a crash can't leave half of it.
+    pub fn save(&self) -> Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
+        let bytes = serde_json::to_vec(self).map_err(|e| Error::Storage(e.to_string()))?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, bytes).map_err(|e| Error::Storage(e.to_string()))?;
+        std::fs::rename(&tmp, path).map_err(|e| Error::Storage(e.to_string()))
+    }
+
+    pub fn unspent(&self) -> impl Iterator<Item = &Coin> {
+        self.coins.iter().filter(|c| c.spent_by.is_none())
+    }
+
+    /// Note that `tx` spends some of these coins, if it does (the wallet
+    /// just sent it, or the server showed it). Returns whether it did.
+    pub fn note_spend(&mut self, tx: &bitcoin::Transaction, height: u32, time: u64, ours: bool) -> bool {
+        let txid = tx.compute_txid();
+        let mut spent = 0u64;
+        let mut all_known = true;
+        for i in &tx.input {
+            match self.coins.iter_mut().find(|c| c.outpoint == i.previous_output) {
+                Some(c) => {
+                    spent += c.value_sat;
+                    c.spent_by = Some(txid);
+                    c.spent_height = height;
+                    if ours {
+                        c.spent_at = time;
+                    }
+                }
+                None => all_known = false,
+            }
+        }
+        if spent == 0 {
+            return false;
+        }
+        // Earlier versions of the same payment (a fee bump) are forgotten.
+        let still: std::collections::HashSet<bitcoin::Txid> = self.coins.iter().filter_map(|c| c.spent_by).collect();
+        self.sent.retain(|s| still.contains(&s.txid));
+        if !self.sent.iter().any(|s| s.txid == txid) {
+            let out: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+            self.sent.push(Sent { txid, fee_sat: if all_known { spent.saturating_sub(out) } else { 0 }, time });
+        }
+        true
+    }
+
+    pub fn coin(&self, outpoint: &bitcoin::OutPoint) -> Option<&Coin> {
+        self.coins.iter().find(|c| c.outpoint == *outpoint)
+    }
+
+    /// Unspent sats: (confirmed, still unconfirmed).
+    pub fn balance(&self) -> (u64, u64) {
+        self.unspent().fold((0, 0), |(confirmed, pending), c| if c.height > 0 { (confirmed + c.value_sat, pending) } else { (confirmed, pending + c.value_sat) })
+    }
 }
 
 #[cfg(test)]
