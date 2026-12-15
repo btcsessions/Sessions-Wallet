@@ -71,6 +71,7 @@ export function CoinList({
                 <span className="coin-meta mono">
                   {short(u.address)}
                   {u.change ? " · change" : ""}
+                  {u.silent ? " · reusable" : ""}
                 </span>
               </span>
               <span className="coin-side">

@@ -191,6 +191,37 @@ impl OnchainAccount {
         let txid = parse_txid(txid)?;
         let inner = self.inner.lock().await;
         let wallet = &inner.wallet;
+        // A silent payment received, or one spent with nothing coming back:
+        // the wallet database holds no part of it. What's known is said;
+        // it can't be sped up or cancelled from here.
+        if wallet.get_tx(txid).is_none() {
+            let s = &inner.silent;
+            let made = s.coins.iter().find(|c| c.outpoint.txid == txid);
+            let spent = s.coins.iter().find(|c| c.spent_by == Some(txid));
+            if made.is_some() || spent.is_some() {
+                let tip = wallet.latest_checkpoint().height().max(s.scanned_to);
+                let height = match (made, spent) {
+                    (Some(c), _) => c.height,
+                    (None, Some(c)) => c.spent_height,
+                    (None, None) => 0,
+                };
+                return Ok(TxDetails {
+                    txid: txid.to_string(),
+                    confirmations: if height > 0 { tip.saturating_sub(height).saturating_add(1).max(1) } else { 0 },
+                    block_height: (height > 0).then_some(height),
+                    block_time: made.filter(|c| c.height > 0).map(|c| c.time),
+                    fee_sat: match made {
+                        Some(_) => None,
+                        None => s.sent.iter().find(|x| x.txid == txid).map(|x| x.fee_sat).filter(|f| *f > 0),
+                    },
+                    fee_rate: None,
+                    vsize: 0,
+                    can_speed_up: false,
+                    can_cancel: false,
+                    speed_up_kind: None,
+                });
+            }
+        }
         let a = analyse(wallet, txid)?;
         let tip = wallet.latest_checkpoint().height();
         let weight = a.tx.weight();

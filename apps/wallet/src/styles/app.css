@@ -9306,3 +9306,67 @@ input.pos-field {
   flex: 1;
   min-width: 0;
 }
+
+/* ───────── Silent payments, 0.1.92 ───────── */
+
+/* The small outlined tag: "Reusable" on a payment, "Experimental" on the setting. */
+.tag-outline {
+  display: inline-block;
+  flex: none;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: #7a5cf0;
+  box-shadow: inset 0 0 0 1px #7a5cf0;
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+[data-theme="dark"] .tag-outline,
+[data-skin="sessions"] .tag-outline {
+  color: #9d86ff;
+  box-shadow: inset 0 0 0 1px #9d86ff;
+}
+
+.row-title .tag-outline {
+  margin-left: 8px;
+  vertical-align: 1px;
+}
+
+.settings-row .tag-outline {
+  margin-top: 4px;
+  justify-self: start;
+  width: fit-content;
+}
+
+.settings-icon.silent-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #7a5cf0;
+}
+
+[data-skin="sessions"] .settings-icon.silent-icon {
+  border-radius: 6px;
+}
+
+/* "This server can see what you receive here": an icon, then the words. */
+.notice.silent-notice {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.notice.silent-notice svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-ink, var(--accent));
+}
+
+/* The reusable address on the Receive screen: start and end, never wrapped. */
+.request-text.silent-address {
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}

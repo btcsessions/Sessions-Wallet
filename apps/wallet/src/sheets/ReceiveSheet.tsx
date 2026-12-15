@@ -4,6 +4,7 @@ import type { AccountInfo, Arrival, LightningAddress, Method, ReceiveQuote, Rece
 import { AccountPicker } from "../components/Dropdown";
 import { SuccessCheck } from "../components/SuccessCheck";
 import { AmountInput, CopyButton, QR, Sheet } from "../components/ui";
+import { silentAddress, useSilent } from "../state/silent";
 import { ScanButton, scanText } from "../components/Scanner";
 import { METHOD_LABEL, errorText, formatSats } from "../format";
 import { deviceFor } from "../hw/devices";
@@ -31,7 +32,10 @@ function methodsFor(a: AccountInfo, hasSpending: boolean): Method[] {
 export const LIQUID_SWAPS = false;
 
 /** Received through a swap into this account (so: limits and fees apply). */
-const viaSwap = (a: AccountInfo | undefined, m: Method) => !!a && !a.receives.includes(m) && m !== "lightningAddress";
+const viaSwap = (a: AccountInfo | undefined, m: Method) => !!a && !a.receives.includes(m) && m !== "lightningAddress" && m !== "silentPayment";
+
+/** A long address as its start and end (the QR and Copy carry all of it). */
+const ends = (s: string) => (s.length > 30 ? `${s.slice(0, 12)} … ${s.slice(-12)}` : s);
 
 const NEEDS_AMOUNT: Method[] = ["bolt11", "liquidAddress"];
 
@@ -42,6 +46,7 @@ const SHORT: Partial<Record<Method, string>> = {
   sparkAddress: "Spark",
   bitcoinAddress: "On-chain",
   liquidAddress: "Liquid",
+  silentPayment: "Reusable",
 };
 
 const EXPLAIN: Partial<Record<Method, string>> = {
@@ -50,6 +55,7 @@ const EXPLAIN: Partial<Record<Method, string>> = {
   lightningAddress: "Your permanent address. Works with any Lightning wallet, any amount, any time.",
   bitcoinAddress: "Works with every bitcoin wallet. Takes about 10 to 60 minutes to confirm.",
   liquidAddress: "For someone paying from a Liquid wallet. It's swapped into your bitcoin automatically.",
+  silentPayment: "Share it once, get paid again and again. Every payment still lands on its own address. The payer's wallet has to support silent payments.",
 };
 
 export function ReceiveSheet({ account: initial }: { account?: string }) {
@@ -67,10 +73,19 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
   const [accountId, setAccountId] = useState(preferId || receivable.find((a) => a.rail === "spark")?.id || receivable[0]?.id || "");
   const account = accounts.find((a) => a.id === accountId);
   const isSpark = account?.rail === "spark";
+  // Silent payments (Settings › Privacy): the account that receives them
+  // offers its reusable address next to a new one.
+  const silentView = useSilent((s) => s.view);
+  const loadSilent = useSilent((s) => s.load);
+  useEffect(() => {
+    void loadSilent();
+  }, [loadSilent]);
+  const reusable = silentAddress(silentView, account?.id);
   const methods = useMemo(() => {
     const m = account ? methodsFor(account, hasSpending) : [];
+    if (reusable && m.includes("bitcoinAddress")) m.splice(m.indexOf("bitcoinAddress") + 1, 0, "silentPayment");
     return lnAddress && isSpark ? (["lightningAddress", ...m] as Method[]) : m;
-  }, [account?.id, lnAddress, isSpark]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [account?.id, lnAddress, isSpark, reusable]); // eslint-disable-line react-hooks/exhaustive-deps
   const [method, setMethod] = useState<Method>(preferMethod === "liquid" && LIQUID_SWAPS ? "liquidAddress" : methods[0] ?? "bitcoinAddress");
   const [amount, setAmount] = useState<number | null>(null);
   /** The amount is settled and the request can be made (always true for amount-free methods). */
@@ -198,7 +213,11 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
       try {
         const a = await api();
         let changed = false;
-        if (address) {
+        if (target.method === "silentPayment") {
+          // Found by the scanning server's own connection: nothing to ask
+          // anyone here, just look at what the wallet holds now.
+          changed = tick % 2 === 0;
+        } else if (address) {
           changed = await a.checkIncoming(account.id, address);
           // A full sync now and then catches anything the quick check can't.
           if (!changed && tick % 15 === 0) await a.syncAccount(account.id);
@@ -229,6 +248,10 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
       setTarget(lnAddress ? { method, request: lnAddress.address, amountSat: null } : null);
       return;
     }
+    if (method === "silentPayment") {
+      setTarget(reusable ? { method, request: reusable, amountSat: null } : null);
+      return;
+    }
     if (isPrivate && !hubId) {
       setTarget(null);
       return;
@@ -243,7 +266,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
       alive = false;
     };
     // Keyed on the account id, not the object: refreshes must not replace an invoice on screen.
-  }, [account?.id, method, ready, lnAddress, isPrivate, hubId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [account?.id, method, ready, lnAddress, isPrivate, hubId, reusable]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (arrival || received) {
     const amountSat = arrival?.amountSat ?? received!.amountSat;
@@ -295,7 +318,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
         <div className="segmented" role="radiogroup" aria-label="How they pay">
           {methods.map((m) => (
             <button key={m} role="radio" aria-checked={m === method} aria-pressed={m === method} onClick={() => setMethod(m)} aria-label={METHOD_LABEL[m]}>
-              {SHORT[m] ?? METHOD_LABEL[m]}
+              {m === "bitcoinAddress" && reusable ? "New address" : (SHORT[m] ?? METHOD_LABEL[m])}
             </button>
           ))}
         </div>
@@ -341,7 +364,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
             {/* LNURL in the QR scans in every Lightning wallet; the address shows as text. */}
             <QR value={method === "lightningAddress" && lnAddress ? `lightning:${lnAddress.lnurl.toUpperCase()}` : target.request} />
           </div>
-          <p className="request-text">{target.request}</p>
+          <p className={`request-text${method === "silentPayment" ? " silent-address mono" : ""}`}>{method === "silentPayment" ? ends(target.request) : target.request}</p>
           <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap", marginBottom: 18 }}>
             <CopyButton text={target.request} />
             {"share" in navigator && (
@@ -349,14 +372,14 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
                 Share
               </button>
             )}
-            {method !== "lightningAddress" && (
+            {method !== "lightningAddress" && method !== "silentPayment" && (
               <button className="btn small" onClick={() => setReady(false)}>
                 {amount ? `${formatSats(amount)} sats` : "Add amount"}
               </button>
             )}
           </div>
           {account?.custody.type === "hardware" && method === "bitcoinAddress" && <VerifyOnDevice account={account} request={target.request} />}
-          {account && (
+          {account && method !== "silentPayment" && (
             <ReceiveLabel
               account={account.id}
               landing={hubId ?? (swap ? spendingId : undefined) ?? account.id}

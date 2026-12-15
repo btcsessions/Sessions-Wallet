@@ -30,7 +30,11 @@ export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: str
         <Icon name={p.direction === "incoming" ? "down" : p.direction === "internal" ? "swap" : "up"} size={18} />
       </span>
       <span className="row-main">
-        <div className="row-title">{title}</div>
+        <div className="row-title">
+          {title}
+          {/* Arrived at the account's reusable (silent payment) address. */}
+          {p.method === "silentPayment" && p.direction === "incoming" && <span className="tag-outline">Reusable</span>}
+        </div>
         <div className="row-sub">
           {relativeTime(p.timestamp)}
           {!plain && account && `, ${account.name}`}

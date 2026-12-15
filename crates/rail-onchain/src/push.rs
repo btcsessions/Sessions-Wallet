@@ -395,6 +395,17 @@ async fn read_loop<R: AsyncRead + Unpin>(
             m => vec![m],
         };
         for msg in msgs {
+            // Anything with a method is a notification, whether or not it
+            // carries an id: Frigate numbers its silent payments ones
+            // (`"id":1`), and those numbers are not answers to our requests.
+            if msg.get("method").is_some() {
+                if let Some(n) = parse_notification(&msg) {
+                    if notify.send(n).is_err() {
+                        break;
+                    }
+                }
+                continue;
+            }
             if let Some(id) = msg.get("id").and_then(Value::as_u64) {
                 let waiter = pending
                     .lock()
@@ -616,6 +627,24 @@ pub(crate) mod tests {
             .unwrap_err()
             .contains("unknown"));
 
+        // A notification that carries an id, exactly as the public Frigate
+        // server sent it on 2026-12-15 (a scan with nothing found). It is
+        // delivered as a notification, and a request waiting on that same
+        // id number still gets its own answer.
+        server
+            .push
+            .send(r#"{"jsonrpc":"2.0","method":"blockchain.silentpayments.subscribe","params":[{"address":"sp1qq0dd6vd74hmu80esaky0vvc7wvppey5tztxls604cpr543a5zmmkjqmhc2qy67eulz3x97tvgddv54apwjglv3kw0zufmzumxpjadhj0zs6hcnml","labels":[0],"start_height":980000},1.0,[]],"id":1}"#.into())
+            .unwrap();
+        let numbered = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap();
+        assert_eq!(
+            numbered,
+            Some(Notification::Silent {
+                address: "sp1qq0dd6vd74hmu80esaky0vvc7wvppey5tztxls604cpr543a5zmmkjqmhc2qy67eulz3x97tvgddv54apwjglv3kw0zufmzumxpjadhj0zs6hcnml".into(),
+                permille: 1000,
+                history: vec![],
+            })
+        );
+        conn.ping().await.unwrap();
         server
             .push
             .send(r#"{"jsonrpc":"2.0","method":"blockchain.scripthash.subscribe","params":["fresh","status-2"]}"#.into())

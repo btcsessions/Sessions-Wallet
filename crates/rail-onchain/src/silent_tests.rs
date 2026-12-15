@@ -185,8 +185,10 @@ async fn frigate(address: &str) -> Frigate {
                                     "blockchain.silentpayments.subscribe" => {
                                         let sub = json!({"address": address, "labels": [0], "start_height": req["params"][2]});
                                         let history: Vec<Value> = c.announce.iter().map(|(h, t, k)| json!({"height": h, "tx_hash": t, "tweak_key": k})).collect();
-                                        after.push(json!({"jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe", "params": [sub, 0.5, []]}).to_string());
-                                        after.push(json!({"jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe", "params": [sub, 1.0, history]}).to_string());
+                                        // Numbered, as the real server's are (and with numbers that
+                                        // collide with our own requests').
+                                        after.push(json!({"jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe", "params": [sub, 0.5, []], "id": 1}).to_string());
+                                        after.push(json!({"jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe", "params": [sub, 1.0, history], "id": req["id"]}).to_string());
                                         sub
                                     }
                                     "blockchain.transaction.get" if c.lie => json!(bitcoin::consensus::encode::serialize_hex(&payment(99, 1))),
@@ -677,7 +679,7 @@ async fn live_frigate() {
     let k = silent::Keys::derive(&throwaway, bitcoin::Network::Bitcoin, 0).unwrap();
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
 
-    // 0. Every line the server sends, unparsed, for a minute and a half.
+    // 0. Every line the server sends, unparsed, for a little while.
     {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let io = crate::push::connect_stream(&server).await.expect("connects");
@@ -694,7 +696,7 @@ async fn live_frigate() {
         }
         w.flush().await.unwrap();
         let mut pinged = false;
-        while t0.elapsed() < Duration::from_secs(90) {
+        while t0.elapsed() < Duration::from_secs(25) {
             match tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await {
                 Ok(Ok(Some(l))) => {
                     let shown: String = l.chars().take(600).collect();
