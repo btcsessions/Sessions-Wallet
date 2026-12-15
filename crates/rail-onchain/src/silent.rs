@@ -444,6 +444,12 @@ pub struct Coin {
     /// spend yet doesn't make the coin spendable again.
     #[serde(default)]
     pub spent_at: u64,
+    /// Unix seconds when the scanning server told us of it, for as long as
+    /// its address's ordinary history hasn't shown it yet (0: it has). The
+    /// server's two halves can be seconds apart, so a coin that is waiting
+    /// is kept as announced, not taken for one that was dropped.
+    #[serde(default)]
+    pub awaiting: u64,
 }
 
 impl Coin {

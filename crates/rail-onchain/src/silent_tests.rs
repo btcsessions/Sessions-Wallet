@@ -141,6 +141,19 @@ impl Frigate {
         ]}).to_string());
     }
 
+    /// The scanner announces a payment before the ordinary server behind it
+    /// has it in the address's history (the real server does this: its
+    /// scanner hears of a transaction first). `height` 0: in the mempool.
+    fn live_ahead(&self, address: &str, tx: &Transaction, n: u8, height: u32) {
+        let txid = tx.compute_txid().to_string();
+        self.chain.lock().unwrap().txs.insert(txid.clone(), bitcoin::consensus::encode::serialize_hex(tx));
+        let _ = self.push.send(json!({"jsonrpc": "2.0", "method": "blockchain.silentpayments.subscribe", "params": [
+            {"address": address, "labels": [0], "start_height": 1},
+            1.0,
+            [{"height": height, "tx_hash": txid, "tweak_key": tweak(n).to_string()}]
+        ]}).to_string());
+    }
+
     fn subscribes(&self) -> Vec<Value> {
         self.chain.lock().unwrap().lines.iter().filter_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
@@ -405,6 +418,100 @@ async fn a_payment_is_found_joins_the_balance_and_confirms() {
     until("up to date again", || async { status(&a).await.phase == "ready" }).await;
     // (Here that would be before it was first switched on, so: from then.)
     assert_eq!(f.subscribes().last().unwrap()[2], 900_000 - 6);
+}
+
+/// Ben's report on 0.1.93: a payment from Sparrow, still unconfirmed, never
+/// showed while the wallet stayed open and said "Up to date"; closing and
+/// reopening the app found it. The scanner announces a payment before the
+/// address's ordinary history has it, and only once. The wallet used to
+/// read "not in the history" as "dropped" and delete what it had just found.
+#[tokio::test]
+async fn a_payment_announced_before_its_history_catches_up_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    let address = keys().address();
+    let f = frigate(&address).await;
+    on(&a, &f).await;
+
+    let pay = payment(3, 50_000);
+    f.live_ahead(&address, &pay, 3, 0);
+    until("shows, pending", || async { a.info().await.unwrap().balance.pending_in == 50_000 }).await;
+    // Still there after several looks at a history that doesn't have it.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let s = status(&a).await;
+    assert_eq!((s.coins, s.balance_sat, s.phase.as_str()), (1, 50_000, "ready"));
+    let p = a.payments(10).await.unwrap();
+    assert_eq!(p.iter().find(|p| p.id == pay.compute_txid().to_string()).unwrap().status, PaymentStatus::Pending);
+
+    // The history catches up (the ordinary notice for that address), then it confirms.
+    f.pays(&pay, 3, 0);
+    f.touched(&silent_coin_script(3));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(a.info().await.unwrap().balance.pending_in, 50_000);
+    f.pays(&pay, 3, 899_999);
+    f.touched(&silent_coin_script(3));
+    until("confirmed", || async { a.info().await.unwrap().balance.confirmed == 50_000 }).await;
+
+    // Seen once, a later disappearance is a real one (replaced or dropped):
+    // a second payment, seen in the history, then gone from it.
+    let pay2 = payment(4, 7_000);
+    f.live(&address, &pay2, 4);
+    until("second payment", || async { status(&a).await.balance_sat == 57_000 }).await;
+    f.chain.lock().unwrap().history.remove(&script_hash(&silent_coin_script(4)));
+    f.touched(&silent_coin_script(4));
+    until("the replaced one goes", || async { status(&a).await.balance_sat == 50_000 }).await;
+}
+
+/// The history catching up with no notice for the address at all: the
+/// wallet looks again by itself.
+#[tokio::test]
+async fn a_waiting_payment_is_looked_at_again_without_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    let address = keys().address();
+    let f = frigate(&address).await;
+    on(&a, &f).await;
+    let pay = payment(3, 50_000);
+    f.live_ahead(&address, &pay, 3, 0);
+    until("shows, pending", || async { a.info().await.unwrap().balance.pending_in == 50_000 }).await;
+    // Confirmed in the history, and nobody tells us.
+    f.pays(&pay, 3, 899_999);
+    until("confirmed", || async { a.info().await.unwrap().balance.confirmed == 50_000 }).await;
+}
+
+/// Announced as already in a block, before the ordinary server has that
+/// block: it shows as confirmed, not as unconfirmed or missing.
+#[tokio::test]
+async fn a_confirmed_payment_announced_ahead_of_its_history_shows_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    let address = keys().address();
+    let f = frigate(&address).await;
+    on(&a, &f).await;
+    let pay = payment(3, 50_000);
+    f.live_ahead(&address, &pay, 3, 899_999);
+    until("shows, confirmed", || async { a.info().await.unwrap().balance.confirmed == 50_000 }).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let info = a.info().await.unwrap();
+    assert_eq!((info.balance.confirmed, info.balance.pending_in), (50_000, 0));
+}
+
+/// Announced, and the history never shows it (replaced before the ordinary
+/// server ever saw it): it goes after the wait, not straight away and not never.
+#[tokio::test]
+async fn a_payment_that_never_reaches_the_history_goes_after_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = hot(dir.path());
+    let address = keys().address();
+    let f = frigate(&address).await;
+    on(&a, &f).await;
+    let pay = payment(3, 50_000);
+    f.live_ahead(&address, &pay, 3, 0);
+    until("shows, pending", || async { status(&a).await.balance_sat == 50_000 }).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(status(&a).await.balance_sat, 50_000);
+    until("goes", || async { status(&a).await.balance_sat == 0 }).await;
+    assert_eq!(a.info().await.unwrap().balance.pending_in, 0);
 }
 
 #[tokio::test]

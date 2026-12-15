@@ -43,7 +43,18 @@ pub const REORG: u32 = 100;
 /// A coin this wallet just spent stays spent this long even if the server
 /// hasn't heard of the spend (it was sent through another server).
 const OWN_SPEND_GRACE: u64 = 10 * 60;
+#[cfg(not(test))]
 const PING_EVERY: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const PING_EVERY: Duration = Duration::from_millis(150);
+/// How long a coin the scanning server announced may be missing from its
+/// address's ordinary history before it is taken for dropped. The server
+/// announces a payment before the Electrum server behind it has caught up
+/// (usually seconds), and announces it only once.
+#[cfg(not(test))]
+const AWAIT_HISTORY: u64 = 10 * 60;
+#[cfg(test)]
+const AWAIT_HISTORY: u64 = 2;
 #[cfg(not(test))]
 const RETRY_FIRST: Duration = Duration::from_secs(5);
 #[cfg(test)]
@@ -331,7 +342,18 @@ async fn session(
                     }
                 }
             },
-            _ = ping.tick() => conn.ping().await?,
+            _ = ping.tick() => {
+                conn.ping().await?;
+                // Coins still waiting for their address's history: look
+                // again, in case that notice never came.
+                let waiting: Vec<OutPoint> = {
+                    let g = inner.lock().await;
+                    g.silent.coins.iter().filter(|c| c.awaiting > 0).map(|c| c.outpoint).collect()
+                };
+                if st.refresh(&waiting, tip).await? {
+                    net.changed();
+                }
+            }
         }
     }
 }
@@ -460,6 +482,8 @@ impl Session<'_> {
                     spent_by: None,
                     spent_height: 0,
                     spent_at: 0,
+                    // Until its address's history shows it.
+                    awaiting: now().max(1),
                 });
             }
         }
@@ -573,7 +597,12 @@ impl Session<'_> {
                         c.time = s.time;
                     }
                     c.height = h;
+                    c.awaiting = 0;
                 }
+                // Just announced, and the ordinary history hasn't caught up
+                // with the scanner yet: keep it as announced and look again
+                // (when that address's notice comes, and on every ping).
+                None if c.awaiting > 0 && now().saturating_sub(c.awaiting) < AWAIT_HISTORY => {}
                 // Gone (replaced, dropped, or a reorg): an unconfirmed coin
                 // goes; a recently confirmed one is unconfirmed again first.
                 // A long-settled one is left alone: that is the server's slip.
