@@ -49,6 +49,8 @@ const RETRY_FIRST: Duration = Duration::from_secs(5);
 #[cfg(test)]
 const RETRY_FIRST: Duration = Duration::from_millis(30);
 const RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// A sync can hurry a waiting retry along, but no more often than this.
+const NUDGE_GAP: Duration = Duration::from_secs(30);
 /// Requests sent together at most.
 const BATCH: usize = 20;
 
@@ -93,6 +95,8 @@ pub struct Watch {
     task: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
     /// Wakes a watcher that is waiting to try again.
     kick: tokio::sync::Notify,
+    /// When the last connection attempt began.
+    tried: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 impl Drop for Watch {
@@ -109,6 +113,7 @@ impl Watch {
             phase: Default::default(),
             task: Default::default(),
             kick: tokio::sync::Notify::new(),
+            tried: Default::default(),
         }
     }
 
@@ -137,11 +142,18 @@ impl Watch {
             .is_some_and(|t| !t.is_finished())
     }
 
-    /// Not connected and waiting to try again: try now. (The app is back
-    /// in front, or the person asked for a refresh. Called at most as often
-    /// as the account syncs, so a server that's down isn't hammered.)
+    /// Not connected and waiting to try again: try now (the app is back in
+    /// front, or the person asked for a refresh). Some screens sync every
+    /// few seconds, so this never brings a retry sooner than
+    /// [`NUDGE_GAP`] after the last one: a server that's down, or that
+    /// turns us away, isn't hammered.
     pub(crate) fn nudge(&self) {
-        if matches!(self.phase(), Phase::Failed(_) | Phase::Connecting) {
+        let recent = self
+            .tried
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|t| t.elapsed() < NUDGE_GAP);
+        if !recent && matches!(self.phase(), Phase::Failed(_)) {
             self.kick.notify_one();
         }
     }
@@ -170,6 +182,7 @@ impl Watch {
         let mut wait = RETRY_FIRST;
         loop {
             let server = self.server();
+            *self.tried.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
             let mut reached = false;
             let why = match session(&server, &self.keys, inner, net, self, &mut reached).await {
                 Ok(()) => "the connection closed".to_string(),

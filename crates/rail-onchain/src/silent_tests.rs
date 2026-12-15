@@ -607,6 +607,15 @@ async fn a_server_that_lies_or_cant_scan_changes_nothing() {
     until("refused", || async { status(&a).await.phase == "error" }).await;
     assert!(status(&a).await.error.unwrap().contains("doesn't scan for silent payments"));
     assert!(f.subscribes().is_empty());
+    // Screens that sync every few seconds don't turn into a retry every
+    // few seconds: the server is left alone between its own retries.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let tries = f.chain.lock().unwrap().connections;
+    for _ in 0..20 {
+        a.silent_ensure().await;
+    }
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(f.chain.lock().unwrap().connections <= tries + 1, "nudges made it reconnect in a burst");
     a.silent_set(false, None, None).await.unwrap();
 
     // A scanning server that announces a transaction that pays someone
