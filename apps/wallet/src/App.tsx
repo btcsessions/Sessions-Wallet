@@ -17,6 +17,7 @@ import { AddHardwareSheet } from "./sheets/AddHardwareSheet";
 import { EcashTokenSheet } from "./sheets/EcashTokenSheet";
 import { GallerySheet } from "./sheets/GallerySheet";
 import { MoveSheet } from "./sheets/MoveSheet";
+import { AboutLiquidSheet, AddLiquidSheet, SwapSheet } from "./sheets/LiquidSheets";
 import { PaySheet } from "./sheets/PaySheet";
 import { ReceiveSheet } from "./sheets/ReceiveSheet";
 import { SettingsSheet } from "./sheets/SettingsSheet";
@@ -68,7 +69,11 @@ function ActiveSheet() {
     case "gallery":
       return <GallerySheet key={sheet.screen ?? "home"} screen={sheet.screen} />;
     case "add-account":
-      return sheet.kind === "hardware" ? <AddHardwareSheet /> : sheet.kind === "multisig" ? <VaultSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
+      return sheet.kind === "hardware" ? <AddHardwareSheet /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
+    case "swap":
+      return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
+    case "about-liquid":
+      return <AboutLiquidSheet />;
     case "vault":
       return <VaultSheet />;
     case "vault-export":

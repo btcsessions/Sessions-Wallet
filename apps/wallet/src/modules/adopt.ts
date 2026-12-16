@@ -4,6 +4,7 @@ import { resolveAccount, walletHasCard } from "./AccountModule";
 
 /** The card type for an account a person adds (hot accounts have their own). */
 function cardFor(a: AccountInfo): string | null {
+  if (a.rail === "liquid") return "liquid";
   switch (a.custody.type) {
     case "hardware":
       return "hardware";

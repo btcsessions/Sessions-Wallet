@@ -76,6 +76,10 @@ impl Paths {
     fn swaps(&self) -> PathBuf {
         self.root.join("swaps")
     }
+    /// What the Liquid account has learned from the chain.
+    pub(crate) fn liquid(&self) -> PathBuf {
+        self.root.join("liquid")
+    }
     /// Journal of Lightning → on-chain forwards through a Spending account.
     fn forwards(&self, id: &AccountId) -> PathBuf {
         self.root.join("forwards").join(format!("{id}.json"))
@@ -98,6 +102,8 @@ pub struct Unlocked {
     /// ecash accounts in use (`config::ecash_groups`), by the wallet's id.
     /// `ecash` holds the accounts themselves, one per mint.
     pub ecash_wallets: HashMap<AccountId, Arc<EcashWallet>>,
+    /// The Liquid account, when it has been added (see `liquid`).
+    pub liquid: Option<Arc<rail_liquid::LiquidAccount>>,
     /// The Spending account that forwards Lightning payments to on-chain
     /// accounts, once one is open.
     pub forwarder: Option<AccountId>,
@@ -156,7 +162,7 @@ pub struct AppState {
     /// Called when an account reports a change (e.g. a payment arrived).
     /// Set in the running app; tests leave it out and stay offline (no
     /// background monitor).
-    notify: Option<Notify>,
+    pub(crate) notify: Option<Notify>,
     pub inner: Mutex<Option<Unlocked>>,
     /// Held while a passcode is checked (one guess at a time).
     failures: Mutex<()>,
@@ -438,9 +444,27 @@ impl AppState {
             mnemonic: seed.bip85_child(child::SWAPS)?.phrase().to_string(),
             liquid_esplora: None,
             bitcoin_esplora: config.esplora_url.clone(),
+            api_url: None,
         }) {
             Ok(b) => wallet.add_swap_provider(Arc::new(b)).await,
             Err(e) => tracing::warn!("Liquid swaps unavailable: {e}"),
+        }
+        wallet.set_liquid_swaps(config.liquid.swaps.clone()).await;
+        // The Liquid account, when it has been added. Opening it touches no
+        // network; its first read of the chain runs on its own.
+        let mut liquid = None;
+        if let Some(name) = &config.liquid.account {
+            match crate::liquid::open(&seed, config.network, name, self.paths.liquid()) {
+                Ok(a) => {
+                    self.start_liquid(&a);
+                    wallet.add_account(a.clone()).await;
+                    liquid = Some(a);
+                }
+                Err(e) => {
+                    tracing::warn!("couldn't open the Liquid account: {e}");
+                    unavailable.push((crate::liquid::ACCOUNT_ID.into(), e.to_string()));
+                }
+            }
         }
 
         let monitor = match (&self.notify, config.chain_server()) {
@@ -480,6 +504,7 @@ impl AppState {
             ecash,
             ecash_off,
             ecash_wallets,
+            liquid,
             forwarder,
             unavailable,
             monitor,
@@ -791,6 +816,14 @@ impl AppState {
         let name = check_name(name)?;
         let mut guard = self.inner.lock().await;
         let u = guard.as_mut().ok_or(Error::Locked)?;
+        // The Liquid account isn't in the account list (see `liquid`).
+        if id.0 == crate::liquid::ACCOUNT_ID && u.config.liquid.account.is_some() {
+            if let Some(a) = &u.liquid {
+                sessions_core::Rail::set_name(a.as_ref(), &name)?;
+            }
+            u.config.liquid.account = Some(name);
+            return self.save_config(&u.config);
+        }
         let spec = u
             .config
             .accounts

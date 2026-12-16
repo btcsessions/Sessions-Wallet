@@ -44,6 +44,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aes-gcm-siv"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae0784134ba9375416d469ec31e7c5f9fa94405049cf08c5ce5b4698be673e0d"
+dependencies = [
+ "aead",
+ "aes",
+ "cipher",
+ "ctr",
+ "polyval",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -600,6 +615,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "unicode-normalization",
+ "zeroize",
 ]
 
 [[package]]
@@ -667,6 +683,7 @@ dependencies = [
  "base58ck",
  "base64 0.21.7",
  "bech32",
+ "bitcoin-consensus-encoding",
  "bitcoin-io",
  "bitcoin-units",
  "bitcoin_hashes 0.14.101",
@@ -790,6 +807,8 @@ checksum = "5304e53726dbe5f93141535e102ed97b5bf4714fbecefdda8f9fb98d7fdaff0e"
 dependencies = [
  "bitcoin-consensus-encoding",
  "bitcoin-internals 0.6.0",
+ "hex-conservative 1.3.0",
+ "serde",
 ]
 
 [[package]]
@@ -921,6 +940,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bmp-monochrome"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "829a082bd3761fde7476dc2ed85ca56c11628948460ece621e4f56fef5046567"
+
+[[package]]
 name = "boltz-client"
 version = "0.4.1"
 source = "git+https://github.com/SatoshiPortal/boltz-rust?rev=7542d2eeaf8c8198b448e6cd70a1f1f09471ef11#7542d2eeaf8c8198b448e6cd70a1f1f09471ef11"
@@ -930,7 +955,7 @@ dependencies = [
  "bip85_extended",
  "bitcoin",
  "boltz-client-macros",
- "elements",
+ "elements 0.26.2",
  "env_logger",
  "futures-util",
  "getrandom 0.2.17",
@@ -2273,6 +2298,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "elements"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "34e00f7ddcd826d2f4c9bd72d79a6b6991a0ac4286e7e2b2ff8eecd130549073"
+dependencies = [
+ "bech32",
+ "bitcoin",
+ "bitcoin-consensus-encoding",
+ "bitcoin-internals 0.6.0",
+ "bitcoin_hashes 1.2.0",
+ "hex-conservative 1.3.0",
+ "secp256k1-zkp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "elements-miniscript"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c18e931c81e6e7e58d63b6fea1c57f5534717f0e6721741c4fce72a6c547e19"
+dependencies = [
+ "bitcoin",
+ "elements 0.27.0",
+ "miniscript",
+ "serde",
+]
+
+[[package]]
 name = "elliptic-curve"
 version = "0.13.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2767,6 +2821,15 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "fxhash"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c31b6d751ae2c7f11320402d34e41349dd1016f8d5d45e48c4312bc8625af50c"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
@@ -4260,6 +4323,80 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
+name = "lwk_common"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3d3411a7f64969105a665a4b1b7013d21f1985566a535de5ad6be379b9be7ec"
+dependencies = [
+ "aes-gcm-siv",
+ "base64 0.22.1",
+ "elements 0.27.0",
+ "elements-miniscript",
+ "getrandom 0.2.17",
+ "qr_code",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lwk_registry"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8edca5ebc7154535f2ecbe0fb47df9db039bcaab9ffb39d0b6daf4c85b4b6fe"
+dependencies = [
+ "elements 0.27.0",
+ "idna",
+ "lwk_common",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "lwk_signer"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ad243830d16ac07e394673019e1931df21f55506f6fcccf1d305164b8c6357a"
+dependencies = [
+ "bip39",
+ "elements-miniscript",
+ "lwk_common",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "lwk_wollet"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75bd29b8c450f279757498d8e92482b431f1f1db17688c0565805bac6b20a71e"
+dependencies = [
+ "aes-gcm-siv",
+ "base64 0.22.1",
+ "bip39",
+ "elements 0.27.0",
+ "elements-miniscript",
+ "futures",
+ "fxhash",
+ "js-sys",
+ "log",
+ "lwk_common",
+ "lwk_registry",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "mac-notification-sys"
 version = "0.6.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5557,6 +5694,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "qr_code"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43d2564aae5faaf3acb512b35b8bcb9a298d9d8c72d181c598691d800ee78a00"
+dependencies = [
+ "bmp-monochrome",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5674,6 +5820,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "boltz-client",
+ "lwk_common",
+ "lwk_signer",
+ "lwk_wollet",
+ "parking_lot",
  "serde",
  "serde_json",
  "sessions-core",

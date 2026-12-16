@@ -6,6 +6,7 @@ import { useWallet } from "../state/store";
 
 /** The home-screen module that shows an account. */
 function moduleFor(a: AccountInfo): string | null {
+  if (a.rail === "liquid") return `liquid:${a.id}`;
   switch (a.custody.type) {
     case "hot":
       return a.rail === "spark" ? null : `savings:${a.id}`;

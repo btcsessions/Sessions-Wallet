@@ -267,6 +267,14 @@ function seedDemo() {
   if (typeof location !== "undefined" && /[?&]mintdown=1/.test(location.search)) {
     accounts.push({ ...accounts[0], id: "ecash", name: "Ecash", rail: "ecash", custody: { type: "mint", url: "https://mint.minibits.cash/Bitcoin" }, receives: ["bolt11"], pays: ["bolt11"] });
   }
+  // Preview (?liquid=1): a Liquid account with some L-BTC. ?liquid=swaps:
+  // no account, "Liquid swaps" on for Spending. ?liquid=empty: a new one.
+  if (liquidPreview() && liquidPreview() !== "swaps") {
+    accounts.push(mockLiquidAccount(liquidPreview() === "empty" ? 0 : 412_500));
+    mockLiquid.account = true;
+    if (!layout.modules.some((m) => m.id === "liquid:liquid")) layout = { ...layout, advanced: true, modules: [...layout.modules, { id: "liquid:liquid", size: "small" }] };
+  }
+  if (liquidPreview() === "swaps") mockLiquid.swaps = ["spending"];
   const t = now();
   // Preview (?silent=on|off|scan|error): a hot on-chain account, with
   // silent payments in that state.
@@ -292,6 +300,13 @@ function seedDemo() {
           p("s2", "savings", "incoming", 900_000, 0, "bitcoinAddress", t - 86_400, "From Kraken"),
           p("s3", "savings", "incoming", 14_500, 0, "silentPayment", t - 3 * 86_400, "Tip jar"),
           p("s4", "savings", "outgoing", 200_000, 310, "bitcoinAddress", t - 7 * 86_400, "To cold storage"),
+        ]
+      : []),
+    ...(liquidPreview() === "1"
+      ? [
+          p("l1", "liquid", "internal", 100_000, 26, "liquidAddress", t - 5_400, "Swapped to Spending"),
+          p("l2", "liquid", "incoming", 250_000, 0, "liquidAddress", t - 86_400, null),
+          p("l3", "liquid", "incoming", 262_500, 0, "liquidAddress", t - 4 * 86_400, "Swapped from Spending"),
         ]
       : []),
     p("a1", "spending", "outgoing", 4_800, 0, "bolt11", t - 3_600, "Coffee at Analog"),
@@ -347,6 +362,35 @@ const mockElectrumDefaults = [
   "ssl://electrum.acinq.co:50002",
 ];
 let mockNodes: NodeList = { saved: [], current: null };
+/** `?liquid=1|empty|swaps` in the address: preview a Liquid account, or the switch on Spending. */
+function liquidPreview(): "1" | "empty" | "swaps" | null {
+  const m = typeof location !== "undefined" ? /[?&]liquid=(1|empty|swaps)/.exec(location.search) : null;
+  return (m?.[1] as "1" | "empty" | "swaps" | undefined) ?? null;
+}
+const mockLiquid: { account: boolean; swaps: string[] } = { account: false, swaps: [] };
+function mockLiquidAccount(sats: number): AccountInfo {
+  return { id: "liquid", name: "Liquid", rail: "liquid", custody: { type: "hot" }, balance: { confirmed: sats, pendingIn: 0, pendingOut: 0 }, receives: ["liquidAddress"], pays: ["liquidAddress"] };
+}
+/** Indra's terms on 16 Dec 2026: 0.25% + 21 sats, 1,000 to 1,000,000 per swap. */
+function mockSwapEstimate(payMethod: Method, amountSat: number | null): import("./types").SwapEstimate {
+  const fixed = payMethod === "liquidAddress" ? 21 : 60;
+  const lock = (a: number) => a + Math.ceil(a * 0.0025) + fixed;
+  let deliver: number | null = null;
+  if (amountSat) {
+    if (payMethod === "liquidAddress") {
+      let a = Math.floor((amountSat - fixed) / 1.0025);
+      while (a > 0 && lock(a) > amountSat) a -= 1;
+      while (lock(a + 1) <= amountSat) a += 1;
+      deliver = a > 0 ? a : null;
+    } else {
+      const d = amountSat - Math.ceil(amountSat * 0.0025) - fixed;
+      deliver = d > 0 ? d : null;
+    }
+  }
+  const [minSat, maxSat] = payMethod === "liquidAddress" ? [lock(1_000), 1_000_000] : [1_000, 1_000_000];
+  return { provider: "Indra", minSat, maxSat, feePercent: 0.25, feeSat: amountSat && deliver ? amountSat - deliver : null, deliverSat: deliver };
+}
+
 /** `?silent=on|off|scan|error` in the address: preview silent payments in that state. */
 function silentPreview(): "on" | "off" | "scan" | "error" | null {
   const m = typeof location !== "undefined" ? /[?&]silent=(on|off|scan|error)/.exec(location.search) : null;
@@ -451,9 +495,13 @@ function planPayment(from: AccountInfo, req: PaymentRequest, amount: number): Pl
     if (m && from.pays.includes(m)) return { legs: [{ type: "toExternal", from: from.id, request: o }], amountSat: amount };
   }
   for (const o of sorted) {
-    if (o.type === "liquidAddress") {
-      const payMethod: Method | null = from.pays.includes("bolt11") ? "bolt11" : from.pays.includes("bitcoinAddress") ? "bitcoinAddress" : null;
-      if (payMethod) return { legs: [{ type: "viaSwap", from: from.id, provider: "boltz", payMethod, request: o }], amountSat: amount };
+    // A Liquid address, from an account with "Liquid swaps" on.
+    if (o.type === "liquidAddress" && from.pays.includes("bolt11") && mockLiquid.swaps.includes(from.id)) {
+      return { legs: [{ type: "viaSwap", from: from.id, provider: "Indra", payMethod: "bolt11", request: o }], amountSat: amount };
+    }
+    // A Lightning invoice, from the Liquid account.
+    if (o.type === "bolt11" && from.rail === "liquid") {
+      return { legs: [{ type: "viaSwap", from: from.id, provider: "Indra", payMethod: "liquidAddress", request: o }], amountSat: amount };
     }
   }
   return null;
@@ -482,16 +530,16 @@ function settle(first: Leg, rest: Leg[], paid: number, fee: number, amount: numb
   const from = find(first.from);
   from.balance.confirmed -= paid + fee;
   const last = rest.length ? rest[rest.length - 1] : first;
-  if (last.type === "toAccount") find(last.to).balance.confirmed += amount;
+  if (last.type === "toAccount" || last.type === "swapToAccount") find(last.to).balance.confirmed += amount;
   const pay = p(
     `x${Date.now()}`,
     from.id,
-    last.type === "toAccount" ? "internal" : "outgoing",
+    last.type === "toAccount" || last.type === "swapToAccount" ? "internal" : "outgoing",
     amount,
     fee,
-    first.type === "toAccount" ? first.method : first.type === "viaSwap" ? "liquidAddress" : (method(first.request) ?? "bolt11"),
+    first.type === "toAccount" ? first.method : first.type === "viaSwap" ? "liquidAddress" : first.type === "swapToAccount" ? first.payMethod : (method(first.request) ?? "bolt11"),
     now(),
-    last.type === "toAccount" ? `Transferred to ${find(last.to).name}` : null,
+    last.type === "toAccount" ? `Transferred to ${find(last.to).name}` : last.type === "swapToAccount" ? `Swapped to ${find(last.to).name}` : null,
     from.rail === "onchain" ? "pending" : "complete",
   );
   activity.unshift(pay);
@@ -1083,11 +1131,16 @@ export const mockApi: WalletApi = {
   },
   async receiveQuote(into, method, amountSat) {
     const a = accounts.find((x) => x.id === into);
+    // Liquid into an account with "Liquid swaps" on: the amount is what the sender pays.
+    if (a && method === "liquidAddress" && a.receives.includes("bolt11")) {
+      const e = mockSwapEstimate("liquidAddress", amountSat);
+      return { provider: e.provider, minSat: e.minSat, maxSat: e.maxSat, feePercent: e.feePercent, networkFeeSat: 21, totalFeeSat: e.feeSat, receiveSat: e.deliverSat };
+    }
     if (a?.rail !== "onchain" || method === "bitcoinAddress") return null;
     const pct = method === "bolt11" ? 0.5 : 0.25;
     const network = method === "bolt11" ? 530 : 1_090;
     const fee = amountSat ? Math.ceil((amountSat * pct) / 100) + network : null;
-    return { provider: "Boltz", minSat: 25_000, maxSat: 25_000_000, feePercent: pct, networkFeeSat: network, totalFeeSat: fee, receiveSat: amountSat && fee ? amountSat - fee : null };
+    return { provider: "Spending", minSat: 25_000, maxSat: 25_000_000, feePercent: pct, networkFeeSat: network, totalFeeSat: fee, receiveSat: amountSat && fee ? amountSat - fee : null };
   },
   async inspectDescriptor(descriptor) {
     const d = descriptor.trim();
@@ -1229,6 +1282,7 @@ export const mockApi: WalletApi = {
     mockBackupSoon();
     const whole = mockEcashGroups().find((g) => g.id === id)?.mints ?? [];
     accounts = accounts.filter((a) => a.id !== id && !whole.includes(a.id));
+    if (id === "liquid") mockLiquid.account = false;
     mockSetGroups(mockEcashGroups());
     layout = { ...layout, modules: layout.modules.filter((m) => !m.id.endsWith(`:${id}`)) };
   },
@@ -1263,6 +1317,10 @@ export const mockApi: WalletApi = {
     const b = find(to);
     const shared = RANK.find((m) => a.pays.includes(m) && b.receives.includes(m));
     if (shared) return { legs: [{ type: "toAccount", from, to, method: shared }], amountSat };
+    // A Liquid account and one that speaks Lightning: one swap.
+    if (a.rail === "liquid" && b.receives.includes("bolt11")) return { legs: [{ type: "swapToAccount", from, to, provider: "Indra", payMethod: "liquidAddress", method: "bolt11" }], amountSat };
+    if (b.rail === "liquid" && a.pays.includes("bolt11")) return { legs: [{ type: "swapToAccount", from, to, provider: "Indra", payMethod: "bolt11", method: "liquidAddress" }], amountSat };
+    if (a.rail === "liquid" || b.rail === "liquid") throw "No route between these accounts";
     const hub = accounts.find((h) => h.id !== from && h.id !== to && h.rail === "spark");
     if (hub) {
       const m1 = RANK.find((m) => a.pays.includes(m) && hub.receives.includes(m));
@@ -1278,10 +1336,11 @@ export const mockApi: WalletApi = {
     const leg = plan.legs[0];
     const onchain = (leg.type === "toAccount" && leg.method === "bitcoinAddress") || (leg.type === "toExternal" && leg.request.type === "bitcoinAddress") || (leg.type === "viaSwap" && leg.payMethod === "bitcoinAddress");
     const rate = typeof fee === "number" ? fee : fee === "fast" ? 6 : fee === "slow" ? 2 : 4;
-    const swapFee = leg.type === "viaSwap" ? Math.ceil(plan.amountSat * 0.001) + 120 : 0;
+    const swapFee = leg.type === "viaSwap" || leg.type === "swapToAccount" ? Math.ceil(plan.amountSat * 0.0025) + (leg.payMethod === "liquidAddress" ? 21 : 60) : 0;
+    if (swapFee && (plan.amountSat < 1_000 || plan.amountSat > 1_000_000)) throw `Indra error: A swap allows ${plan.amountSat < 1_000 ? "at least 1,000" : "at most 1,000,000"} sats; this one is ${plan.amountSat.toLocaleString()} sats`;
     const isPrivate = onchain && style === "private" && first.rail === "onchain";
     if (isPrivate && first.custody.type === "hardware") throw "Private send needs coins at two or more different addresses. Use Efficient for this one";
-    const feeSat = onchain ? rate * (isPrivate ? 340 : 141) : 3;
+    const feeSat = onchain ? rate * (isPrivate ? 340 : 141) : first.rail === "liquid" ? 26 : 3;
     // An ecash wallet pays from all its mints: one alone, or several sharing it.
     const mints = first.rail === "ecash" ? (mockEcashGroups().find((g) => g.id === first.id)?.mints ?? []).filter(mockEcashInUse).map(find) : [];
     const have = mints.length ? mints.reduce((n, a) => n + a.balance.confirmed, 0) : first.balance.confirmed + first.balance.pendingIn;
@@ -1346,14 +1405,15 @@ export const mockApi: WalletApi = {
     };
     const req = examples[method];
     lastReceive = { account: into, method, amountSat };
-    const swapped = a.rail === "onchain" && (method === "bolt11" || method === "liquidAddress");
-    if (!req || (!a.receives.includes(method) && method !== "liquidAddress" && !swapped)) throw `This account can't receive via ${method}`;
+    const swapped = a.rail === "onchain" && method === "bolt11";
+    const liquidIn = method === "liquidAddress" && a.receives.includes("bolt11") && mockLiquid.swaps.includes(a.id);
+    if (!req || (!a.receives.includes(method) && !liquidIn && !swapped)) throw `This account can't receive via ${method}`;
     return {
       method,
-      request: amountSat && method === "bitcoinAddress" ? `bitcoin:${req.toUpperCase()}?amount=${amountSat / 1e8}` : req,
+      request: amountSat && method === "bitcoinAddress" ? `bitcoin:${req.toUpperCase()}?amount=${amountSat / 1e8}` : amountSat && method === "liquidAddress" ? `liquidnetwork:${req}?amount=${amountSat / 1e8}&assetid=6f0279e9ed041c3d710a9f57d0c02928416460c4b722ae3457a11eec381c526d` : req,
       amountSat,
-      feeSat: swapped && amountSat ? Math.ceil(amountSat * 0.005) + 530 : method === "liquidAddress" ? 120 : null,
-      expiresAt: method === "bolt11" || method === "liquidAddress" ? now() + 3600 : null,
+      feeSat: swapped && amountSat ? Math.ceil(amountSat * 0.005) + 530 : liquidIn ? mockSwapEstimate("liquidAddress", amountSat).feeSat : null,
+      expiresAt: method === "bolt11" || liquidIn ? now() + 3600 : null,
       // Preview with ?mintdown=1: the main mint is down, a fallback takes it.
       via: (() => {
         if (a.rail !== "ecash" || typeof location === "undefined" || !/[?&]mintdown=1/.test(location.search)) return null;
@@ -1833,6 +1893,35 @@ export const mockApi: WalletApi = {
   },
   async posSettings() {
     return structuredClone(mockPos);
+  },
+  async liquidView() {
+    const canSwitch = accounts.filter((a) => a.rail !== "liquid" && a.pays.includes("bolt11")).map((a) => a.id);
+    return { account: mockLiquid.account ? "liquid" : null, swaps: mockLiquid.swaps.filter((id) => canSwitch.includes(id)), canSwitch, provider: "Indra" };
+  },
+  async liquidAdd(name) {
+    await sleep(400);
+    if (mockLiquid.account) throw "The Liquid account is already added";
+    mockBackupSoon();
+    accounts.push({ ...mockLiquidAccount(0), name: name?.trim() || "Liquid" });
+    mockLiquid.account = true;
+    if (!layout.modules.some((m) => m.id === "liquid:liquid")) layout = { ...layout, modules: [...layout.modules, { id: "liquid:liquid", size: "small" }] };
+    return "liquid";
+  },
+  async liquidSetSwaps(account, on) {
+    await sleep(150);
+    mockBackupSoon();
+    mockLiquid.swaps = mockLiquid.swaps.filter((id) => id !== account);
+    if (on) mockLiquid.swaps.push(account);
+  },
+  async liquidSwapEstimate(from, to, amountSat) {
+    await sleep(120);
+    const [a, b] = [find(from), find(to)];
+    if (a.rail === "liquid" && b.receives.includes("bolt11")) return mockSwapEstimate("liquidAddress", amountSat);
+    if (b.rail === "liquid" && a.pays.includes("bolt11")) return mockSwapEstimate("bolt11", amountSat);
+    return null;
+  },
+  async liquidRefresh() {
+    await sleep(600);
   },
   async silentView() {
     return mockSilentView();

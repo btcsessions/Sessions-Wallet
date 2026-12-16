@@ -10,10 +10,19 @@ import { onchainAccountLeg } from "./PaySheet";
 import { activeAccounts } from "../modules/AccountModule";
 import { RoutePreview } from "./RoutePreview";
 import { SignStep } from "./SignStep";
+import { SwapSheet } from "./LiquidSheets";
 
-export function MoveSheet({ from: initialFrom, to: initialTo, amount: initialAmount }: { from?: string; to?: string; amount?: number }) {
+/** Transfer, or (when a Liquid account is one of the two) Swap. */
+export function MoveSheet(props: { from?: string; to?: string; amount?: number }) {
+  const liquid = useWallet((s) => s.accounts.find((a) => a.rail === "liquid")?.id);
+  if (liquid && (props.from === liquid || props.to === liquid)) return <SwapSheet from={props.from} to={props.to} />;
+  return <TransferSheet {...props} />;
+}
+
+function TransferSheet({ from: initialFrom, to: initialTo, amount: initialAmount }: { from?: string; to?: string; amount?: number }) {
   const { accounts: everyAccount, layout, refresh, notify, close } = useWallet();
-  const accounts = activeAccounts(everyAccount, layout);
+  // A Liquid account moves by swapping (its own sheet), not by transfer.
+  const accounts = activeAccounts(everyAccount, layout).filter((a) => a.rail !== "liquid");
   const [paused, setPaused] = useState<Execution | null>(null);
   const sources = accounts.filter((a) => a.pays.length > 0);
   const [from, setFrom] = useState(initialFrom ?? sources.find((a) => held(a) > 0)?.id ?? sources[0]?.id);

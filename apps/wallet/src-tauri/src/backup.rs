@@ -506,6 +506,8 @@ pub async fn gather(state: &AppState) -> Result<Value> {
         o.remove("pos");
         // ... and so does the silent payments setting (see `SILENT`).
         o.remove("silent");
+        // ... and Liquid (see `LIQUID`).
+        o.remove("liquid");
         // When this device last tested the backup: local, and testing must
         // not count as a change to back up.
         if let Some(b) = o.get_mut("backup").and_then(Value::as_object_mut) {
@@ -898,6 +900,13 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
     {
         restored.layout = layout;
     }
+    // Liquid; a snapshot without it leaves ours. After the layout, because
+    // an old home screen's "swap through" tile hands over to the switch.
+    let liquid = snap
+        .data
+        .pointer(&format!("/layouts/{LIQUID}"))
+        .and_then(|p| serde_json::from_value(p.clone()).ok());
+    crate::liquid::from_backup(&mut restored, liquid, &u.config.liquid);
 
     let ids: BTreeSet<String> = restored.accounts.iter().map(|a| a.id().0.clone()).collect();
     let mut labels = 0u32;
@@ -980,6 +989,9 @@ const NODES: &str = "nodes";
 const POS: &str = "pos";
 /// Where the silent payments setting sits among `layouts` (not a kind of device).
 const SILENT: &str = "silent";
+/// Where the Liquid account and the "Liquid swaps" switches sit among
+/// `layouts` (not a kind of device).
+const LIQUID: &str = "liquid";
 /// How often to look for the other devices' changes, once linked.
 const PULL_LINKED: Duration = Duration::from_secs(2 * 60);
 /// … and when this is the only device (picks up a new link).
@@ -1084,6 +1096,11 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     // each account started at.
     if config.silent != crate::silent::SilentSettings::default() || layouts.contains_key(SILENT) {
         layouts.insert(SILENT.into(), serde_json::to_value(&config.silent).unwrap_or(Value::Null));
+    }
+    // Liquid, for the same reason: once the account has been added or a
+    // switch turned on anywhere, it always travels (removed, it says so).
+    if config.liquid != crate::liquid::LiquidSettings::default() || layouts.contains_key(LIQUID) {
+        layouts.insert(LIQUID.into(), serde_json::to_value(&config.liquid).unwrap_or(Value::Null));
     }
     let mut devices = from_base("devices");
     let today = now_secs() / 86_400 * 86_400;
@@ -1851,6 +1868,129 @@ mod tests {
         let sb = status_of(&b, &id).await;
         assert!(!sb.on && sb.phase == "off");
         assert_eq!(sb.start_height, 927_400);
+    }
+
+    /// The Liquid account and the "Liquid swaps" switches travel among
+    /// `layouts`, never through `config`: a version that doesn't know them
+    /// reads the backup exactly as before and passes them along.
+    #[tokio::test]
+    async fn liquid_travels_between_linked_devices_and_stays_out_of_the_account_list() {
+        use sessions_core::RailKind;
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let liquid_of = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().config.liquid.clone();
+        let tiles_of = |s: &AppState| -> Vec<String> {
+            s.inner.try_lock().unwrap().as_ref().unwrap().config.layout.modules.iter().map(|m| m.id.clone()).collect()
+        };
+        async fn accounts(s: &AppState) -> Vec<sessions_core::AccountInfo> {
+            let w = s.inner.lock().await.as_ref().unwrap().wallet.clone();
+            w.accounts().await.unwrap()
+        }
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        // Never used: nothing extra in the backup, and no Liquid account.
+        let fresh = gather(&a).await.unwrap();
+        assert!(fresh["layouts"].get("liquid").is_none() && fresh["config"].get("liquid").is_none());
+        assert!(accounts(&a).await.iter().all(|x| x.rail != RailKind::Liquid));
+
+        // Added on the phone.
+        let id = a.liquid_add("").await.unwrap();
+        assert_eq!(id.0, "liquid");
+        assert!(a.liquid_add("Again").await.is_err());
+        let info = accounts(&a).await.into_iter().find(|x| x.id == id).unwrap();
+        assert_eq!((info.rail, info.name.as_str(), info.balance.total()), (RailKind::Liquid, "Liquid", 0));
+        assert!(tiles_of(&a).contains(&"liquid:liquid".to_string()));
+        let from_a = gather(&a).await.unwrap();
+        assert_eq!(from_a["layouts"]["liquid"], serde_json::json!({ "account": "Liquid" }));
+        // Nothing of it where an older version looks for accounts.
+        assert!(from_a["config"].get("liquid").is_none());
+        let kinds: Vec<&str> = from_a["config"]["accounts"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["spending"]);
+        // What 0.1.94 reads from this backup is a config it knows in full.
+        #[derive(serde::Deserialize)]
+        #[serde(tag = "kind", rename_all = "camelCase")]
+        #[allow(dead_code)]
+        enum OldKinds { Savings {}, Spending {}, Multisig {}, Hardware {}, WatchOnly {}, Ecash {} }
+        serde_json::from_value::<Vec<OldKinds>>(from_a["config"]["accounts"].clone()).unwrap();
+
+        // The second phone restores it: the same account, from the same phrase.
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true)
+            .await
+            .unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        assert_eq!(liquid_of(&b), liquid_of(&a));
+        assert!(accounts(&b).await.iter().any(|x| x.rail == RailKind::Liquid));
+        assert!(tiles_of(&b).contains(&"liquid:liquid".to_string()));
+        let address = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().liquid.as_ref().unwrap().first_address().unwrap();
+        assert_eq!(address(&a), address(&b));
+        // It survives a lock and unlock.
+        b.lock().await;
+        b.unlock_with(Seed::from_phrase(ABANDON).unwrap()).await.unwrap();
+        assert!(accounts(&b).await.iter().any(|x| x.rail == RailKind::Liquid));
+
+        // An older version's snapshot has no `layouts.liquid`: ours stays.
+        let mut old = from_a.clone();
+        old["layouts"].as_object_mut().unwrap().remove("liquid");
+        apply(&b, &snap_of(old, 2)).await.unwrap();
+        assert_eq!(liquid_of(&b).account.as_deref(), Some("Liquid"));
+        assert!(accounts(&b).await.iter().any(|x| x.rail == RailKind::Liquid));
+
+        // Renamed on one, the other follows.
+        a.rename_account(&id, "L-BTC").await.unwrap();
+        apply(&b, &snap_of(gather(&a).await.unwrap(), 3)).await.unwrap();
+        assert_eq!(accounts(&b).await.into_iter().find(|x| x.id == id).unwrap().name, "L-BTC");
+
+        // Removed on one (it's empty), gone on the other, tile and all.
+        a.backup.set_base(&from_a);
+        a.liquid_remove().await.unwrap();
+        let gone = gather(&a).await.unwrap();
+        assert_eq!(gone["layouts"]["liquid"], serde_json::json!({}));
+        apply(&b, &snap_of(gone, 4)).await.unwrap();
+        assert!(accounts(&b).await.iter().all(|x| x.rail != RailKind::Liquid));
+        assert!(!tiles_of(&b).contains(&"liquid:liquid".to_string()));
+    }
+
+    /// Installing over 0.1.94 with the old "swap through" Liquid tile on the
+    /// home screen: the tile goes and Spending's "Liquid swaps" switch comes
+    /// on, here and on a linked device whose layout still arrives with it.
+    #[tokio::test]
+    async fn the_old_liquid_tile_hands_over_to_the_switch() {
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let liquid_of = |s: &AppState| s.inner.try_lock().unwrap().as_ref().unwrap().config.liquid.clone();
+        let tiles_of = |s: &AppState| -> Vec<String> {
+            s.inner.try_lock().unwrap().as_ref().unwrap().config.layout.modules.iter().map(|m| m.id.clone()).collect()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        // A wallet without the tile: nothing changes, the switch stays off.
+        assert!(liquid_of(&a).swaps.is_empty());
+        let before = tiles_of(&a);
+
+        // 0.1.94 left this on disk: the old tile between the others.
+        a.lock().await;
+        let path = dir.path().join("config.json");
+        let mut on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        on_disk.as_object_mut().unwrap().remove("liquid");
+        on_disk["layout"]["modules"].as_array_mut().unwrap().insert(1, serde_json::json!({ "id": "liquid", "size": "small", "config": null }));
+        std::fs::write(&path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
+        a.unlock_with(Seed::from_phrase(ABANDON).unwrap()).await.unwrap();
+        assert_eq!(tiles_of(&a), before);
+        assert_eq!(liquid_of(&a).swaps, vec![sessions_core::AccountId::from("spending")]);
+        // The running wallet has the switch on too.
+        let w = a.inner.lock().await.as_ref().unwrap().wallet.clone();
+        assert_eq!(w.liquid_swaps().await, vec![sessions_core::AccountId::from("spending")]);
+
+        // A linked phone still on 0.1.94 uploads its layout with the tile:
+        // taken in here, the tile is dropped again and the switch stays on.
+        let mut theirs = gather(&a).await.unwrap();
+        theirs["layouts"][DEVICE_KIND]["modules"].as_array_mut().unwrap().push(serde_json::json!({ "id": "liquid", "size": "small", "config": null }));
+        apply(&a, &snap_of(theirs, 1)).await.unwrap();
+        assert_eq!(tiles_of(&a), before);
+        assert_eq!(liquid_of(&a).swaps, vec![sessions_core::AccountId::from("spending")]);
     }
 
     /// The point of sale's settings travel among `layouts`, item by item,

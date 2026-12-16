@@ -26,6 +26,7 @@ import { confirmDialog } from "../components/Confirm";
 import { pinPrompt } from "../components/PinPrompt";
 import { withCardFor } from "../modules/adopt";
 import { useHomeCard } from "./AccountsSheet";
+import { useLiquid } from "../state/liquid";
 
 /** What the options panel is showing. Views opened straight from the screen (not through the menu) have no way back to the menu. */
 type View = "menu" | "details" | "keys" | "quote" | "accounts" | "discover" | "address" | "mints" | "mint" | "add-mint";
@@ -88,6 +89,20 @@ function AccountView({ a }: { a: AccountInfo }) {
   const switchable = siblings.length > 1 || (advanced && !!a.group);
   const accountNo = (a.accountIndex ?? Math.max(0, siblings.indexOf(a))) + 1;
   const spark = a.rail === "spark";
+  const isLiquid = a.rail === "liquid";
+  // "Liquid swaps": a switch on accounts that pay over Lightning.
+  const liquidView = useLiquid((s) => s.view);
+  const loadLiquid = useLiquid((s) => s.load);
+  useEffect(() => {
+    void loadLiquid();
+  }, [loadLiquid, id]);
+  const liquidSwaps = !!liquidView?.swaps.includes(id);
+  const canLiquidSwap = !privateOpen && !!liquidView?.canSwitch.includes(id) && (advanced || liquidSwaps);
+  const setLiquidSwaps = (on: boolean) =>
+    run(async () => {
+      await useLiquid.getState().setSwaps(id, on);
+      notify("ok", on ? `${a.name} can now pay and be paid at Liquid addresses` : `Liquid swaps are off for ${a.name}`);
+    });
 
   useEffect(() => {
     if (!spark) return;
@@ -302,6 +317,35 @@ function AccountView({ a }: { a: AccountInfo }) {
         {!privateOpen && home && <OptionSwitch icon="home" tone="electro" label="Show on home screen" checked={home.shown} onChange={() => void home.toggle()} />}
         <OptionRow icon="key" label="Wallet details" onClick={() => show("details")} />
       </OptionGroup>
+      {canLiquidSwap && (
+        <>
+          <p className="option-heading">Liquid</p>
+          <OptionGroup>
+            <OptionSwitch icon="drop" tone="electro" label="Liquid swaps" sub="Pay and get paid at Liquid addresses" checked={liquidSwaps} disabled={busy} onChange={(on) => void setLiquidSwaps(on)} />
+            <OptionRow icon="swap" label="Swap service" value={liquidView?.provider ?? "Indra"} onClick={() => go({ name: "about-liquid" })} />
+          </OptionGroup>
+          <p className="option-note">This account never holds L-BTC. Each Liquid payment is swapped to or from Lightning as it happens: 1,000 to 1,000,000 sats, 0.25% plus a few sats.</p>
+        </>
+      )}
+      {isLiquid && (
+        <OptionGroup>
+          <OptionRow
+            icon="refresh"
+            tone="electro"
+            label="Check the Liquid chain now"
+            chevron={false}
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await (await api()).liquidRefresh();
+                await refresh();
+                notify("ok", "Up to date");
+              })
+            }
+          />
+          <OptionRow icon="info" tone="violet" label="About Liquid" sub="Who holds the bitcoin behind L-BTC" onClick={() => go({ name: "about-liquid" })} />
+        </OptionGroup>
+      )}
       {grp && <GroupLeaveOption account={id} go={go} />}
       {removable && !grp && (
         <OptionGroup>
@@ -376,9 +420,9 @@ function AccountView({ a }: { a: AccountInfo }) {
           Receive
         </button>
         {a.pays.length > 0 && accounts.length > 1 && (
-          <button className="btn" onClick={() => open({ name: "move", from: a.id })}>
+          <button className="btn" onClick={() => open(isLiquid ? { name: "swap", from: a.id } : { name: "move", from: a.id })}>
             <Icon name="swap" size={20} />
-            Transfer
+            {isLiquid ? "Swap" : "Transfer"}
           </button>
         )}
       </div>
@@ -395,8 +439,8 @@ function AccountView({ a }: { a: AccountInfo }) {
           <div className="acct-alert-line">
             <span className="spinner small" aria-hidden />
             <span className="grow">
-              Loading this wallet's history
-              {(a.scanStatus || a.scanError) && <small className="muted">{a.scanStatus ?? a.scanError}</small>}
+              {isLiquid && a.scanError ? "Couldn't read the Liquid chain yet" : "Loading this wallet's history"}
+              {(a.scanStatus || a.scanError) && <small className="muted">{isLiquid ? (a.scanError ?? a.scanStatus) : (a.scanStatus ?? a.scanError)}</small>}
             </span>
           </div>
         </div>
@@ -406,6 +450,18 @@ function AccountView({ a }: { a: AccountInfo }) {
       {a.rail === "ecash" && <EcashContactNotice account={id} />}
       {a.custody.type === "multisig" && (grp ? <GroupNeeds account={id} /> : <VaultProposals account={id} />)}
       {spark && <LightningAddressRow address={lnAddress} onClaim={() => setPanel({ view: "address", viaMenu: false })} />}
+
+      {isLiquid && (
+        <div className="group" style={{ marginTop: 14 }}>
+          <button className="cell" onClick={() => open({ name: "about-liquid" })}>
+            <span className="grow">
+              About Liquid
+              <div className="row-sub">Who holds the bitcoin behind L-BTC</div>
+            </span>
+            <Icon name="chevron" size={16} />
+          </button>
+        </div>
+      )}
 
       <p className="group-label acct-activity-label">Activity</p>
       {items.length ? (

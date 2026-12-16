@@ -9,7 +9,7 @@ function mints(n: number | undefined) {
 
 /**
  * The kind of wallet, as a small coloured badge: Lightning, On-chain,
- * Hardware, Multisig, Group, Watch-only or Ecash. One look for every
+ * Liquid, Hardware, Multisig, Group, Watch-only or Ecash. One look for every
  * wallet tile (the hardware badge came first; the others follow it).
  * `compact` drops the detail after the dot, for small tiles. `group`: the
  * vault is shared with other people (a group vault).
@@ -21,7 +21,9 @@ export function KindBadge({ account, compact, group, mintCount }: { account: Acc
     c.type === "hot"
       ? account.rail === "spark"
         ? (["bolt", "Lightning", null, "var(--rail-spark)"] as const)
-        : (["key", "On-chain", null, "var(--rail-onchain)"] as const)
+        : account.rail === "liquid"
+          ? (["drop", "Liquid", null, "var(--rail-liquid)"] as const)
+          : (["key", "On-chain", null, "var(--rail-onchain)"] as const)
       : c.type === "multisig"
         ? group
           ? (["groupVault", "Group", `${c.total} people`, "var(--green)"] as const)

@@ -73,6 +73,7 @@ export function held(a: AccountInfo): number {
 export function accountColor(a: AccountInfo): string {
   if (a.rail === "spark") return "var(--rail-spark)";
   if (a.rail === "ecash") return "var(--rail-ecash)";
+  if (a.rail === "liquid") return "var(--rail-liquid)";
   if (a.custody.type === "multisig") return "var(--rail-vault)";
   if (a.custody.type === "hardware") return "var(--rail-hardware)";
   if (a.custody.type === "watchOnly") return "var(--rail-watch)";
@@ -93,7 +94,7 @@ export function mintCountOf(id: string): number {
 export function accountKind(a: AccountInfo): string {
   switch (a.custody.type) {
     case "hot":
-      return a.rail === "spark" ? "Lightning & Spark" : "On-chain";
+      return a.rail === "spark" ? "Lightning & Spark" : a.rail === "liquid" ? "Liquid" : "On-chain";
     case "hardware":
       return a.custody.device;
     case "multisig":

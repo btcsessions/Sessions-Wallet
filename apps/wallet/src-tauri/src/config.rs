@@ -364,6 +364,11 @@ pub struct Config {
     /// `config` (see `backup::SILENT`).
     #[serde(default)]
     pub silent: crate::silent::SilentSettings,
+    /// The Liquid account and the "Liquid swaps" switches (see `liquid`).
+    /// Shared by linked devices through the backup's `layouts`, not its
+    /// `config` (see `backup::LIQUID`).
+    #[serde(default)]
+    pub liquid: crate::liquid::LiquidSettings,
 }
 
 /// A node saved under a name.
@@ -477,6 +482,7 @@ impl Config {
             shared_node: None,
             pos: Default::default(),
             silent: Default::default(),
+            liquid: Default::default(),
         }
     }
 
@@ -578,6 +584,8 @@ impl Config {
             }
         }
         self.tidy_nodes();
+        // The old "swap through" Liquid tile hands over to the switch.
+        crate::liquid::migrate(&mut self);
         self
     }
 

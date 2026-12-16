@@ -6,7 +6,6 @@ import { AccountModule } from "./AccountModule";
 import { BalanceModule } from "./BalanceModule";
 import { ContactsModule } from "./ContactsModule";
 import { FeesModule } from "./FeesModule";
-import { LiquidModule } from "./LiquidModule";
 import { MoveModule } from "./MoveModule";
 import { PayReceiveModule } from "./PayReceiveModule";
 import { PriceModule } from "./PriceModule";
@@ -16,7 +15,7 @@ export interface ModuleProps {
   module: InstalledModule;
 }
 
-export type SetupFlow = "multisig" | "hardware" | "watchOnly" | "ecash" | "savings";
+export type SetupFlow = "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid";
 
 export interface ModuleDef {
   type: string;
@@ -142,6 +141,21 @@ const defs: ModuleDef[] = [
     advanced: true,
   },
   {
+    // Until 0.1.94 this type was a "swap through" tile in the Transfer
+    // section; that tile is taken off home screens when the wallet updates
+    // (its job is now the "Liquid swaps" switch on an account).
+    type: "liquid",
+    name: "Liquid",
+    blurb: "Hold L-BTC, swap in and out.",
+    icon: "drop",
+    tint: "#32ADE6",
+    section: "accounts",
+    sizes: ["small", "medium"],
+    component: AccountModule,
+    setup: "liquid",
+    advanced: true,
+  },
+  {
     type: "move",
     name: "Transfer",
     blurb: "Shift sats between any two of your accounts in one step.",
@@ -160,17 +174,6 @@ const defs: ModuleDef[] = [
     section: "move",
     sizes: ["medium", "small"],
     component: ContactsModule,
-  },
-  {
-    type: "liquid",
-    name: "Liquid",
-    blurb: "Send to or receive from a Liquid address. Swapped automatically, no L-BTC to manage.",
-    icon: "drop",
-    tint: "#32ADE6",
-    section: "move",
-    sizes: ["small", "medium"],
-    component: LiquidModule,
-    advanced: true,
   },
   {
     type: "pos",

@@ -1,6 +1,6 @@
 // Mirrors crates/sessions-core/src/types.rs (serde camelCase).
 
-export type RailKind = "onchain" | "spark" | "ecash";
+export type RailKind = "onchain" | "spark" | "ecash" | "liquid";
 
 export type Method =
   | "bitcoinAddress"
@@ -75,7 +75,34 @@ export interface Parsed {
 export type Leg =
   | { type: "toAccount"; from: string; to: string; method: Method }
   | { type: "toExternal"; from: string; request: PaymentRequest }
-  | { type: "viaSwap"; from: string; provider: string; payMethod: Method; request: PaymentRequest };
+  | { type: "viaSwap"; from: string; provider: string; payMethod: Method; request: PaymentRequest }
+  /** Between two of our own accounts, through a swap (Liquid and Lightning). */
+  | { type: "swapToAccount"; from: string; to: string; provider: string; payMethod: Method; method: Method };
+
+/** What a swap between two accounts costs, before anything is made. */
+export interface SwapEstimate {
+  /** Who does the swap, e.g. "Indra". */
+  provider: string;
+  /** The least and most the paying account can hand over in one swap. */
+  minSat: number;
+  maxSat: number;
+  feePercent: number;
+  /** For the amount given: the swap's fee, and what arrives. */
+  feeSat: number | null;
+  deliverSat: number | null;
+}
+
+/** Liquid in this wallet: the account, and which accounts have "Liquid swaps" on. */
+export interface LiquidView {
+  /** The Liquid account's id, when it has been added. */
+  account: string | null;
+  /** Accounts with "Liquid swaps" on. */
+  swaps: string[];
+  /** Accounts the switch can be shown for (they pay over Lightning). */
+  canSwitch: string[];
+  /** Who does the swaps. */
+  provider: string;
+}
 
 export interface Plan {
   legs: Leg[];
@@ -457,7 +484,7 @@ export interface DetailRow {
 
 /** What it costs to receive into an account through a swap. */
 export interface ReceiveQuote {
-  /** Who does the swap, e.g. "Boltz". */
+  /** Who does the swap, e.g. "Indra". */
   provider: string;
   minSat: number;
   maxSat: number;

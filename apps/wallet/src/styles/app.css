@@ -28,6 +28,7 @@
   --rail-onchain: #5856d6;
   --rail-vault: #30b0c7;
   --rail-ecash: #34c759;
+  --rail-liquid: #32ade6;
   --rail-hardware: #a2845e;
   --rail-watch: #8e8e93;
 
@@ -76,6 +77,7 @@
   --rail-onchain: #5e5ce6;
   --rail-vault: #40c8e0;
   --rail-ecash: #30d158;
+  --rail-liquid: #64d2ff;
   --rail-hardware: #ac8e68;
 }
 
@@ -1621,6 +1623,7 @@ button {
   /* Spending is orange (the wallet you use every day); hardware is electro. */
   --rail-spark: #c46f0a;
   --rail-ecash: #1c6f95;
+  --rail-liquid: #0e8f8a;
   --rail-onchain: #f7931a;
   --rail-hardware: #3fa8d4;
   --rail-vault: #7a4405;
@@ -1669,6 +1672,7 @@ button {
 
   --rail-spark: #ffb35c;
   --rail-ecash: #3fa8d4;
+  --rail-liquid: #4fd1c5;
   --rail-onchain: #f7931a;
   --rail-hardware: #7ed3f2;
   --rail-vault: #c46f0a;
@@ -9484,4 +9488,203 @@ input.pos-field {
 
 .toggle-button:disabled {
   opacity: 0.45;
+}
+
+
+/* ───────── Liquid: swap sheet and "About Liquid", 0.1.95 ───────── */
+
+.swap-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--tile, var(--bg-2));
+  border: var(--tile-border, 1px solid var(--separator));
+  position: relative;
+}
+
+.swap-card .grow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.swap-card b {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swap-card small {
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.swap-side {
+  flex: none;
+  width: 38px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--label-2);
+}
+
+.swap-glyph {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.swap-flip {
+  display: flex;
+  justify-content: center;
+  margin: -8px 0;
+  position: relative;
+  z-index: 1;
+}
+
+.swap-flip button {
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  border: 0;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--separator);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.swap-flip button:disabled {
+  color: var(--label-3);
+  cursor: default;
+}
+
+.swap-flip svg {
+  transform: rotate(90deg);
+}
+
+/* The whole card's right edge is the chooser: a native select under a chevron. */
+.swap-choose {
+  flex: none;
+  position: relative;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -12px -14px -12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--label-2);
+}
+
+.swap-choose select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.swap-card + .amount-entry,
+.swap-card ~ .amount-entry {
+  margin-top: 14px;
+}
+
+.swap-steps {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  border-radius: 12px;
+  background: var(--tile, var(--bg-2));
+  border: var(--tile-border, 1px solid var(--separator));
+  overflow: hidden;
+}
+
+.swap-steps li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+}
+
+.swap-steps li + li {
+  border-top: 1px solid var(--separator);
+}
+
+.swap-steps .grow {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-weight: 700;
+}
+
+.swap-steps small {
+  color: var(--label-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.swap-step-no {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 13px;
+  background: var(--fill, var(--separator));
+  color: var(--label);
+  font-size: 13px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.swap-steps li.done .swap-step-no {
+  background: var(--green);
+  color: #fff;
+}
+
+.swap-steps li.now .swap-step-no {
+  background: var(--accent);
+  color: var(--accent-contrast, #fff);
+}
+
+.swap-foot {
+  margin: 12px 4px 0;
+  color: var(--label-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.cell .value.good {
+  color: var(--green);
+}
+
+.about-text {
+  font-size: 15px;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.option-heading {
+  margin: 18px 16px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--label-2);
 }

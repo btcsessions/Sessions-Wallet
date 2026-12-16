@@ -16,8 +16,13 @@ export function RoutePreview({ plan }: { plan: Plan }) {
       const to = acct(leg.to);
       stops.push({ label: to?.name ?? leg.to, via: `via ${METHOD_LABEL[leg.method]}`, color: to ? accountColor(to) : "var(--label-3)", icon: "down" });
     } else if (leg.type === "viaSwap") {
-      stops.push({ label: "Boltz swap", via: `${METHOD_LABEL[leg.payMethod]} in, Liquid out`, color: "#32ADE6", icon: "drop" });
-      stops.push({ label: "Recipient", via: "on Liquid", color: "var(--label-3)", icon: "down" });
+      const out = leg.request.type === "unified" ? "Bitcoin" : METHOD_LABEL[leg.request.type];
+      stops.push({ label: `Swap by ${leg.provider}`, via: `${METHOD_LABEL[leg.payMethod]} in, ${out} out`, color: "var(--rail-liquid)", icon: "drop" });
+      stops.push({ label: "Recipient", via: `via ${out}`, color: "var(--label-3)", icon: "down" });
+    } else if (leg.type === "swapToAccount") {
+      const to = acct(leg.to);
+      stops.push({ label: `Swap by ${leg.provider}`, via: `${METHOD_LABEL[leg.payMethod]} in, ${METHOD_LABEL[leg.method]} out`, color: "var(--rail-liquid)", icon: "drop" });
+      stops.push({ label: to?.name ?? leg.to, via: `via ${METHOD_LABEL[leg.method]}`, color: to ? accountColor(to) : "var(--label-3)", icon: "down" });
     } else {
       const m = leg.request.type === "unified" ? "Bitcoin" : METHOD_LABEL[leg.request.type];
       stops.push({ label: "Recipient", via: `via ${m}`, color: "var(--label-3)", icon: "down" });

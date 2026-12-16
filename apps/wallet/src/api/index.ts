@@ -10,6 +10,8 @@ import type {
   NodeList,
   PosSettings,
   SilentView,
+  LiquidView,
+  SwapEstimate,
   ChainStatus,
   SyncDirection,
   AccountInfo,
@@ -412,6 +414,16 @@ export interface WalletApi {
   posSettings(): Promise<PosSettings>;
   /** Save them (checked: names, prices, accounts). Returns them tidied. */
   savePosSettings(settings: PosSettings): Promise<PosSettings>;
+  /** Liquid: the account and the "Liquid swaps" switches. */
+  liquidView(): Promise<LiquidView>;
+  /** Add the Liquid account (one per wallet). Returns its id. */
+  liquidAdd(name?: string): Promise<string>;
+  /** Switch "Liquid swaps" on or off for an account that pays over Lightning. */
+  liquidSetSwaps(account: string, on: boolean): Promise<void>;
+  /** What swapping `amountSat` out of `from` into `to` costs and delivers. Null: no single swap joins them. */
+  liquidSwapEstimate(from: string, to: string, amountSat: number | null): Promise<SwapEstimate | null>;
+  /** Read the Liquid chain now (a person asked). */
+  liquidRefresh(): Promise<void>;
   /** Silent payments receiving (Settings › Privacy). */
   silentView(): Promise<SilentView>;
   /** The whole setting each time. `server`: your own; null: the public one. */

@@ -45,7 +45,7 @@ impl Esplora {
         }
     }
 
-    async fn get_text(&self, path: &str) -> Result<String, String> {
+    pub(crate) async fn get_text(&self, path: &str) -> Result<String, String> {
         let url = format!("{}{path}", self.base);
         let r = self
             .http
@@ -127,6 +127,18 @@ impl Esplora {
         let txs: Vec<serde_json::Value> =
             serde_json::from_str(&body).map_err(|e| format!("address txs: {e}"))?;
         Ok(!txs.is_empty())
+    }
+
+    /// Ids of the transactions the server lists first for `address`
+    /// (unconfirmed, then the newest confirmed).
+    pub async fn address_txids(&self, address: &str) -> Result<Vec<String>, String> {
+        #[derive(Deserialize)]
+        struct T {
+            txid: String,
+        }
+        let body = self.get_text(&format!("/address/{address}/txs")).await?;
+        let txs: Vec<T> = serde_json::from_str(&body).map_err(|e| format!("address txs: {e}"))?;
+        Ok(txs.into_iter().map(|t| t.txid).collect())
     }
 
     /// Broadcast and check the node answered with the expected txid. A

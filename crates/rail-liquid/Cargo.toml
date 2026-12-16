@@ -21,6 +21,15 @@ tracing.workspace = true
 # yanked secp256k1 0.32.0-beta.2 (MuSig2); it stays selectable only through the
 # workspace Cargo.lock entry, so never run a bare `cargo update` (use `-p`).
 boltz-client = { git = "https://github.com/SatoshiPortal/boltz-rust", rev = "7542d2eeaf8c8198b448e6cd70a1f1f09471ef11", default-features = false, features = ["esplora"] }
+# The Liquid account (holds L-BTC): Blockstream's wallet kit. It brings
+# elements 0.27 beside boltz-client's 0.26, so addresses and transactions
+# pass between the two halves of this crate as text, never as shared types.
+# No chain client of its own: `account.rs` answers its questions through
+# this crate's Esplora client, which follows the Tor switch.
+lwk_wollet = { version = "0.21.0", default-features = false }
+lwk_signer = { version = "0.21.0", default-features = false }
+lwk_common = "0.21.0"
+parking_lot = "0.12"
 
 [dev-dependencies]
 tempfile = "3"

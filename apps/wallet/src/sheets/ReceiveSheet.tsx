@@ -13,23 +13,22 @@ import { Icon } from "../components/Icon";
 import { activeAccounts } from "../modules/AccountModule";
 import { MintPicker, SpeedSwitch, defaultSpeed, usePrivateHub, type Speed } from "../components/PrivateLightning";
 import { mintLabel, usePrivateOffered } from "../state/ecash";
+import { liquidSwapsOn, useLiquid } from "../state/liquid";
 
 /**
  * Methods to offer for an account, best first. Spark addresses only work
  * between Spark wallets, so they aren't offered. Anything the account can't
- * take natively comes through a swap: Liquid into Lightning accounts, and
- * Lightning or Liquid straight into on-chain accounts (hardware included).
+ * take natively comes through a swap: Liquid into an account that takes
+ * Lightning and has "Liquid swaps" on, and Lightning into on-chain accounts
+ * (hardware included). A Liquid account hands out its own address.
  */
-function methodsFor(a: AccountInfo, hasSpending: boolean): Method[] {
-  const out = (["bolt11", "bitcoinAddress"] as Method[]).filter((m) => a.receives.includes(m));
-  if (LIQUID_SWAPS && a.receives.includes("bolt11")) out.push("liquidAddress");
+function methodsFor(a: AccountInfo, hasSpending: boolean, liquidSwaps: boolean): Method[] {
+  const out = (["bolt11", "bitcoinAddress", "liquidAddress"] as Method[]).filter((m) => a.receives.includes(m));
+  if (liquidSwaps && a.receives.includes("bolt11")) out.push("liquidAddress");
   // Lightning into on-chain arrives in Spending and is sent on automatically.
   if (a.rail === "onchain" && hasSpending) out.push("bolt11");
   return out;
 }
-
-/** Boltz, which did the Liquid swaps, suspended its service in August 2026. */
-export const LIQUID_SWAPS = false;
 
 /** Received through a swap into this account (so: limits and fees apply). */
 const viaSwap = (a: AccountInfo | undefined, m: Method) => !!a && !a.receives.includes(m) && m !== "lightningAddress" && m !== "silentPayment";
@@ -37,7 +36,8 @@ const viaSwap = (a: AccountInfo | undefined, m: Method) => !!a && !a.receives.in
 /** A long address as its start and end (the QR and Copy carry all of it). */
 const ends = (s: string) => (s.length > 30 ? `${s.slice(0, 12)} … ${s.slice(-12)}` : s);
 
-const NEEDS_AMOUNT: Method[] = ["bolt11", "liquidAddress"];
+/** A Liquid address needs one too when it comes through a swap (see `viaSwap`); a Liquid account's own doesn't. */
+const NEEDS_AMOUNT: Method[] = ["bolt11"];
 
 /** Short labels so the options fit on a phone. */
 const SHORT: Partial<Record<Method, string>> = {
@@ -54,7 +54,7 @@ const EXPLAIN: Partial<Record<Method, string>> = {
   sparkAddress: "Free and instant from other Spark wallets. Reusable.",
   lightningAddress: "Your permanent address. Works with any Lightning wallet, any amount, any time.",
   bitcoinAddress: "Works with every bitcoin wallet. Takes about 10 to 60 minutes to confirm.",
-  liquidAddress: "For someone paying from a Liquid wallet. It's swapped into your bitcoin automatically.",
+  liquidAddress: "For someone paying from a Liquid wallet.",
   silentPayment: "Share it once, get paid again and again. Every payment still lands on its own address. The payer's wallet has to support silent payments.",
 };
 
@@ -66,7 +66,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
   const advanced = layout?.advanced ?? false;
   const [openedAt] = useState(() => Math.floor(Date.now() / 1000) - 5);
   const [lnAddress, setLnAddress] = useState<LightningAddress | null>(null);
-  const [preferId, preferMethod] = (initial ?? "").split("#");
+  const [preferId] = (initial ?? "").split("#");
   const receivable = activeAccounts(accounts, layout).filter((a) => a.receives.length > 0 || a.id === preferId);
   const hasSpending = accounts.some((a) => a.rail === "spark");
   // Default to Spending: everything can arrive there, including on-chain.
@@ -81,12 +81,19 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
     void loadSilent();
   }, [loadSilent]);
   const reusable = silentAddress(silentView, account?.id);
+  // "Liquid swaps" (the account's settings): it can be paid at a Liquid address.
+  const liquidView = useLiquid((s) => s.view);
+  const loadLiquid = useLiquid((s) => s.load);
+  useEffect(() => {
+    void loadLiquid();
+  }, [loadLiquid]);
+  const liquidOn = liquidSwapsOn(liquidView, account?.id);
   const methods = useMemo(() => {
-    const m = account ? methodsFor(account, hasSpending) : [];
+    const m = account ? methodsFor(account, hasSpending, liquidOn) : [];
     if (reusable && m.includes("bitcoinAddress")) m.splice(m.indexOf("bitcoinAddress") + 1, 0, "silentPayment");
     return lnAddress && isSpark ? (["lightningAddress", ...m] as Method[]) : m;
-  }, [account?.id, lnAddress, isSpark, reusable]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [method, setMethod] = useState<Method>(preferMethod === "liquid" && LIQUID_SWAPS ? "liquidAddress" : methods[0] ?? "bitcoinAddress");
+  }, [account?.id, lnAddress, isSpark, reusable, liquidOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [method, setMethod] = useState<Method>(methods[0] ?? "bitcoinAddress");
   const [amount, setAmount] = useState<number | null>(null);
   /** The amount is settled and the request can be made (always true for amount-free methods). */
   const [ready, setReady] = useState(false);
@@ -114,7 +121,7 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
       .then((l) => {
         if (alive && l) {
           setLnAddress(l);
-          if (preferMethod !== "liquid") setMethod("lightningAddress");
+          setMethod("lightningAddress");
         }
       })
       .catch(() => {});
@@ -203,7 +210,10 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
     // Watched with a quick check instead of a full sync every few seconds: an
     // on-chain address, or an ecash invoice (the mint's websocket says when
     // it's paid, so the check doesn't even ask the mint each time).
-    const quick = (target.method === "bitcoinAddress" || (account.rail === "ecash" && !hubId)) && !swap;
+    // A Liquid account's own address: the same quick check, but only every
+    // third tick (it asks a public server, and Liquid blocks are a minute apart).
+    const liquidOwn = account.rail === "liquid" && target.method === "liquidAddress";
+    const quick = (target.method === "bitcoinAddress" || liquidOwn || (account.rail === "ecash" && !hubId)) && !swap;
     const address = quick && target.watchId ? target.watchId : null;
     const watched = hubId ? [account.id, hubId] : swap && spendingId ? [account.id, spendingId] : [account.id];
     const t = setInterval(async () => {
@@ -217,6 +227,8 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
           // Found by the scanning server's own connection: nothing to ask
           // anyone here, just look at what the wallet holds now.
           changed = tick % 2 === 0;
+        } else if (address && liquidOwn) {
+          if (tick % 3 === 0) changed = await a.checkIncoming(account.id, address);
         } else if (address) {
           changed = await a.checkIncoming(account.id, address);
           // A full sync now and then catches anything the quick check can't.
@@ -393,12 +405,16 @@ export function ReceiveSheet({ account: initial }: { account?: string }) {
           <p className="group-note" style={{ margin: "0 0 8px", textAlign: "center" }}>
             {hubId
               ? `Paid to your ecash mint (${hub?.name}), then moved to ${account?.name} automatically, less a few sats of fees. If the wallet is closed, it moves the next time you open it.`
+              : swap && method === "liquidAddress"
+              ? `For someone paying from a Liquid wallet. It's swapped by Indra and arrives in ${account?.name} over Lightning, about a minute after they pay. Good for one payment of exactly this amount.`
+              : account?.rail === "liquid"
+              ? "Any Liquid wallet can pay this. It shows here about a minute after they send."
               : swap
               ? `Paid over Lightning into Spending, then sent on-chain to ${account?.name} automatically. If the wallet is closed, it's sent the next time you open it.`
               : method === "bitcoinAddress" && isSpark
                 ? "Send from any bitcoin wallet. It lands in Spending after 3 confirmations, ready to spend over Lightning."
                 : EXPLAIN[method]}
-            {target.feeSat ? ` ${hubId ? "Fees" : "Swap fee"} about ${formatSats(target.feeSat)} sats.` : ""}
+            {target.feeSat && !(swap && method === "liquidAddress") ? ` ${hubId ? "Fees" : "Swap fee"} about ${formatSats(target.feeSat)} sats.` : ""}
           </p>
           {isSpark && !lnAddress && (
             <p style={{ textAlign: "center", margin: "12px 0 0" }}>
@@ -451,6 +467,35 @@ function SwapTerms({
   tooBig: boolean;
 }) {
   if (!quote) return <p className="group-note" style={{ textAlign: "center" }}>Checking swap limits and fees…</p>;
+  // Liquid into an account that takes Lightning: the amount is what the sender pays.
+  if (method === "liquidAddress" && account?.receives.includes("bolt11")) {
+    const ok = amount != null && !tooSmall && !tooBig;
+    return (
+      <>
+        <div className="group swap-terms">
+          <div className="cell">
+            <span className="grow">Sender pays</span>
+            <span className={`value num${tooSmall || tooBig ? " bad" : ""}`}>{amount != null ? `${formatSats(amount)} sats` : "—"}</span>
+          </div>
+          <div className="cell">
+            <span className="grow">Swap fee</span>
+            <span className="value num">{ok && quote.totalFeeSat != null ? `${formatSats(quote.totalFeeSat)} sats` : `${quote.feePercent}% + ${formatSats(quote.networkFeeSat)} sats`}</span>
+          </div>
+          <div className="cell">
+            <span className="grow">Arrives in {account.name}</span>
+            <span className="value num strong">{ok && quote.receiveSat != null ? `${formatSats(quote.receiveSat)} sats` : "—"}</span>
+          </div>
+        </div>
+        <p className="group-note" style={{ margin: "-12px 4px 18px" }}>
+          {tooSmall
+            ? `The least that can be swapped is ${formatSats(quote.minSat)} sats.`
+            : tooBig
+              ? `The most in one swap is ${formatSats(quote.maxSat)} sats.`
+              : `Swap by ${quote.provider} · up to ${formatSats(quote.maxSat)} sats per swap`}
+        </p>
+      </>
+    );
+  }
   const how = method === "bolt11" ? "Lightning" : "Liquid";
   return (
     <>
