@@ -12,17 +12,37 @@ import { RoutePreview } from "./RoutePreview";
 import { SignStep } from "./SignStep";
 import { SwapSheet } from "./LiquidSheets";
 
-/** Transfer, or (when a Liquid account is one of the two) Swap. */
+/**
+ * Transfer between two accounts. With a Liquid account as one of the two
+ * the same Transfer goes through a swap, on its own screen that says so:
+ * it opens that way, or switches the moment Liquid is picked.
+ */
 export function MoveSheet(props: { from?: string; to?: string; amount?: number }) {
   const liquid = useWallet((s) => s.accounts.find((a) => a.rail === "liquid")?.id);
-  if (liquid && (props.from === liquid || props.to === liquid)) return <SwapSheet from={props.from} to={props.to} />;
-  return <TransferSheet {...props} />;
+  const [pair, setPair] = useState<{ from?: string; to?: string }>({ from: props.from, to: props.to });
+  if (liquid && (pair.from === liquid || pair.to === liquid)) return <SwapSheet key={`${pair.from}-${pair.to}`} from={pair.from} to={pair.to} />;
+  return <TransferSheet {...props} liquid={liquid} onLiquid={(from, to) => setPair({ from, to })} />;
 }
 
-function TransferSheet({ from: initialFrom, to: initialTo, amount: initialAmount }: { from?: string; to?: string; amount?: number }) {
+function TransferSheet({
+  from: initialFrom,
+  to: initialTo,
+  amount: initialAmount,
+  liquid,
+  onLiquid,
+}: {
+  from?: string;
+  to?: string;
+  amount?: number;
+  /** The Liquid account, when there is one: offered in both lists. */
+  liquid?: string;
+  onLiquid: (from: string | undefined, to: string | undefined) => void;
+}) {
   const { accounts: everyAccount, layout, refresh, notify, close } = useWallet();
-  // A Liquid account moves by swapping (its own sheet), not by transfer.
+  // The Liquid account is in the lists, but picking it hands over to the
+  // swap screen, so everything below works on the others.
   const accounts = activeAccounts(everyAccount, layout).filter((a) => a.rail !== "liquid");
+  const liquidAccount = everyAccount.filter((a) => a.id === liquid);
   const [paused, setPaused] = useState<Execution | null>(null);
   const sources = accounts.filter((a) => a.pays.length > 0);
   const [from, setFrom] = useState(initialFrom ?? sources.find((a) => held(a) > 0)?.id ?? sources[0]?.id);
@@ -168,8 +188,8 @@ function TransferSheet({ from: initialFrom, to: initialTo, amount: initialAmount
       {all && <p className="group-note" style={{ textAlign: "center", margin: "-6px 0 16px" }}>Fees are taken from this amount, so the whole balance moves.</p>}
 
       <div className="group" style={{ position: "relative" }}>
-        <AccountPicker label="From" accounts={sources} value={from} onChange={(id) => (id === to ? swap() : (setFrom(id), all && pickAmount((() => { const x = accounts.find((a) => a.id === id); return x ? held(x) : null; })(), true)))} />
-        <AccountPicker label="To" accounts={accounts.filter((a) => a.custody.type !== "watchOnly" && a.id !== from)} value={to} onChange={(id) => (id === from ? swap() : setTo(id))} />
+        <AccountPicker label="From" accounts={[...sources, ...liquidAccount]} value={from} onChange={(id) => (id === liquid ? onLiquid(id, from) : id === to ? swap() : (setFrom(id), all && pickAmount((() => { const x = accounts.find((a) => a.id === id); return x ? held(x) : null; })(), true)))} />
+        <AccountPicker label="To" accounts={[...accounts.filter((a) => a.custody.type !== "watchOnly" && a.id !== from), ...liquidAccount]} value={to} onChange={(id) => (id === liquid ? onLiquid(from, id) : id === from ? swap() : setTo(id))} />
       </div>
       <div style={{ display: "flex", justifyContent: "center", margin: "-12px 0 12px" }}>
         <button className="btn small" onClick={swap} aria-label="Swap from and to">

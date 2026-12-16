@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AccountInfo, Prepared, SwapEstimate } from "../api/types";
 import { Icon } from "../components/Icon";
+import { FactRow, Tile } from "../components/settingsUi";
 import { AmountInput, HoldButton, Sheet, useBusy } from "../components/ui";
 import { accountColor, accountKind, errorText, formatSats, held } from "../format";
 import { activeAccounts } from "../modules/AccountModule";
@@ -25,8 +26,8 @@ function kindOf(a: AccountInfo): string {
   return a.rail === "liquid" ? "Liquid" : a.rail === "spark" ? "Lightning" : a.rail === "ecash" ? "Ecash" : a.rail === "onchain" ? "On-chain" : accountKind(a);
 }
 
-/** Add the Liquid account: what it is, who is trusted, one button. */
-export function AddLiquidSheet() {
+/** Add the Liquid account, shared by the Add sheet and About Liquid. */
+function useAddLiquid() {
   const { refresh, notify, open } = useWallet();
   const [busy, run] = useBusy();
   const add = () =>
@@ -36,29 +37,35 @@ export function AddLiquidSheet() {
       notify("ok", "Liquid account added");
       open({ name: "account", id });
     });
+  return [busy, add] as const;
+}
+
+function LiquidHero({ line }: { line: string }) {
+  return (
+    <div className="liquid-hero">
+      <span className="liquid-hero-icon" aria-hidden>
+        <Icon name="drop" size={34} />
+      </span>
+      <p>{line}</p>
+    </div>
+  );
+}
+
+/** Add the Liquid account: what it is, who is trusted, one button. */
+export function AddLiquidSheet() {
+  const open = useWallet((s) => s.open);
+  const [busy, add] = useAddLiquid();
   return (
     <Sheet title="Add Liquid">
-      <div className="hw-hero" style={{ width: 64, height: 64, borderRadius: 18, marginBottom: 12, background: "var(--rail-liquid)", color: "#fff" }}>
-        <Icon name="drop" size={34} />
-      </div>
-      <p className="lede" style={{ textAlign: "center" }}>
-        An account that holds L-BTC: bitcoin on the Liquid sidechain. Cheap and quick to move, and it swaps to and from Lightning in about a minute.
-      </p>
+      <LiquidHero line="Hold L-BTC: bitcoin on the Liquid sidechain. Cheap, quick, and swaps with Lightning in about a minute." />
       <div className="group">
-        <div className="cell">
-          <span className="grow">
-            Your keys
-            <div className="row-sub">From your recovery phrase, like your other accounts. Nothing new to write down.</div>
+        <FactRow icon="key" tint="var(--rail-onchain)" title="Your keys" sub="From your recovery phrase. Nothing new to write down." />
+        <FactRow icon="shield" tint="var(--rail-liquid)" title="Who you trust" sub="The Liquid Federation holds the bitcoin behind L-BTC." />
+        <button className="cell settings-row" onClick={() => open({ name: "about-liquid", back: "add" })}>
+          <Tile icon="info" tint="var(--label-3)" />
+          <span className="grow gift-lines">
+            <span className="row-title">About Liquid</span>
           </span>
-        </div>
-        <div className="cell">
-          <span className="grow">
-            Who you trust
-            <div className="row-sub">The Liquid Federation holds the bitcoin behind all L-BTC. Keep everyday amounts here, not savings.</div>
-          </span>
-        </div>
-        <button className="cell" onClick={() => open({ name: "about-liquid" })}>
-          <span className="grow">About Liquid</span>
           <Icon name="chevron" size={16} />
         </button>
       </div>
@@ -69,61 +76,48 @@ export function AddLiquidSheet() {
   );
 }
 
-/** Who is trusted with L-BTC, in plain words. */
-export function AboutLiquidSheet() {
+/** Who is trusted with L-BTC, in a few lines. Opened from Add Liquid, it leads back there. */
+export function AboutLiquidSheet({ back }: { back?: "add" }) {
+  const open = useWallet((s) => s.open);
+  const has = useWallet((s) => s.accounts.some((a) => a.rail === "liquid"));
+  const [busy, add] = useAddLiquid();
   return (
-    <Sheet title="About Liquid">
-      <p className="group-label">What it is</p>
-      <div className="group">
-        <div className="cell">
-          <span className="grow about-text">
-            Liquid is a sidechain of Bitcoin. L-BTC is bitcoin held on it: each L-BTC is meant to be backed by one bitcoin. Blocks come every minute and fees are a few sats. Amounts are hidden from everyone but the sender and receiver.
-          </span>
-        </div>
+    <Sheet
+      title="About Liquid"
+      left={
+        back === "add" ? (
+          <button className="text-button" onClick={() => open({ name: "add-account", kind: "liquid" })}>
+            Back
+          </button>
+        ) : undefined
+      }
+    >
+      <LiquidHero line="Bitcoin on a sidechain. One L-BTC is backed by one bitcoin." />
+      <div className="liquid-stats" aria-label="Liquid at a glance">
+        <span>
+          <b>1 min</b>
+          blocks
+        </span>
+        <span>
+          <b>A few sats</b>
+          fees
+        </span>
+        <span>
+          <b>Hidden</b>
+          amounts
+        </span>
       </div>
-
-      <p className="group-label">Who holds the bitcoin behind L-BTC</p>
       <div className="group">
-        <div className="cell">
-          <span className="grow about-text">
-            Not you, and not Bitcoin's miners. A group of companies, the Liquid Federation, holds it together: 15 of them run the machines that sign Liquid's blocks and guard the bitcoin, and 11 of the 15 must agree to move it.
-          </span>
-        </div>
-        <div className="cell">
-          <span className="grow about-text">
-            Your L-BTC itself is yours: its keys come from your recovery phrase, and nobody can spend it without them. What you depend on the federation for is that L-BTC stays worth bitcoin, and that the chain keeps running.
-          </span>
-        </div>
+        <FactRow icon="key" tint="var(--rail-onchain)" title="Your keys" sub="From your recovery phrase. Only you can spend your L-BTC." />
+        <FactRow icon="shield" tint="var(--rail-liquid)" title="Who you trust" sub="The Liquid Federation holds the bitcoin behind L-BTC. 11 of its 15 members must agree to move it." />
+        <FactRow icon="info" tint="var(--orange, #ff9500)" title="The risk" sub="A bug in September 2026 left L-BTC short of its backing for two months. Keep spending money here, not savings." />
+        <FactRow icon="swap" tint="var(--rail-spark)" title="Swaps" sub="By Indra, from the makers of Aqua. Up to 1,000,000 sats, 0.25% plus a few sats." />
       </div>
-
-      <p className="group-label">What can go wrong</p>
-      <div className="group">
-        <div className="cell">
-          <span className="grow about-text">
-            On 6 September 2026 a bug in Liquid's software let someone create about 4,000 L-BTC out of nothing and withdraw the bitcoin behind it. The chain was paused for several days. Most was returned the next day, and the federation reported every L-BTC backed again on 2 November 2026.
-          </span>
-        </div>
-        <div className="cell">
-          <span className="grow about-text">Nobody's keys were taken, and people's L-BTC stayed where it was. But for two months L-BTC was not fully backed, and it could not be turned back into bitcoin through the federation. That is the risk of holding it.</span>
-        </div>
-      </div>
-
-      <p className="group-label">In this wallet</p>
-      <div className="group">
-        <div className="cell">
-          <span className="grow about-text">
-            Swaps between Liquid and Lightning go through Indra, a service run by JAN3 (the makers of Aqua). 1,000 to 1,000,000 sats a swap, 0.25% plus a few sats. A swap either completes or your money comes back to you.
-          </span>
-        </div>
-        <div className="cell">
-          <span className="grow about-text">
-            Your balance is read from Blockstream's public Liquid server, through Tor when Tor is on. It sees this account's addresses, not its amounts.
-          </span>
-        </div>
-        <div className="cell">
-          <span className="grow about-text">Use it for everyday amounts and cheap, private payments. Keep savings on-chain, on keys only you hold.</span>
-        </div>
-      </div>
+      {!has && (
+        <button className="btn primary block" disabled={busy} onClick={() => void add()}>
+          {busy ? "Adding…" : "Add Liquid account"}
+        </button>
+      )}
     </Sheet>
   );
 }
@@ -221,7 +215,7 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
 
   if (!liquid || !a || !b) {
     return (
-      <Sheet title="Swap">
+      <Sheet title="Transfer">
         <p className="empty">Add a Liquid account first (Add a module › Add accounts).</p>
       </Sheet>
     );
@@ -270,7 +264,7 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
       setError(null);
       try {
         const arrives = await swapInto(to);
-        notify("ok", `Swapping. ${formatSats(arrives)} sats arrive in ${b.name} in about a minute.`);
+        notify("ok", `On its way. ${formatSats(arrives)} sats arrive in ${b.name} in about a minute.`);
         close();
       } catch (err) {
         setError(errorText(err));
@@ -307,7 +301,7 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
   const hubAccount = stage.at === "landing" || stage.at === "step2" ? everyAccount.find((x) => x.id === stage.hub) : undefined;
   if (stage.at === "landing" || stage.at === "step2" || stage.at === "done") {
     return (
-      <Sheet title="Swap">
+      <Sheet title="Transfer">
         <ol className="swap-steps" aria-label="Steps">
           <li className="done">
             <span className="swap-step-no">
@@ -369,7 +363,7 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
   }
 
   return (
-    <Sheet title="Swap">
+    <Sheet title="Transfer">
       <div className="swap-card">
         <span className="swap-side">From</span>
         <AccountGlyph a={a} />
@@ -393,6 +387,15 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
         </span>
         {b.rail !== "liquid" && others.length > 1 && <AccountChooser accounts={others} value={b.id} onChange={pickOther} />}
       </div>
+
+      <p className="swap-why">
+        <Icon name="drop" size={16} />
+        <span>
+          {estimate === null
+            ? "Liquid and on-chain bitcoin are different networks. This transfer goes through Lightning in two steps."
+            : "Liquid is its own network, so this transfer is a swap with Lightning, done by Indra in about a minute."}
+        </span>
+      </p>
 
       <AmountInput value={amount} onChange={setAmount} max={balance} />
       <div className="quick-amounts">
@@ -425,7 +428,7 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
           <button className="btn primary block" disabled={!amount || overBalance} onClick={() => open({ name: "move", from: a.id, to: hub!.id, amount: amount ?? undefined })}>
             Start step 1
           </button>
-          <p className="swap-foot">When it has arrived in {hub!.name}, come back here and swap {hub!.name} to Liquid.</p>
+          <p className="swap-foot">When it has arrived in {hub!.name}, transfer from {hub!.name} to Liquid.</p>
         </>
       ) : (
         <>
@@ -474,14 +477,14 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
               </div>
             </div>
           )}
-          {estimate === null && !twoStepOut && <p className="notice">These two accounts can't be swapped directly.</p>}
+          {estimate === null && !twoStepOut && <p className="notice">There's no way to move between these two accounts yet.</p>}
           {tooSmall && <p className="notice">The least that can be swapped is {formatSats(terms!.minSat)} sats.</p>}
-          {tooBig && <p className="notice">The most in one swap is {formatSats(terms!.maxSat)} sats. Swap that, then swap again.</p>}
+          {tooBig && <p className="notice">The most in one swap is {formatSats(terms!.maxSat)} sats. Transfer that, then again.</p>}
           {overBalance && !tooBig && <p className="notice">That's more than {a.name} holds.</p>}
           {error && <p className="notice">{error}</p>}
 
           <HoldButton disabled={!ready || (!direct && !twoStepOut)} onConfirm={twoStepOut ? confirmFirstStep : confirmDirect}>
-            {busy ? "Swapping…" : twoStepOut ? "Hold to swap in 2 steps" : "Hold to swap"}
+            {busy ? "Transferring…" : twoStepOut ? "Hold to transfer in 2 steps" : "Hold to transfer"}
           </HoldButton>
           <p className="swap-foot">
             Swap by {terms?.provider ?? "Indra"}

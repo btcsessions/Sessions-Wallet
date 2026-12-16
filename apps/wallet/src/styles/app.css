@@ -9688,3 +9688,75 @@ input.pos-field {
   text-transform: uppercase;
   color: var(--label-2);
 }
+
+/* Liquid: About page and the Transfer screen's explanation, 0.1.96 */
+
+.liquid-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 18px;
+  text-align: center;
+}
+
+.liquid-hero-icon {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  background: var(--rail-liquid);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.liquid-hero p {
+  margin: 0;
+  max-width: 300px;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--label);
+}
+
+.liquid-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.liquid-stats span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 12px 6px;
+  border-radius: 12px;
+  background: var(--tile, var(--bg-2));
+  border: var(--tile-border, 1px solid var(--separator));
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.liquid-stats b {
+  color: var(--label);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.swap-why {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 12px 2px 0;
+  color: var(--label-2);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.swap-why svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--rail-liquid);
+}

@@ -420,9 +420,9 @@ function AccountView({ a }: { a: AccountInfo }) {
           Receive
         </button>
         {a.pays.length > 0 && accounts.length > 1 && (
-          <button className="btn" onClick={() => open(isLiquid ? { name: "swap", from: a.id } : { name: "move", from: a.id })}>
+          <button className="btn" onClick={() => open({ name: "move", from: a.id })}>
             <Icon name="swap" size={20} />
-            {isLiquid ? "Swap" : "Transfer"}
+            Transfer
           </button>
         )}
       </div>
@@ -456,7 +456,6 @@ function AccountView({ a }: { a: AccountInfo }) {
           <button className="cell" onClick={() => open({ name: "about-liquid" })}>
             <span className="grow">
               About Liquid
-              <div className="row-sub">Who holds the bitcoin behind L-BTC</div>
             </span>
             <Icon name="chevron" size={16} />
           </button>

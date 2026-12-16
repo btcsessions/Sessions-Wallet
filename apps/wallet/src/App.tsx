@@ -73,7 +73,7 @@ function ActiveSheet() {
     case "swap":
       return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
     case "about-liquid":
-      return <AboutLiquidSheet />;
+      return <AboutLiquidSheet back={sheet.back} />;
     case "vault":
       return <VaultSheet />;
     case "vault-export":

@@ -16,7 +16,7 @@ export type SheetName =
   | { name: "gallery"; screen?: "spend" | "trade" }
   | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid" }
   | { name: "swap"; from?: string; to?: string }
-  | { name: "about-liquid" }
+  | { name: "about-liquid"; back?: "add" }
   | { name: "account"; id: string }
   | { name: "settings"; page?: string }
   | { name: "ecash-token"; account: string }
