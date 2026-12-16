@@ -31,6 +31,7 @@ mod nwc;
 mod passkey;
 mod paylabels;
 mod pos;
+mod liquid;
 mod silent;
 mod spend;
 mod state;
@@ -392,6 +393,11 @@ pub fn run() {
             silent::silent_view,
             silent::silent_set,
             silent::silent_rescan,
+            liquid::liquid_view,
+            liquid::liquid_add,
+            liquid::liquid_set_swaps,
+            liquid::liquid_swap_estimate,
+            liquid::liquid_refresh,
             node::chain_status,
             node::allow_local_network,
             private::private_pay_prepare,

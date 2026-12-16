@@ -24,7 +24,8 @@ pub mod types;
 pub mod wallet;
 
 pub use error::{Error, Result};
-pub use rail::{Rail, SwapProvider};
+pub use modules::{InstalledModule, Layout};
+pub use rail::{Rail, SwapEstimate, SwapProvider};
 pub use types::*;
 pub use private::{private_forward_amount, PrivatePay};
 pub use wallet::Wallet;

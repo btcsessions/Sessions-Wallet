@@ -26,10 +26,10 @@ pub const BTC_MAX_FEE_RATE: f64 = 500.0;
 /// Smallest BTC output we'll create (P2PKH dust; every other type is lower).
 pub const BTC_DUST_SAT: Sats = 546;
 /// Shown to the user as the swap provider.
-pub const PROVIDER: &str = "Boltz";
+pub const PROVIDER: &str = "Indra";
 
 fn rail(msg: impl std::fmt::Display) -> Error {
-    Error::rail("boltz", msg)
+    Error::rail("Indra", msg)
 }
 
 fn check_pct(pct: f64) -> Result<()> {
@@ -124,6 +124,7 @@ pub fn quote_reverse(
 
 /// Plan for paying a Liquid address from on-chain BTC (chain swap).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // chain swaps: see `BoltzSwaps::chain_swap`
 pub struct ChainQuote {
     /// L-BTC we ask Boltz to lock (`serverLockAmount`): target + our claim fee.
     pub server_lock_sat: Sats,
@@ -132,6 +133,7 @@ pub struct ChainQuote {
     pub claim_fee_sat: Sats,
 }
 
+#[allow(dead_code)] // chain swaps: see `BoltzSwaps::chain_swap`
 pub fn quote_chain(
     target: Sats,
     pct: f64,
@@ -150,6 +152,7 @@ pub fn quote_chain(
 }
 
 /// Accept Boltz's `userLockAmount` only if it is what the advertised fees imply.
+#[allow(dead_code)] // chain swaps: see `BoltzSwaps::chain_swap`
 pub fn check_chain_quote(
     q: &ChainQuote,
     boltz_server_lock: Sats,
@@ -304,9 +307,114 @@ pub fn liquid_bip21(address: &str, amount: Sats, asset_id: &str) -> String {
     )
 }
 
+/// One swap direction's limits and fees. `min`/`max` are on the Lightning
+/// invoice; `fixed` is every flat fee (the service's and our claim's).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairTerms {
+    pub min: Sats,
+    pub max: Sats,
+    pub pct: f64,
+    pub fixed: Sats,
+}
+
+/// Lightning → Liquid: the account pays an invoice of `budget`; what
+/// arrives is that less the percentage (on the invoice) and the flat fees.
+pub fn estimate_reverse(t: &PairTerms, budget: Option<Sats>) -> sessions_core::SwapEstimate {
+    let deliver = budget.and_then(|b| net_of(b, t.pct, t.fixed)).filter(|d| *d > 0);
+    sessions_core::SwapEstimate {
+        provider: PROVIDER.into(),
+        min_sat: t.min,
+        max_sat: t.max,
+        fee_percent: t.pct,
+        fee_sat: budget.zip(deliver).map(|(b, d)| b - d),
+        deliver_sat: deliver,
+    }
+}
+
+/// What the service asks to be locked for an invoice of `invoice`.
+pub fn submarine_lock(invoice: Sats, pct: f64, fixed: Sats) -> Sats {
+    invoice.saturating_add(percentage_fee(pct, invoice)).saturating_add(fixed)
+}
+
+/// Liquid → Lightning: the account locks `budget`; the invoice that
+/// arrives is the largest one whose lock fits in it. The limits, which the
+/// service sets on the invoice, are given as what the account hands over.
+pub fn estimate_submarine(t: &PairTerms, budget: Option<Sats>) -> sessions_core::SwapEstimate {
+    let deliver = budget.and_then(|b| {
+        let mut a = ((b.checked_sub(t.fixed)?) as f64 / (1.0 + t.pct / 100.0)).floor() as Sats;
+        // The estimate is within a sat or two; walk to the exact answer.
+        while a > 0 && submarine_lock(a, t.pct, t.fixed) > b {
+            a -= 1;
+        }
+        while submarine_lock(a + 1, t.pct, t.fixed) <= b {
+            a += 1;
+        }
+        (a > 0).then_some(a)
+    });
+    sessions_core::SwapEstimate {
+        provider: PROVIDER.into(),
+        min_sat: submarine_lock(t.min, t.pct, t.fixed),
+        max_sat: submarine_lock(t.max, t.pct, t.fixed),
+        fee_percent: t.pct,
+        fee_sat: budget.zip(deliver).map(|(b, d)| b - d),
+        deliver_sat: deliver,
+    }
+}
+
+/// The address in a `liquidnetwork:<address>?…` request (or the text itself).
+pub fn address_of_bip21(request: &str) -> &str {
+    let body = match request.find(':') {
+        Some(i) if request[..i].eq_ignore_ascii_case("liquidnetwork") || request[..i].eq_ignore_ascii_case("liquidtestnet") => &request[i + 1..],
+        _ => request,
+    };
+    body.split('?').next().unwrap_or(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swap_estimates_match_indras_terms() {
+        // Indra, 16 Dec 2026: 0.25%, 1,000 to 1,000,000 sats.
+        let sub = PairTerms { min: 1_000, max: 1_000_000, pct: 0.25, fixed: 21 };
+        // The mock-up's case: 250,000 leaves. (It showed 646 and 249,354;
+        // to the sat it is 645 and 249,355.)
+        let e = estimate_submarine(&sub, Some(250_000));
+        assert_eq!((e.fee_sat, e.deliver_sat), (Some(645), Some(249_355)));
+        assert_eq!(submarine_lock(249_355, 0.25, 21), 250_000);
+        // And receiving: the sender pays 50,000, 49,854 arrives.
+        let e = estimate_submarine(&sub, Some(50_000));
+        assert_eq!((e.fee_sat, e.deliver_sat), (Some(146), Some(49_854)));
+        // What is handed over always covers the lock, and one sat more
+        // delivered wouldn't fit.
+        for b in [1_024u64, 1_025, 7_777, 99_999, 100_000, 1_002_521] {
+            let d = estimate_submarine(&sub, Some(b)).deliver_sat.unwrap();
+            assert!(submarine_lock(d, 0.25, 21) <= b, "{b}");
+            assert!(submarine_lock(d + 1, 0.25, 21) > b, "{b}");
+        }
+        // The limits are on what the account hands over.
+        assert_eq!((e.min_sat, e.max_sat), (1_024, 1_002_521));
+        assert_eq!(estimate_submarine(&sub, Some(10)).deliver_sat, None);
+        assert_eq!(estimate_submarine(&sub, None).deliver_sat, None);
+
+        // Lightning → Liquid: 30 lockup + our claim.
+        let rev = PairTerms { min: 1_000, max: 1_000_000, pct: 0.25, fixed: 60 };
+        let e = estimate_reverse(&rev, Some(100_000));
+        assert_eq!((e.fee_sat, e.deliver_sat), (Some(310), Some(99_690)));
+        // The swap is then made for what arrives, and costs no more than
+        // was said.
+        let q = quote_reverse(99_690, 0.25, 30, 30).unwrap();
+        assert!(q.invoice_sat <= 100_000, "{}", q.invoice_sat);
+        assert_eq!(estimate_reverse(&rev, Some(50)).deliver_sat, None);
+    }
+
+    #[test]
+    fn address_comes_out_of_a_request() {
+        assert_eq!(address_of_bip21(&liquid_bip21("lq1qqabc", 1_000, "6f02")), "lq1qqabc");
+        assert_eq!(address_of_bip21("lq1qqabc"), "lq1qqabc");
+        assert_eq!(address_of_bip21("LIQUIDNETWORK:lq1qqabc?amount=0.1"), "lq1qqabc");
+    }
 
     #[test]
     fn percentage_rounds_up_like_boltz() {
@@ -405,7 +513,7 @@ mod tests {
         let rq = receive_quote(25_000, 25_000_000, 0.5, 530 + 140, Some(100_000), true);
         assert_eq!(rq.total_fee_sat, Some(q.fee_sat));
         assert_eq!(rq.receive_sat, Some(q.receive_sat));
-        assert_eq!(rq.provider, "Boltz");
+        assert_eq!(rq.provider, "Indra");
         // Too small to cover fees, or would leave dust.
         assert!(quote_payer_pays(500, 0.5, 530, 140).is_err());
         assert!(quote_payer_pays(1_200, 0.1, 530, 140).is_err());

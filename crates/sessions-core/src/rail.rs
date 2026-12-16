@@ -151,8 +151,36 @@ pub trait SwapProvider: Send + Sync {
         Ok(None)
     }
 
+    /// Limits and fees for delivering `target` when our account pays with
+    /// `pay_method`, from live provider data. `budget_sat` is everything
+    /// the account hands the provider (the swap fee comes out of it).
+    /// `None` when this provider doesn't bridge that pair.
+    async fn pay_estimate(
+        &self,
+        _target: Method,
+        _pay_method: Method,
+        _budget_sat: Option<Sats>,
+    ) -> Result<Option<SwapEstimate>> {
+        Ok(None)
+    }
+
     /// Drive pending swaps forward (claims, refunds). Call periodically.
     async fn tick(&self) -> Result<Vec<SwapStatus>>;
+}
+
+/// What a swap between two of our accounts costs, before anything is made.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwapEstimate {
+    /// Who does the swap, e.g. "Indra".
+    pub provider: String,
+    /// The least and most the paying account can hand over in one swap.
+    pub min_sat: Sats,
+    pub max_sat: Sats,
+    pub fee_percent: f64,
+    /// For the budget given: the swap's fee, and what arrives.
+    pub fee_sat: Option<Sats>,
+    pub deliver_sat: Option<Sats>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

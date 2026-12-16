@@ -33,6 +33,8 @@ pub mod child {
     pub const SPARK: u32 = 0;
     pub const ECASH: u32 = 1;
     pub const SWAPS: u32 = 2;
+    /// The Liquid account's own phrase.
+    pub const LIQUID: u32 = 3;
 }
 
 pub struct Seed {

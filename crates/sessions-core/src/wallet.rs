@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 
 use crate::planner::{self, Bridges, Leg, Plan};
-use crate::rail::{Rail, SwapProvider, SwapStatus};
+use crate::rail::{Rail, SwapEstimate, SwapProvider, SwapStatus};
 use crate::types::*;
 use crate::{parse, Error, Result};
 
@@ -18,6 +18,8 @@ pub const SYNC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30)
 pub struct Wallet {
     accounts: RwLock<BTreeMap<AccountId, Arc<dyn Rail>>>,
     swaps: RwLock<Vec<Arc<dyn SwapProvider>>>,
+    /// Accounts with "Liquid swaps" on (see [`Wallet::set_liquid_swaps`]).
+    liquid_for: RwLock<Vec<AccountId>>,
 }
 
 /// The first leg of a plan, priced and ready to confirm.
@@ -68,6 +70,40 @@ impl Wallet {
 
     pub async fn add_swap_provider(&self, p: Arc<dyn SwapProvider>) {
         self.swaps.write().await.push(p);
+    }
+
+    /// Which accounts have their "Liquid swaps" switch on: they may pay
+    /// Liquid addresses, and be paid at one, through a swap. A Liquid
+    /// account needs no switch.
+    pub async fn set_liquid_swaps(&self, accounts: Vec<AccountId>) {
+        *self.liquid_for.write().await = accounts;
+    }
+
+    /// The accounts with "Liquid swaps" on.
+    pub async fn liquid_swaps(&self) -> Vec<AccountId> {
+        self.liquid_for.read().await.clone()
+    }
+
+    /// What swapping `budget_sat` out of `from` into `to` costs and
+    /// delivers, when the two are joined by a swap. `None`: they aren't.
+    pub async fn swap_estimate(
+        &self,
+        from: &AccountId,
+        to: &AccountId,
+        budget_sat: Option<Sats>,
+    ) -> Result<Option<SwapEstimate>> {
+        let plan = match self.plan_move(from, to, budget_sat.unwrap_or(1)).await {
+            Ok(p) => p,
+            Err(Error::NoRoute) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let Some(Leg::SwapToAccount { provider, pay_method, method, .. }) = plan.legs.first() else {
+            return Ok(None);
+        };
+        self.swap(provider)
+            .await?
+            .pay_estimate(*method, *pay_method, budget_sat)
+            .await
     }
 
     /// Quick check for a payment to a receive target on screen. See
@@ -166,6 +202,7 @@ impl Wallet {
     }
 
     async fn bridges(&self) -> Vec<Bridges> {
+        let liquid_for = self.liquid_for.read().await.clone();
         self.swaps
             .read()
             .await
@@ -173,6 +210,7 @@ impl Wallet {
             .map(|s| Bridges {
                 provider: s.name().to_string(),
                 pay: s.pay_bridges(),
+                liquid_for: liquid_for.clone(),
             })
             .collect()
     }
@@ -212,7 +250,13 @@ impl Wallet {
         to: &AccountId,
         amount_sat: Sats,
     ) -> Result<Plan> {
-        planner::plan_move(&self.accounts().await?, from, to, amount_sat)
+        planner::plan_move(
+            &self.accounts().await?,
+            &self.bridges().await,
+            from,
+            to,
+            amount_sat,
+        )
     }
 
     /// Price the first leg of a plan so the user sees the real fee before
@@ -248,7 +292,8 @@ impl Wallet {
         // account, and the later legs pay on what it sent after its fee
         // (`amount_sat` below). Until 0.1.93 a second leg switched this off,
         // and the account was asked for its whole balance plus the fee.
-        let send_max = send_max && !matches!(leg, Leg::ViaSwap { .. });
+        let send_max =
+            send_max && !matches!(leg, Leg::ViaSwap { .. } | Leg::SwapToAccount { .. });
         let (quote, swap_fee_sat) = self
             .prepare_leg(
                 &leg,
@@ -292,7 +337,7 @@ impl Wallet {
         }
         let from = self.account(prepared.leg.from()).await?;
         let mut p = from.send(prepared.quote, None).await?;
-        if matches!(prepared.leg, Leg::ToAccount { .. }) {
+        if matches!(prepared.leg, Leg::ToAccount { .. } | Leg::SwapToAccount { .. }) {
             p.direction = Direction::Internal;
         }
         self.run_legs(
@@ -443,25 +488,40 @@ impl Wallet {
                 request,
                 ..
             } => {
-                let refund = if *pay_method == Method::BitcoinAddress {
-                    Some(
-                        from.receive(ReceiveRequest {
-                            method: Method::BitcoinAddress,
-                            amount_sat: None,
-                            description: None,
-                        })
-                        .await?
-                        .request,
-                    )
-                } else {
-                    None
-                };
+                let refund = self.refund_address(&from, *pay_method).await?;
                 let bridged = self
                     .swap(provider)
                     .await?
                     .bridge_payment(request.clone(), amount, *pay_method, refund)
                     .await?;
                 // The account pays the swap's amount (target + swap fees), not the target amount.
+                (bridged.pay, bridged.amount_sat, bridged.swap_fee_sat)
+            }
+            Leg::SwapToAccount {
+                to,
+                provider,
+                pay_method,
+                method,
+                ..
+            } => {
+                // `amount` is what arrives: the other account asks for it,
+                // the provider delivers it, and this account pays the
+                // provider that plus the swap's fee.
+                let target = self
+                    .account(to)
+                    .await?
+                    .receive(ReceiveRequest {
+                        method: *method,
+                        amount_sat: Some(amount),
+                        description: Some("Sessions Wallet transfer".into()),
+                    })
+                    .await?;
+                let refund = self.refund_address(&from, *pay_method).await?;
+                let bridged = self
+                    .swap(provider)
+                    .await?
+                    .bridge_payment(parse::parse(&target.request)?, amount, *pay_method, refund)
+                    .await?;
                 (bridged.pay, bridged.amount_sat, bridged.swap_fee_sat)
             }
         };
@@ -477,6 +537,23 @@ impl Wallet {
             })
             .await?;
         Ok((quote, swap_fee))
+    }
+
+    /// Where a swap returns `from`'s money if it fails: an address of the
+    /// account itself, when it pays the swap on a chain (bitcoin or Liquid).
+    /// Lightning payments simply don't complete.
+    async fn refund_address(&self, from: &Arc<dyn Rail>, pay_method: Method) -> Result<Option<String>> {
+        if !matches!(pay_method, Method::BitcoinAddress | Method::LiquidAddress) {
+            return Ok(None);
+        }
+        let target = from
+            .receive(ReceiveRequest {
+                method: pay_method,
+                amount_sat: None,
+                description: None,
+            })
+            .await?;
+        Ok(Some(target.request))
     }
 
     async fn run_legs(
@@ -512,7 +589,7 @@ impl Wallet {
                 });
             }
             let mut p = self.account(leg.from()).await?.send(quote, None).await?;
-            if matches!(leg, Leg::ToAccount { .. }) {
+            if matches!(leg, Leg::ToAccount { .. } | Leg::SwapToAccount { .. }) {
                 p.direction = Direction::Internal;
             }
             payments.push(p);
@@ -601,6 +678,14 @@ impl Wallet {
         info: &AccountInfo,
         method: Method,
     ) -> Option<(Arc<dyn SwapProvider>, Method)> {
+        // Being paid at a Liquid address through a swap is the account's
+        // "Liquid swaps" switch.
+        if method == Method::LiquidAddress
+            && info.rail != RailKind::Liquid
+            && !self.liquid_for.read().await.contains(&info.id)
+        {
+            return None;
+        }
         let swaps = self.swaps.read().await;
         let candidates = swaps.iter().flat_map(|s| {
             s.receive_bridges()
@@ -723,6 +808,7 @@ mod tests {
                 Method::SparkAddress => {
                     format!("sp1{}xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", self.id)
                 }
+                Method::LiquidAddress => "lq1qqexampleliquidaddress".to_string(),
                 m => return Err(Error::Unsupported(format!("{m:?}"))),
             };
             Ok(ReceiveTarget {
@@ -883,6 +969,9 @@ mod tests {
         w.add_account(savings.clone()).await;
         w.add_account(spending.clone()).await;
         w.add_swap_provider(Arc::new(MockBoltz)).await;
+        // "Liquid swaps" on for both, as these tests were written before
+        // the switch existed.
+        w.set_liquid_swaps(vec!["savings".into(), "spending".into()]).await;
         (w, savings, spending)
     }
 
@@ -973,6 +1062,127 @@ mod tests {
         let e = w.prepare(plan, FeePriority::Normal).await.unwrap_err();
         assert!(matches!(e, Error::InsufficientFunds { .. }), "{e:?}");
         assert_eq!(*savings.balance.lock().unwrap(), 44_037);
+    }
+
+    #[tokio::test]
+    async fn liquid_through_a_swap_needs_the_accounts_switch() {
+        let (w, _, _) = wallet().await;
+        w.set_liquid_swaps(vec![]).await;
+        // Off: Spending neither pays a Liquid address nor offers one.
+        let e = w
+            .plan_payment("lq1qqexampleliquidaddress", Some(20_000), Some("spending".into()))
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Error::NoRoute), "{e:?}");
+        assert!(w.receive(&"spending".into(), Method::LiquidAddress, Some(30_000), None).await.is_err());
+        // Everything else is untouched.
+        assert!(w.receive(&"spending".into(), Method::Bolt11, Some(30_000), None).await.is_ok());
+        // On for Spending only.
+        w.set_liquid_swaps(vec!["spending".into()]).await;
+        assert!(w.plan_payment("lq1qqexampleliquidaddress", Some(20_000), Some("spending".into())).await.is_ok());
+        assert!(w.receive(&"spending".into(), Method::LiquidAddress, Some(30_000), None).await.is_ok());
+        assert!(w.receive(&"savings".into(), Method::LiquidAddress, Some(30_000), None).await.is_err());
+    }
+
+    /// A Liquid account and Spending, joined by a provider that swaps both
+    /// ways for 0.25% + 21.
+    async fn liquid_wallet() -> (Wallet, Arc<MockRail>, Arc<MockRail>) {
+        use Method::*;
+        struct Indra;
+        #[async_trait]
+        impl SwapProvider for Indra {
+            fn name(&self) -> &str {
+                "Indra"
+            }
+            fn pay_bridges(&self) -> Vec<(Method, Method)> {
+                vec![(LiquidAddress, Bolt11), (Bolt11, LiquidAddress)]
+            }
+            fn receive_bridges(&self) -> Vec<(Method, Method)> {
+                vec![(LiquidAddress, Bolt11)]
+            }
+            async fn bridge_payment(
+                &self,
+                target: PaymentRequest,
+                amount: Sats,
+                payer: Method,
+                _r: Option<String>,
+            ) -> Result<BridgedPayment> {
+                let fee = amount / 400 + 21;
+                let pay = match (target.method(), payer) {
+                    (Some(Bolt11), LiquidAddress) => PaymentRequest::LiquidAddress {
+                        address: "lq1qqlockup".into(),
+                        amount_sat: Some(amount + fee),
+                    },
+                    (Some(LiquidAddress), Bolt11) => PaymentRequest::Bolt11 { invoice: "lnbc1hold".into() },
+                    other => return Err(Error::Unsupported(format!("{other:?}"))),
+                };
+                Ok(BridgedPayment { swap_id: "s".into(), pay, amount_sat: amount + fee, swap_fee_sat: fee })
+            }
+            async fn bridge_receive(&self, ours: ReceiveTarget, _o: Method) -> Result<ReceiveTarget> {
+                Ok(ours)
+            }
+            async fn pay_estimate(&self, _t: Method, _p: Method, budget: Option<Sats>) -> Result<Option<SwapEstimate>> {
+                Ok(Some(SwapEstimate {
+                    provider: "Indra".into(),
+                    min_sat: 1_000,
+                    max_sat: 1_000_000,
+                    fee_percent: 0.25,
+                    fee_sat: budget.map(|b| b / 400 + 21),
+                    deliver_sat: budget.map(|b| b - b / 400 - 21),
+                }))
+            }
+            async fn tick(&self) -> Result<Vec<SwapStatus>> {
+                Ok(vec![])
+            }
+        }
+        let w = Wallet::new();
+        let liquid = MockRail::new("liquid", RailKind::Liquid, 400_000, &[LiquidAddress], &[LiquidAddress], 26);
+        let spending = MockRail::new("spending", RailKind::Spark, 50_000, &[SparkAddress, Bolt11, BitcoinAddress], &[SparkAddress, Bolt11, BitcoinAddress], 2);
+        let savings = MockRail::new("savings", RailKind::Onchain, 0, &[BitcoinAddress], &[BitcoinAddress], 300);
+        w.add_account(liquid.clone()).await;
+        w.add_account(spending.clone()).await;
+        w.add_account(savings).await;
+        w.add_swap_provider(Arc::new(Indra)).await;
+        (w, liquid, spending)
+    }
+
+    #[tokio::test]
+    async fn a_liquid_account_swaps_to_spending_and_back() {
+        let (w, liquid, spending) = liquid_wallet().await;
+        // No switch anywhere: the Liquid account swaps by itself.
+        let plan = w.plan_move(&"liquid".into(), &"spending".into(), 100_000).await.unwrap();
+        let p = w.prepare(plan, FeePriority::Normal).await.unwrap();
+        // 100,000 arrives; the account pays that plus the swap's fee, plus
+        // its own network fee.
+        assert_eq!((p.amount_sat, p.swap_fee_sat, p.quote.amount_sat, p.quote.fee_sat), (100_000, 271, 100_271, 26));
+        assert_eq!(p.quote.method, Method::LiquidAddress);
+        let done = w.confirm(p, FeePriority::Normal).await.unwrap();
+        assert_eq!(done.payments[0].direction, Direction::Internal);
+        assert_eq!(*liquid.balance.lock().unwrap(), 400_000 - 100_271 - 26);
+
+        let plan = w.plan_move(&"spending".into(), &"liquid".into(), 20_000).await.unwrap();
+        let p = w.prepare(plan, FeePriority::Normal).await.unwrap();
+        assert_eq!((p.swap_fee_sat, p.quote.amount_sat, p.quote.method), (71, 20_071, Method::Bolt11));
+        w.confirm(p, FeePriority::Normal).await.unwrap();
+        assert_eq!(*spending.balance.lock().unwrap(), 50_000 - 20_071 - 2);
+
+        // "Send everything" isn't passed into a swap (its amount is fixed).
+        let plan = w.plan_move(&"liquid".into(), &"spending".into(), 100_000).await.unwrap();
+        let spend = SpendOptions { send_max: true, ..Default::default() };
+        let p = w.prepare_styled(plan, FeePriority::Normal, SpendStyle::Efficient, Some(spend)).await.unwrap();
+        assert_eq!(p.quote.amount_sat, 100_271);
+    }
+
+    #[tokio::test]
+    async fn swap_estimates_are_only_for_pairs_joined_by_a_swap() {
+        let (w, _, _) = liquid_wallet().await;
+        let e = w.swap_estimate(&"liquid".into(), &"spending".into(), Some(250_000)).await.unwrap().unwrap();
+        assert_eq!((e.min_sat, e.max_sat, e.fee_sat, e.deliver_sat), (1_000, 1_000_000, Some(646), Some(249_354)));
+        assert!(w.swap_estimate(&"spending".into(), &"liquid".into(), None).await.unwrap().is_some());
+        // Liquid and on-chain: no single swap.
+        assert!(w.swap_estimate(&"liquid".into(), &"savings".into(), Some(250_000)).await.unwrap().is_none());
+        // Spending to on-chain is a plain send, not a swap.
+        assert!(w.swap_estimate(&"spending".into(), &"savings".into(), Some(250_000)).await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -1224,6 +1434,7 @@ mod tests {
             .await;
         w.add_swap_provider(Arc::new(Named("boltz", vec![(LiquidAddress, Bolt11)])))
             .await;
+        w.set_liquid_swaps(vec!["savings".into(), "spending".into()]).await;
 
         let t = w
             .receive(&"savings".into(), Bolt11, Some(50_000), None)

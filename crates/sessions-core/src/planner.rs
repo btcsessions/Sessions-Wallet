@@ -45,6 +45,16 @@ pub enum Leg {
         pay_method: Method,
         request: PaymentRequest,
     },
+    /// Between two of our own accounts that share no method: `to` hands out
+    /// a request of `method`, the swap provider delivers it, and `from` pays
+    /// the provider with `pay_method` (Liquid ↔ Lightning).
+    SwapToAccount {
+        from: AccountId,
+        to: AccountId,
+        provider: String,
+        pay_method: Method,
+        method: Method,
+    },
 }
 
 impl Leg {
@@ -52,7 +62,8 @@ impl Leg {
         match self {
             Leg::ToAccount { from, .. }
             | Leg::ToExternal { from, .. }
-            | Leg::ViaSwap { from, .. } => from,
+            | Leg::ViaSwap { from, .. }
+            | Leg::SwapToAccount { from, .. } => from,
         }
     }
 }
@@ -70,6 +81,18 @@ pub struct Bridges {
     pub provider: String,
     /// (target method, method our account pays instead)
     pub pay: Vec<(Method, Method)>,
+    /// Accounts with their "Liquid swaps" switch on. A Liquid account
+    /// swaps without asking; any other account pays a Liquid address
+    /// through a swap only when it is listed here.
+    pub liquid_for: Vec<AccountId>,
+}
+
+impl Bridges {
+    /// May `account` pay `target` through this provider's bridge?
+    fn open_to(&self, account: &AccountInfo, target: Method, pay: Method) -> bool {
+        let liquid = target == Method::LiquidAddress || pay == Method::LiquidAddress;
+        !liquid || account.rail == RailKind::Liquid || self.liquid_for.contains(&account.id)
+    }
 }
 
 fn best_shared(a: &[Method], b: &[Method]) -> Option<Method> {
@@ -92,6 +115,7 @@ fn find<'a>(accounts: &'a [AccountInfo], id: &AccountId) -> Result<&'a AccountIn
 /// (Spark preferred as the hub because it speaks Lightning and on-chain).
 pub fn plan_move(
     accounts: &[AccountInfo],
+    bridges: &[Bridges],
     from: &AccountId,
     to: &AccountId,
     amount_sat: Sats,
@@ -121,6 +145,7 @@ pub fn plan_move(
         crate::RailKind::Spark => 0,
         crate::RailKind::Ecash => 1,
         crate::RailKind::Onchain => 2,
+        crate::RailKind::Liquid => 3,
     });
 
     for hub in hubs {
@@ -141,6 +166,30 @@ pub fn plan_move(
                         method: m2,
                     },
                 ],
+                amount_sat,
+            });
+        }
+    }
+
+    // A swap straight between the two (a Liquid account and one that
+    // speaks Lightning). Only when one of them is a Liquid account: no
+    // other pair of accounts gains a route here.
+    if a.rail == RailKind::Liquid || b.rail == RailKind::Liquid {
+        let mut options: Vec<(&Bridges, Method, Method)> = bridges
+            .iter()
+            .flat_map(|br| br.pay.iter().map(move |(t, p)| (br, *t, *p)))
+            .filter(|(_, t, p)| b.receives.contains(t) && a.pays.contains(p))
+            .collect();
+        options.sort_by_key(|(_, t, _)| method_rank(*t));
+        if let Some((br, method, pay_method)) = options.first() {
+            return Ok(Plan {
+                legs: vec![Leg::SwapToAccount {
+                    from: from.clone(),
+                    to: to.clone(),
+                    provider: br.provider.clone(),
+                    pay_method: *pay_method,
+                    method: *method,
+                }],
                 amount_sat,
             });
         }
@@ -187,6 +236,7 @@ pub fn plan_payment(
                     .map(move |(_, p)| (b, *p))
             })
             .filter(|(_, p)| a.pays.contains(p))
+            .filter(|(b, p)| b.open_to(a, target, *p))
             .collect();
         candidates.sort_by_key(|(_, p)| method_rank(*p));
         if let Some((b, pay_method)) = candidates.first() {
@@ -250,7 +300,9 @@ pub fn choose_payer(
         .min_by_key(|p| {
             let first_rank = match &p.legs[0] {
                 Leg::ToExternal { request, .. } => request.method().map(method_rank).unwrap_or(9),
-                Leg::ViaSwap { pay_method, .. } => method_rank(*pay_method) + 10,
+                Leg::ViaSwap { pay_method, .. } | Leg::SwapToAccount { pay_method, .. } => {
+                    method_rank(*pay_method) + 10
+                }
                 Leg::ToAccount { method, .. } => method_rank(*method) + 20,
             };
             (p.legs.len(), first_rank)
@@ -324,12 +376,14 @@ mod tests {
                 (Method::LiquidAddress, Method::Bolt11),
                 (Method::LiquidAddress, Method::BitcoinAddress),
             ],
+            // The fixtures' accounts have the switch on, as before it existed.
+            liquid_for: vec!["spending".into(), "savings".into(), "cashu".into()],
         }]
     }
 
     #[test]
     fn onchain_to_spark_is_direct() {
-        let p = plan_move(&setup(), &"savings".into(), &"spending".into(), 10_000).unwrap();
+        let p = plan_move(&setup(), &boltz(), &"savings".into(), &"spending".into(), 10_000).unwrap();
         assert_eq!(
             p.legs,
             vec![Leg::ToAccount {
@@ -342,7 +396,7 @@ mod tests {
 
     #[test]
     fn spark_to_ecash_uses_lightning() {
-        let p = plan_move(&setup(), &"spending".into(), &"cashu".into(), 1_000).unwrap();
+        let p = plan_move(&setup(), &boltz(), &"spending".into(), &"cashu".into(), 1_000).unwrap();
         assert_eq!(
             p.legs[0],
             Leg::ToAccount {
@@ -355,7 +409,7 @@ mod tests {
 
     #[test]
     fn onchain_to_ecash_hops_through_spark() {
-        let p = plan_move(&setup(), &"savings".into(), &"cashu".into(), 1_000).unwrap();
+        let p = plan_move(&setup(), &boltz(), &"savings".into(), &"cashu".into(), 1_000).unwrap();
         assert_eq!(p.legs.len(), 2);
         assert_eq!(
             p.legs[0],
@@ -446,8 +500,132 @@ mod tests {
         assert_eq!(p.legs[0].from(), &AccountId::from("savings"));
     }
 
+    fn indra(liquid_for: &[&str]) -> Vec<Bridges> {
+        vec![Bridges {
+            provider: "Indra".into(),
+            pay: vec![
+                (Method::LiquidAddress, Method::Bolt11),
+                (Method::Bolt11, Method::LiquidAddress),
+            ],
+            liquid_for: liquid_for.iter().map(|s| (*s).into()).collect(),
+        }]
+    }
+
+    fn with_liquid() -> Vec<AccountInfo> {
+        let mut a = setup();
+        a.push(acct(
+            "liquid",
+            RailKind::Liquid,
+            &[Method::LiquidAddress],
+            &[Method::LiquidAddress],
+            400_000,
+        ));
+        a
+    }
+
+    fn lq(amount: Sats) -> PaymentRequest {
+        PaymentRequest::LiquidAddress {
+            address: "lq1qq…".into(),
+            amount_sat: Some(amount),
+        }
+    }
+
+    #[test]
+    fn a_liquid_account_and_spending_swap_both_ways_in_one_step() {
+        let accounts = with_liquid();
+        let out = plan_move(&accounts, &indra(&[]), &"liquid".into(), &"spending".into(), 50_000).unwrap();
+        assert_eq!(
+            out.legs,
+            vec![Leg::SwapToAccount {
+                from: "liquid".into(),
+                to: "spending".into(),
+                provider: "Indra".into(),
+                pay_method: Method::LiquidAddress,
+                method: Method::Bolt11,
+            }]
+        );
+        let back = plan_move(&accounts, &indra(&[]), &"spending".into(), &"liquid".into(), 20_000).unwrap();
+        assert_eq!(
+            back.legs,
+            vec![Leg::SwapToAccount {
+                from: "spending".into(),
+                to: "liquid".into(),
+                provider: "Indra".into(),
+                pay_method: Method::Bolt11,
+                method: Method::LiquidAddress,
+            }]
+        );
+        // Ecash speaks Lightning too.
+        assert!(matches!(
+            plan_move(&accounts, &indra(&[]), &"liquid".into(), &"cashu".into(), 1_000).unwrap().legs[0],
+            Leg::SwapToAccount { .. }
+        ));
+    }
+
+    #[test]
+    fn liquid_and_onchain_have_no_single_route() {
+        // The service has no on-chain swaps: the app offers two steps
+        // through Spending instead.
+        let accounts = with_liquid();
+        assert!(plan_move(&accounts, &indra(&[]), &"liquid".into(), &"savings".into(), 50_000).is_err());
+        assert!(plan_move(&accounts, &indra(&[]), &"savings".into(), &"liquid".into(), 50_000).is_err());
+    }
+
+    #[test]
+    fn moves_between_other_accounts_are_as_they_were() {
+        // With a Liquid account and the swap provider present, every pair
+        // of the old accounts plans exactly as it does without them.
+        let (old, new) = (setup(), with_liquid());
+        for a in &old {
+            for b in &old {
+                let before = plan_move(&old, &boltz(), &a.id, &b.id, 1_000).ok().map(|p| p.legs);
+                let after = plan_move(&new, &indra(&["spending"]), &a.id, &b.id, 1_000).ok().map(|p| p.legs);
+                assert_eq!(before, after, "{} to {}", a.id, b.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_liquid_account_pays_liquid_itself_and_lightning_by_swap() {
+        let accounts = with_liquid();
+        let p = plan_payment(&accounts, &indra(&[]), &"liquid".into(), &lq(5_000), 5_000).unwrap();
+        assert!(matches!(&p.legs[..], [Leg::ToExternal { .. }]));
+        let invoice = PaymentRequest::Bolt11 { invoice: "lnbc…".into() };
+        let p = plan_payment(&accounts, &indra(&[]), &"liquid".into(), &invoice, 5_000).unwrap();
+        assert!(matches!(
+            &p.legs[..],
+            [Leg::ViaSwap { pay_method: Method::LiquidAddress, .. }]
+        ));
+        // Asked to pick, a Liquid address is paid from the Liquid account.
+        let p = choose_payer(&accounts, &indra(&["spending"]), &lq(5_000), 5_000).unwrap();
+        assert_eq!(p.legs[0].from(), &AccountId::from("liquid"));
+    }
+
+    #[test]
+    fn other_accounts_pay_liquid_only_with_their_switch_on() {
+        let accounts = setup();
+        // Off (the default): Spending can't pay a Liquid address.
+        assert!(plan_payment(&accounts, &indra(&[]), &"spending".into(), &lq(5_000), 5_000).is_err());
+        assert!(choose_payer(&accounts, &indra(&[]), &lq(5_000), 5_000).is_err());
+        // On for Spending: it swaps over Lightning.
+        let on = indra(&["spending"]);
+        let p = plan_payment(&accounts, &on, &"spending".into(), &lq(5_000), 5_000).unwrap();
+        assert!(matches!(&p.legs[..], [Leg::ViaSwap { pay_method: Method::Bolt11, .. }]));
+        // Ecash has its own switch, still off.
+        assert!(matches!(
+            plan_payment(&accounts, &on, &"cashu".into(), &lq(1_000), 1_000).unwrap().legs[0],
+            Leg::ToAccount { .. }
+        ));
+        // Switches change nothing for ordinary payments.
+        let invoice = PaymentRequest::Bolt11 { invoice: "lnbc…".into() };
+        assert_eq!(
+            plan_payment(&accounts, &indra(&[]), &"spending".into(), &invoice, 1_000).unwrap(),
+            plan_payment(&accounts, &on, &"spending".into(), &invoice, 1_000).unwrap()
+        );
+    }
+
     #[test]
     fn same_account_has_no_route() {
-        assert!(plan_move(&setup(), &"savings".into(), &"savings".into(), 1).is_err());
+        assert!(plan_move(&setup(), &boltz(), &"savings".into(), &"savings".into(), 1).is_err());
     }
 }

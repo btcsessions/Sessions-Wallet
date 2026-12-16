@@ -33,6 +33,8 @@ pub enum RailKind {
     Spark,
     /// Cashu ecash held against a mint (CDK).
     Ecash,
+    /// L-BTC on the Liquid sidechain (LWK).
+    Liquid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, PartialOrd, Ord)]

@@ -16,7 +16,10 @@
 //!
 //! See `README.md` for trust assumptions and the recovery story.
 
+mod account;
 mod esplora;
+
+pub use account::{descriptor_for, LiquidAccount, LiquidConfig, DEFAULT_LIQUID_ESPLORA};
 mod fees;
 mod keys;
 mod state;
@@ -30,7 +33,7 @@ use async_trait::async_trait;
 use boltz_client::boltz::{
     BoltzApiClientV2, CreateChainRequest, CreateChainResponse, CreateReverseRequest,
     CreateReverseResponse, CreateSubmarineRequest, CreateSubmarineResponse, Side,
-    BOLTZ_MAINNET_URL_V2, BOLTZ_REGTEST,
+    BOLTZ_REGTEST,
 };
 use boltz_client::elements;
 use boltz_client::fees::Fee;
@@ -58,7 +61,8 @@ use crate::state::Action;
 use crate::store::Store;
 pub use crate::store::{Phase, SwapKind, SwapRecord};
 
-const NAME: &str = "boltz";
+/// The provider's name in routes and in front of its errors.
+const NAME: &str = "Indra";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long we keep watching an expired swap's lockup address for a late payment.
 const LATE_PAYMENT_GRACE_SECS: u64 = 7 * 24 * 3600;
@@ -83,6 +87,8 @@ pub struct BoltzConfig {
     pub liquid_esplora: Option<String>,
     /// Bitcoin Esplora base URL, e.g. `https://blockstream.info/api`.
     pub bitcoin_esplora: Option<String>,
+    /// The swap service's API, when not the default ([`INDRA_URL`] on mainnet).
+    pub api_url: Option<String>,
 }
 
 impl std::fmt::Debug for BoltzConfig {
@@ -93,6 +99,7 @@ impl std::fmt::Debug for BoltzConfig {
             .field("mnemonic", &"<redacted>")
             .field("liquid_esplora", &self.liquid_esplora)
             .field("bitcoin_esplora", &self.bitcoin_esplora)
+            .field("api_url", &self.api_url)
             .finish()
     }
 }
@@ -112,15 +119,51 @@ pub struct BoltzSwaps {
     driver: Mutex<()>,
     /// Swap index reconciled with Boltz's restore index in this process.
     index_synced: Mutex<bool>,
+    /// The service's terms as last read, for estimates on screen. Creating
+    /// a swap always reads them afresh.
+    terms: Mutex<Option<(std::time::Instant, Terms)>>,
+}
+
+/// How long terms read for an estimate are reused (the swap screens ask on
+/// every keystroke; the service is asked at most this often).
+const TERMS_TTL: Duration = Duration::from_secs(60);
+
+/// Limits and fees of the two swaps the service offers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Terms {
+    /// Lightning → Liquid (the invoice is what the payer hands over).
+    reverse: fees::PairTerms,
+    /// Liquid → Lightning (the invoice is what arrives).
+    submarine: fees::PairTerms,
+}
+
+/// Where a journal's key numbering starts when the service can't say which
+/// keys this phrase has used: unchanged once any key has been handed out,
+/// else seconds since 1 Jan 2026 (kept under 2^31, a normal BIP32 index).
+/// Seconds, so a second device set up later starts ahead of every key the
+/// first one has used: nobody makes swaps faster than one a second.
+fn fresh_start_index(next_index: u64, now: u64) -> u64 {
+    const JAN_2026: u64 = 1_767_225_600;
+    if next_index > 0 {
+        return next_index;
+    }
+    now.saturating_sub(JAN_2026).clamp(1, (1 << 31) - 1_000_000)
 }
 
 fn rail(e: impl std::fmt::Display) -> Error {
     Error::rail(NAME, e)
 }
 
-/// Shown when Boltz can't be reached or answers with a server error.
+/// The swap service: Indra, run by JAN3 (Aqua). It speaks Boltz's API, for
+/// Lightning ↔ Liquid only: it has no on-chain (chain) swaps.
+pub const INDRA_URL: &str = "https://indra.aquabtc.com/v2";
+/// Sent with every swap this wallet creates, so the service credits it to
+/// Sessions Wallet. The service ignores an id it doesn't know.
+pub const REFERRAL_ID: &str = "dnr6ohehgkqpbl7t";
+
+/// Shown when the swap service can't be reached or answers with a server error.
 pub const BOLTZ_PAUSED: &str =
-    "Boltz has paused its swap service (since August 2026), so Liquid payments aren't available right now.";
+    "The Liquid swap service can't be reached right now. Nothing was sent. Try again in a little while.";
 
 /// Whether a Boltz API error means the service is down: no connection
 /// (refused, DNS, timeout) or a 5xx answer such as 503.
@@ -256,7 +299,7 @@ impl BoltzSwaps {
                 BoltzNetwork::Mainnet,
                 LiquidChain::Liquid,
                 BitcoinChain::Bitcoin,
-                BOLTZ_MAINNET_URL_V2,
+                INDRA_URL,
                 DEFAULT_LIQUID_MAINNET_NODE,
                 DEFAULT_MAINNET_NODE,
             ),
@@ -270,7 +313,7 @@ impl BoltzSwaps {
             ),
             other => {
                 return Err(Error::Network(format!(
-                    "Boltz swaps are only available on mainnet and regtest, not {other:?}"
+                    "Liquid swaps are only available on mainnet and regtest, not {other:?}"
                 )))
             }
         };
@@ -304,7 +347,10 @@ impl BoltzSwaps {
             lchain,
             bchain,
             keys,
-            api: BoltzApiClientV2::new(api_url.to_string(), Some(HTTP_TIMEOUT)),
+            api: BoltzApiClientV2::new(
+                cfg.api_url.as_deref().unwrap_or(api_url).trim_end_matches('/').to_string(),
+                Some(HTTP_TIMEOUT),
+            ),
             chain,
             liquid: Esplora::new(&liquid_url, HTTP_TIMEOUT),
             bitcoin: Esplora::new(&bitcoin_url, HTTP_TIMEOUT),
@@ -312,7 +358,45 @@ impl BoltzSwaps {
             data_dir: cfg.data_dir,
             driver: Mutex::new(()),
             index_synced: Mutex::new(false),
+            terms: Mutex::new(None),
         })
+    }
+
+    async fn terms(&self) -> Result<Terms> {
+        let mut cached = self.terms.lock().await;
+        if let Some((at, t)) = *cached {
+            if at.elapsed() < TERMS_TTL {
+                return Ok(t);
+            }
+        }
+        let rev = self.api.get_reverse_pairs().await.map_err(boltz_api)?;
+        let rp = rev
+            .get_btc_to_lbtc_pair()
+            .ok_or_else(|| rail("The swap service isn't offering Lightning → Liquid swaps right now"))?;
+        let sub = self.api.get_submarine_pairs().await.map_err(boltz_api)?;
+        let sp = sub
+            .get_lbtc_to_btc_pair()
+            .ok_or_else(|| rail("The swap service isn't offering Liquid → Lightning swaps right now"))?;
+        let t = Terms {
+            reverse: fees::PairTerms {
+                min: rp.limits.minimal,
+                max: rp.limits.maximal,
+                pct: rp.fees.percentage,
+                fixed: rp
+                    .fees
+                    .miner_fees
+                    .lockup
+                    .saturating_add(fees::liquid_claim_fee(rp.fees.miner_fees.claim)),
+            },
+            submarine: fees::PairTerms {
+                min: sp.limits.minimal,
+                max: sp.limits.maximal,
+                pct: sp.fees.percentage,
+                fixed: sp.fees.miner_fees,
+            },
+        };
+        *cached = Some((std::time::Instant::now(), t));
+        Ok(t)
     }
 
     /// Every swap this provider knows about.
@@ -374,18 +458,23 @@ impl BoltzSwaps {
             if !*synced {
                 // After a restore on a new device the journal is empty; ask
                 // Boltz which keys this seed already used so none is reused.
-                let r = self
+                // The service may not keep such an index (Indra's
+                // documentation lists none). Then a journal that has never
+                // handed out a key starts from the clock instead of zero:
+                // seconds since 2026, which no earlier install of this
+                // wallet can have reached by counting swaps.
+                let boltz_next = match self
                     .api
                     .post_swap_restore_index(&self.keys.xpub(), Some("m".to_string()), None)
                     .await
-                    .map_err(|e| {
-                        if boltz_unavailable(&e) {
-                            boltz_api(e)
-                        } else {
-                            rail(format!("couldn't check previously used swap keys: {e}"))
-                        }
-                    })?;
-                let boltz_next = u64::try_from(r.index + 1).unwrap_or(0);
+                {
+                    Ok(r) => u64::try_from(r.index + 1).unwrap_or(0),
+                    Err(e) if boltz_unavailable(&e) => return Err(boltz_api(e)),
+                    Err(e) => {
+                        tracing::info!("no swap key index from the service ({e}); starting from the clock");
+                        fresh_start_index(self.store.lock().await.next_index, now())
+                    }
+                };
                 let mut s = self.store.lock().await;
                 if boltz_next > s.next_index {
                     let mut next = s.clone();
@@ -421,6 +510,8 @@ impl BoltzSwaps {
         Ok(a)
     }
 
+    // Only the chain swap below uses this.
+    #[allow(dead_code)]
     fn check_btc_address(&self, address: &str) -> Result<()> {
         boltz_client::bitcoin::Address::from_str(address)
             .map_err(|e| rail(format!("invalid refund address: {e}")))?
@@ -475,7 +566,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_reverse_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_btc_to_lbtc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering Lightning → Liquid swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering Lightning → Liquid swaps right now"))?;
         let claim_fee = fees::liquid_claim_fee(pair.fees.miner_fees.claim);
         let q = fees::quote_reverse(
             target,
@@ -506,7 +597,7 @@ impl BoltzSwaps {
                 description_hash: None,
                 address: None,
                 address_signature: None,
-                referral_id: None,
+                referral_id: Some(REFERRAL_ID.into()),
                 webhook: None,
             })
             .await
@@ -517,17 +608,17 @@ impl BoltzSwaps {
         let invoice = resp
             .invoice
             .clone()
-            .ok_or_else(|| rail("Boltz returned no invoice"))?;
+            .ok_or_else(|| rail("the swap service returned no invoice"))?;
         let (_, inv_amount) = self.parse_invoice(&invoice)?;
         if inv_amount != q.invoice_sat {
             return Err(rail(format!(
-                "Boltz's invoice is for {inv_amount} sats, expected {}",
+                "the swap service's invoice is for {inv_amount} sats, expected {}",
                 q.invoice_sat
             )));
         }
         if resp.onchain_amount < q.onchain_needed_sat {
             return Err(rail(format!(
-                "Boltz would lock {} sats, {} are needed to deliver {target}",
+                "the swap service would lock {} sats, {} are needed to deliver {target}",
                 resp.onchain_amount, q.onchain_needed_sat
             )));
         }
@@ -576,6 +667,9 @@ impl BoltzSwaps {
         })
     }
 
+    // Not offered while the swap service has no on-chain swaps (Indra has
+    // none). Kept, with its tests, for a service that does.
+    #[allow(dead_code)]
     async fn chain_swap(
         &self,
         destination: &str,
@@ -589,7 +683,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_chain_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_btc_to_lbtc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering BTC → Liquid swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering BTC → Liquid swaps right now"))?;
         let claim_fee = fees::liquid_claim_fee(pair.fees.miner_fees.user.claim);
         let q = fees::quote_chain(
             target,
@@ -620,7 +714,7 @@ impl BoltzSwaps {
                 user_lock_amount: None,
                 server_lock_amount: Some(q.server_lock_sat),
                 pair_hash: Some(pair.hash.clone()),
-                referral_id: None,
+                referral_id: Some(REFERRAL_ID.into()),
                 webhook: None,
             })
             .await
@@ -694,7 +788,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_reverse_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_btc_to_btc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering Lightning → on-chain swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering Lightning → on-chain swaps right now"))?;
         fees::check_limits(
             amount,
             pair.limits.minimal,
@@ -726,7 +820,7 @@ impl BoltzSwaps {
                 description_hash: None,
                 address: None,
                 address_signature: None,
-                referral_id: None,
+                referral_id: Some(REFERRAL_ID.into()),
                 webhook: None,
             })
             .await
@@ -737,18 +831,18 @@ impl BoltzSwaps {
         let invoice = resp
             .invoice
             .clone()
-            .ok_or_else(|| rail("Boltz returned no invoice"))?;
+            .ok_or_else(|| rail("the swap service returned no invoice"))?;
         let (inv, inv_amount) = self.parse_invoice(&invoice)?;
         if inv_amount != amount {
             return Err(rail(format!(
-                "Boltz's invoice is for {inv_amount} sats, expected {amount}"
+                "the swap service's invoice is for {inv_amount} sats, expected {amount}"
             )));
         }
         fees::check_boltz_lock(&q, resp.onchain_amount, amount)?;
         let t = now();
         let expires_at = inv.expires_at().map(|d| d.as_secs()).unwrap_or(t);
         if expires_at < t + MIN_RECEIVE_WINDOW_SECS {
-            return Err(rail("Boltz's invoice expires too soon"));
+            return Err(rail("the swap service's invoice expires too soon"));
         }
         let receive = resp.onchain_amount.saturating_sub(claim_fee);
 
@@ -784,7 +878,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_chain_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_lbtc_to_btc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering Liquid → on-chain swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering Liquid → on-chain swaps right now"))?;
         fees::check_limits(
             amount,
             pair.limits.minimal,
@@ -816,7 +910,7 @@ impl BoltzSwaps {
                 user_lock_amount: Some(amount),
                 server_lock_amount: None,
                 pair_hash: Some(pair.hash.clone()),
-                referral_id: None,
+                referral_id: Some(REFERRAL_ID.into()),
                 webhook: None,
             })
             .await
@@ -831,7 +925,7 @@ impl BoltzSwaps {
         .map_err(rail)?;
         if resp.lockup_details.amount != amount {
             return Err(rail(format!(
-                "Boltz asked for {} sats of L-BTC, expected {amount}",
+                "the swap service asked for {} sats of L-BTC, expected {amount}",
                 resp.lockup_details.amount
             )));
         }
@@ -845,7 +939,7 @@ impl BoltzSwaps {
         let blocks_left = resp.lockup_details.timeout_block_height.saturating_sub(tip);
         let expires_at = t + (u64::from(blocks_left) * 60 / 2).min(MAX_RECEIVE_WINDOW_SECS);
         if expires_at < t + MIN_RECEIVE_WINDOW_SECS {
-            return Err(rail("Boltz's swap window is too short"));
+            return Err(rail("the swap service's window is too short"));
         }
         let receive = resp.claim_details.amount.saturating_sub(claim_fee);
 
@@ -905,7 +999,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_submarine_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_lbtc_to_btc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering Liquid → Lightning swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering Liquid → Lightning swaps right now"))?;
         fees::check_limits(
             amount,
             pair.limits.minimal,
@@ -913,6 +1007,9 @@ impl BoltzSwaps {
             "A Liquid → Lightning swap",
         )?;
         let max_fee = fees::submarine_max_fee(amount, pair.fees.percentage, pair.fees.miner_fees)?;
+        // Read before the swap is created, so a chain server that can't be
+        // reached leaves nothing behind on the swap service.
+        let tip = self.liquid.tip_height().await.map_err(|e| Error::Network(format!("Couldn't reach the Liquid server. Nothing was sent. ({e})")))?;
 
         let index = self.alloc_indices(1).await?;
         let refund_pk = self.keys.public_key(index)?;
@@ -924,7 +1021,7 @@ impl BoltzSwaps {
                 invoice: invoice.clone(),
                 refund_public_key: refund_pk,
                 pair_hash: Some(pair.hash.clone()),
-                referral_id: None,
+                referral_id: Some(REFERRAL_ID.into()),
                 webhook: None,
             })
             .await
@@ -934,17 +1031,16 @@ impl BoltzSwaps {
             .map_err(rail)?;
         if resp.expected_amount <= amount || resp.expected_amount - amount > max_fee {
             return Err(rail(format!(
-                "Boltz asked for {} sats to pay a {amount} sat invoice (max fee {max_fee})",
+                "the swap service asked for {} sats to pay a {amount} sat invoice (max fee {max_fee})",
                 resp.expected_amount
             )));
         }
         self.parse_liquid(&resp.address)?;
         // Stop showing the address well before Boltz's timeout (Liquid: ~1 block/minute).
-        let tip = self.liquid.tip_height().await.map_err(rail)?;
         let blocks_left = resp.timeout_block_height.saturating_sub(u64::from(tip));
         let expires_at = inv_expiry.min(t + blocks_left * 60 / 2);
         if expires_at < t + MIN_RECEIVE_WINDOW_SECS {
-            return Err(rail("Boltz's swap window is too short"));
+            return Err(rail("the swap service's window is too short"));
         }
 
         let record = SwapRecord {
@@ -1028,6 +1124,14 @@ impl BoltzSwaps {
                 Ok(())
             }
             Action::Refund => self.refund_btc(r).await,
+            // The swap failed with L-BTC locked. When one of our own Liquid
+            // accounts paid, its money goes straight back to it (with the
+            // service's co-signature, or alone once the swap's timeout has
+            // passed; until then this is tried again each round). An
+            // outside sender's lockup needs a person: where to return it.
+            Action::Rescue if r.kind == SwapKind::Submarine && r.refund_address.is_some() => {
+                self.refund_liquid(r).await
+            }
             Action::Rescue => {
                 r.phase = Phase::NeedsRescue;
                 Ok(())
@@ -1043,7 +1147,7 @@ impl BoltzSwaps {
             {
                 if status == "transaction.refunded" {
                     r.phase = Phase::Failed;
-                    return Err(rail("Boltz refunded its lockup after our preimage was revealed; contact Boltz support with this swap id"));
+                    return Err(rail("Boltz refunded its lockup after our preimage was revealed; contact the swap service's support with this swap id"));
                 }
                 // Boltz may already have settled our payment: we must claim.
                 self.claim_any(r).await
@@ -1147,7 +1251,7 @@ impl BoltzSwaps {
                     .await
                     .map_err(boltz_api)?
                     .server_lock
-                    .ok_or_else(|| rail("Boltz hasn't locked its side yet"))?
+                    .ok_or_else(|| rail("the swap service hasn't locked its side yet"))?
                     .transaction
                     .id;
                 (
@@ -1285,7 +1389,7 @@ impl BoltzSwaps {
                     .await
                     .map_err(boltz_api)?
                     .server_lock
-                    .ok_or_else(|| rail("Boltz hasn't locked its side yet"))?
+                    .ok_or_else(|| rail("the swap service hasn't locked its side yet"))?
                     .transaction
                     .id;
                 (
@@ -1417,7 +1521,7 @@ impl BoltzSwaps {
         let pairs = self.api.get_chain_pairs().await.map_err(boltz_api)?;
         let pair = pairs
             .get_lbtc_to_btc_pair()
-            .ok_or_else(|| rail("Boltz isn't offering Liquid → on-chain swaps right now"))?;
+            .ok_or_else(|| rail("The swap service isn't offering Liquid → on-chain swaps right now"))?;
         fees::check_limits(
             paid,
             pair.limits.minimal,
@@ -1630,7 +1734,7 @@ impl BoltzSwaps {
                 let tip = self.bitcoin.tip_height().await.map_err(rail)?;
                 let timeout = resp.lockup_details.timeout_block_height;
                 if tip < timeout {
-                    return Err(rail(format!("Boltz didn't co-sign the refund ({e}); it can be refunded alone after block {timeout}")));
+                    return Err(rail(format!("the swap service didn't co-sign the refund ({e}); it can be refunded alone after block {timeout}")));
                 }
                 script.construct_refund(params(false)).await.map_err(rail)?
             }
@@ -1716,7 +1820,7 @@ impl BoltzSwaps {
                 let tip = self.liquid.tip_height().await.map_err(rail)?;
                 if u64::from(tip) < timeout {
                     return Err(rail(format!(
-                        "Boltz didn't co-sign the refund ({e}); it can be refunded alone after Liquid block {timeout}"
+                        "the swap service didn't co-sign the refund ({e}); it can be refunded alone after Liquid block {timeout}"
                     )));
                 }
                 script.construct_refund(params(false)).await.map_err(rail)?
@@ -1867,10 +1971,16 @@ impl SwapProvider for BoltzSwaps {
         NAME
     }
 
+    /// * A Liquid address, paid from Lightning (reverse swap).
+    /// * A Lightning invoice, paid from Liquid (submarine swap): this is how
+    ///   a Liquid account pays Lightning and moves sats to Spending.
+    ///
+    /// The service has no on-chain swaps, so BTC → Liquid is no longer
+    /// offered. The chain-swap code stays for any old swap in the journal.
     fn pay_bridges(&self) -> Vec<(Method, Method)> {
         vec![
             (Method::LiquidAddress, Method::Bolt11),
-            (Method::LiquidAddress, Method::BitcoinAddress),
+            (Method::Bolt11, Method::LiquidAddress),
         ]
     }
 
@@ -1891,6 +2001,54 @@ impl SwapProvider for BoltzSwaps {
         payer_method: Method,
         refund_address: Option<String>,
     ) -> Result<BridgedPayment> {
+        // A Lightning invoice, paid with L-BTC: the same submarine swap that
+        // receives Liquid into Lightning, seen from the payer's side.
+        if let (PaymentRequest::Bolt11 { invoice }, Method::LiquidAddress) = (&target, payer_method) {
+            let (_, invoice_sat) = self.parse_invoice(invoice)?;
+            if amount_sat != 0 && amount_sat != invoice_sat {
+                return Err(Error::Invalid(format!("That invoice is for {invoice_sat} sats")));
+            }
+            let lockup = self
+                .receive_lbtc_to_ln(ReceiveTarget {
+                    method: Method::Bolt11,
+                    request: invoice.clone(),
+                    amount_sat: Some(invoice_sat),
+                    fee_sat: None,
+                    expires_at: None,
+                    watch_id: None,
+                    via: None,
+                })
+                .await?;
+            let pay_sat = lockup.amount_sat.ok_or_else(|| rail("the swap came back without an amount"))?;
+            let swap_id = self
+                .store
+                .lock()
+                .await
+                .swaps
+                .iter()
+                .rev()
+                .find(|r| r.kind == SwapKind::Submarine && r.invoice.as_deref() == Some(&invoice.to_ascii_lowercase()))
+                .map(|r| r.id.clone())
+                .ok_or_else(|| rail("the swap wasn't recorded"))?;
+            // Our own account is paying: if the swap fails, the L-BTC goes
+            // back to it by itself (see `drive`).
+            if let Some(refund) = refund_address.as_deref() {
+                self.parse_liquid(refund)?;
+                let store = self.store.lock().await;
+                if let Some(mut r) = store.get(&swap_id).cloned() {
+                    r.refund_address = Some(refund.to_string());
+                    drop(store);
+                    self.put(&r).await?;
+                }
+            }
+            let address = fees::address_of_bip21(&lockup.request).to_string();
+            return Ok(BridgedPayment {
+                swap_id,
+                pay: PaymentRequest::LiquidAddress { address, amount_sat: Some(pay_sat) },
+                amount_sat: pay_sat,
+                swap_fee_sat: pay_sat - invoice_sat,
+            });
+        }
         let PaymentRequest::LiquidAddress { address, .. } = &target else {
             return Err(Error::Unsupported(format!("swap to {:?}", target.method())));
         };
@@ -1900,7 +2058,6 @@ impl SwapProvider for BoltzSwaps {
         self.parse_liquid(address)?;
         match payer_method {
             Method::Bolt11 => self.reverse_swap(address, amount_sat).await,
-            Method::BitcoinAddress => self.chain_swap(address, amount_sat, refund_address).await,
             other => Err(Error::Unsupported(format!(
                 "pay a Liquid address with {other:?}"
             ))),
@@ -1932,6 +2089,20 @@ impl SwapProvider for BoltzSwaps {
         }
     }
 
+    async fn pay_estimate(
+        &self,
+        target: Method,
+        pay_method: Method,
+        budget_sat: Option<Sats>,
+    ) -> Result<Option<sessions_core::SwapEstimate>> {
+        let terms = self.terms().await?;
+        Ok(match (target, pay_method) {
+            (Method::LiquidAddress, Method::Bolt11) => Some(fees::estimate_reverse(&terms.reverse, budget_sat)),
+            (Method::Bolt11, Method::LiquidAddress) => Some(fees::estimate_submarine(&terms.submarine, budget_sat)),
+            _ => None,
+        })
+    }
+
     async fn receive_quote(
         &self,
         outside: Method,
@@ -1942,7 +2113,7 @@ impl SwapProvider for BoltzSwaps {
             (Method::Bolt11, Method::BitcoinAddress) => {
                 let pairs = self.api.get_reverse_pairs().await.map_err(boltz_api)?;
                 let pair = pairs.get_btc_to_btc_pair().ok_or_else(|| {
-                    rail("Boltz isn't offering Lightning → on-chain swaps right now")
+                    rail("The swap service isn't offering Lightning → on-chain swaps right now")
                 })?;
                 let rate = self.btc_fee_rate(BTC_CLAIM_TARGET_BLOCKS).await?;
                 let claim = fees::btc_claim_fee(pair.fees.miner_fees.claim, rate);
@@ -1958,7 +2129,7 @@ impl SwapProvider for BoltzSwaps {
             (Method::LiquidAddress, Method::BitcoinAddress) => {
                 let pairs = self.api.get_chain_pairs().await.map_err(boltz_api)?;
                 let pair = pairs.get_lbtc_to_btc_pair().ok_or_else(|| {
-                    rail("Boltz isn't offering Liquid → on-chain swaps right now")
+                    rail("The swap service isn't offering Liquid → on-chain swaps right now")
                 })?;
                 let rate = self.btc_fee_rate(BTC_CLAIM_TARGET_BLOCKS).await?;
                 let claim = fees::btc_claim_fee(pair.fees.miner_fees.user.claim, rate);
@@ -1976,7 +2147,7 @@ impl SwapProvider for BoltzSwaps {
             (Method::LiquidAddress, Method::Bolt11) => {
                 let pairs = self.api.get_submarine_pairs().await.map_err(boltz_api)?;
                 let pair = pairs.get_lbtc_to_btc_pair().ok_or_else(|| {
-                    rail("Boltz isn't offering Liquid → Lightning swaps right now")
+                    rail("The swap service isn't offering Liquid → Lightning swaps right now")
                 })?;
                 fees::receive_quote(
                     pair.limits.minimal,
@@ -2038,7 +2209,91 @@ mod tests {
             mnemonic: CHILD.into(),
             liquid_esplora: None,
             bitcoin_esplora: None,
+            api_url: None,
         }
+    }
+
+    /// Talks to the real Indra with a throwaway phrase: reads its limits,
+    /// then creates (and never funds) one small swap each way, exactly as
+    /// the wallet does. Run by hand: `cargo test -p rail-liquid live_indra
+    /// -- --ignored --nocapture`. Be gentle: each run leaves two unpaid
+    /// swaps on their server.
+    #[tokio::test]
+    #[ignore = "talks to the real Indra server"]
+    async fn live_indra() {
+        let dir = tempfile::tempdir().unwrap();
+        // A phrase of our own for this run, so key numbers never clash.
+        let b = BoltzSwaps::new(cfg(Network::Bitcoin, dir.path())).unwrap();
+
+        let rev = b.api.get_reverse_pairs().await.unwrap();
+        let rp = rev.get_btc_to_lbtc_pair().expect("Lightning → Liquid pair");
+        println!("reverse  limits {}..{} fee {}% claim {} lockup {}",
+            rp.limits.minimal, rp.limits.maximal, rp.fees.percentage,
+            rp.fees.miner_fees.claim, rp.fees.miner_fees.lockup);
+        let sub = b.api.get_submarine_pairs().await.unwrap();
+        let sp = sub.get_lbtc_to_btc_pair().expect("Liquid → Lightning pair");
+        println!("submarine limits {}..{} fee {}% miner {}",
+            sp.limits.minimal, sp.limits.maximal, sp.fees.percentage, sp.fees.miner_fees);
+
+        // Above the cap is refused before anything is created.
+        let secp = elements::secp256k1_zkp::Secp256k1::new();
+        let k = elements::secp256k1_zkp::SecretKey::from_slice(&[7u8; 32]).unwrap();
+        let pk = elements::bitcoin::PublicKey::new(k.public_key(&secp));
+        let blinder = elements::secp256k1_zkp::PublicKey::from_secret_key(
+            &secp,
+            &elements::secp256k1_zkp::SecretKey::from_slice(&[9u8; 32]).unwrap(),
+        );
+        let addr = elements::Address::p2wpkh(&pk, Some(blinder), &elements::AddressParams::LIQUID).to_string();
+        let target = |sat| PaymentRequest::LiquidAddress { address: addr.clone(), amount_sat: Some(sat) };
+        let over = b.bridge_payment(target(rp.limits.maximal + 1), rp.limits.maximal + 1, Method::Bolt11, None).await;
+        println!("over the cap: {:?}", over.as_ref().err().map(|e| e.to_string()));
+        assert!(over.is_err());
+        assert!(b.store.lock().await.swaps.is_empty());
+
+        // Lightning → Liquid, 2,000 sats to arrive.
+        let r = b.bridge_payment(target(2_000), 2_000, Method::Bolt11, None).await.unwrap();
+        println!("reverse  swap {} pay {} sats (fee {})", r.swap_id, r.amount_sat, r.swap_fee_sat);
+        let PaymentRequest::Bolt11 { invoice } = &r.pay else { panic!("expected an invoice") };
+        let first_index = b.store.lock().await.swaps[0].key_index;
+        println!("first key number {first_index}");
+        assert!(first_index > 30_000_000, "no index on the service: numbering starts from the clock");
+
+        // Liquid → Lightning, paying the invoice Indra itself just made.
+        let s = b
+            .bridge_payment(PaymentRequest::Bolt11 { invoice: invoice.clone() }, 0, Method::LiquidAddress, None)
+            .await;
+        match s {
+            Ok(s) => {
+                println!("submarine swap {} lock {} sats (fee {})", s.swap_id, s.amount_sat, s.swap_fee_sat);
+                let PaymentRequest::LiquidAddress { address, amount_sat } = &s.pay else { panic!("expected a Liquid address") };
+                b.parse_liquid(address).unwrap();
+                assert_eq!(*amount_sat, Some(s.amount_sat));
+                assert!(s.swap_fee_sat > 0 && s.swap_fee_sat < 100);
+            }
+            // Their node may refuse an invoice of its own; say what it said.
+            Err(e) => println!("submarine create answered: {e}"),
+        }
+        b.tick().await.unwrap();
+        for r in &b.store.lock().await.swaps {
+            println!("{} {:?} {:?}", r.id, r.kind, r.phase);
+        }
+    }
+
+    #[test]
+    fn a_fresh_journal_starts_from_the_clock_when_the_service_has_no_index() {
+        // 16 Dec 2026.
+        let now = 1_797_400_000;
+        let start = fresh_start_index(0, now);
+        assert_eq!(start, now - 1_767_225_600);
+        assert!(start > 30_000_000 && start < (1 << 31));
+        // A device set up a minute later starts 60 keys ahead.
+        assert_eq!(fresh_start_index(0, now + 60), start + 60);
+        // Decades on, still a normal index.
+        assert!(fresh_start_index(0, now + 60 * 365 * 86_400) < (1 << 31));
+        // A journal already in use is left alone.
+        assert_eq!(fresh_start_index(7, now), 7);
+        // A clock before 2026 still gives a usable index.
+        assert_eq!(fresh_start_index(0, 0), 1);
     }
 
     #[test]
@@ -2070,14 +2325,19 @@ mod tests {
     fn bridges() {
         let dir = tempfile::tempdir().unwrap();
         let b = BoltzSwaps::new(cfg(Network::Bitcoin, dir.path())).unwrap();
-        assert_eq!(b.name(), "boltz");
+        assert_eq!(b.name(), "Indra");
         assert!(b
             .pay_bridges()
             .contains(&(Method::LiquidAddress, Method::Bolt11)));
+        // Liquid pays Lightning (a Liquid account moving sats to Spending).
         assert!(b
             .pay_bridges()
-            .contains(&(Method::LiquidAddress, Method::BitcoinAddress)));
-        // Boltz is paused: the on-chain receive bridges aren't advertised.
+            .contains(&(Method::Bolt11, Method::LiquidAddress)));
+        // The service has no on-chain swaps: none is offered, either way.
+        assert!(b
+            .pay_bridges()
+            .iter()
+            .all(|(a, b)| *a != Method::BitcoinAddress && *b != Method::BitcoinAddress));
         assert_eq!(
             b.receive_bridges(),
             vec![(Method::LiquidAddress, Method::Bolt11)]

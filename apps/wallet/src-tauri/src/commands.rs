@@ -1459,6 +1459,19 @@ async fn remove_account_here(state: &AppState, id: &AccountId) -> Result<()> {
         return state.private_remove(&id).await.map(|_| ());
     }
     let w = wallet(state).await?;
+    // The Liquid account: a setting of its own (see `liquid`).
+    if id.0 == crate::liquid::ACCOUNT_ID {
+        state.check_screen()?;
+        if let Ok(a) = w.account(&id).await {
+            let b = a.info().await?.balance;
+            if b.confirmed + b.pending_in + b.pending_out > 0 {
+                return Err(Error::Invalid(
+                    "Move the funds out first. Only empty accounts can be removed".into(),
+                ));
+            }
+        }
+        return state.liquid_remove().await;
+    }
     // An ecash wallet goes with all its mints, switched off or not. What a
     // switched-off one holds is read from what this device last knew (no
     // request to the mint).
