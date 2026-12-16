@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, liquid-check]
   pull_request:
   # Run by hand from the Actions tab (e.g. to get a Mac build).
   workflow_dispatch:

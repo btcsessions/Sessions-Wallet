@@ -1,0 +1,24 @@
+name: Liquid live check
+
+# Talks to the real services with throwaway keys. Run by hand, or by
+# pushing to `liquid-check`.
+#  * Indra: reads its limits and creates (never funds) one small swap each way.
+#  * Blockstream's Liquid server: reads the chain for the public test phrase.
+on:
+  push:
+    branches: [liquid-check]
+  workflow_dispatch:
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update -q && sudo apt-get install -y -q protobuf-compiler
+      - run: cargo test -p rail-liquid live_ -- --ignored --nocapture --test-threads 1
