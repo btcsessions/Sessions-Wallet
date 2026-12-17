@@ -10,6 +10,7 @@ import { KeyPicker } from "../hw/KeyPicker";
 import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
 import { Av, BackupGate, KeyDots, Ring, toneOf, useError } from "./GroupParts";
+import { timerText } from "./InheritSheets";
 
 /** Who's in the vault, in a steady order (us first), for names and colours. */
 function people(view: GroupView) {
@@ -113,7 +114,10 @@ function Invite({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
   const notify = useWallet((s) => s.notify);
   const id = view.vault.groupId;
   const here = people(view);
-  const missing = Math.max(0, view.vault.total - here.length - requests.length);
+  // An inheritance vault is two people (the owner holds two of its three keys).
+  const heirs = !!view.vault.timer;
+  const wanted = heirs ? 2 : view.vault.total;
+  const missing = Math.max(0, wanted - here.length - requests.length);
 
   useEffect(() => {
     let live = true;
@@ -156,8 +160,9 @@ function Invite({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
           New invite code
         </button>
       )}
+      {heirs && code && <p className="gv-foot-note" style={{ marginTop: 12 }}>Send this to your heir. They only need Sessions Wallet: no file to store, no words to keep for you.</p>}
       <p className="group-label" style={{ marginTop: 22 }}>
-        People · {here.length} of {view.vault.total}
+        {heirs ? "You and your heir" : "People"} · {here.length} of {wanted}
       </p>
       <div className="group">
         {here.map((p) => (
@@ -216,7 +221,7 @@ function Invite({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
               <Icon name="clock" size={18} />
             </span>
             <span className="who" style={{ color: "var(--label-3)" }}>
-              Waiting for {missing === 1 ? "one more" : `${missing} more`}
+              {heirs ? "Waiting for your heir to join" : `Waiting for ${missing === 1 ? "one more" : `${missing} more`}`}
             </span>
           </div>
         )}
@@ -232,7 +237,9 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
   const s = view.setup!;
-  const slot = view.mySlots.find((i) => !s.slots[i].key) ?? view.mySlots[0];
+  // An inheritance vault: this phone's key goes in by itself; ours to add is the hardware wallet's (the second slot).
+  const heirs = !!s.proposal.timer;
+  const slot = heirs ? 1 : (view.mySlots.find((i) => !s.slots[i].key) ?? view.mySlots[0]);
   const who = people(view);
   const inCount = s.slots.filter((x) => x.key).length;
 
@@ -250,7 +257,45 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
     });
 
   if (hardware) {
-    return <KeyPicker index={slot} phoneUsed taken={s.slots.flatMap((x, i) => (i !== slot && x.fingerprint ? [x.fingerprint] : []))} onCancel={() => setHardware(false)} onPick={submit} />;
+    return <KeyPicker index={slot} only={heirs ? "ledger" : undefined} phoneUsed taken={s.slots.flatMap((x, i) => (i !== slot && x.fingerprint ? [x.fingerprint] : []))} onCancel={() => setHardware(false)} onPick={submit} />;
+  }
+  if (heirs) {
+    return (
+      <Sheet title={view.vault.name} left={<span />} right={<Done />}>
+        <div className="gv">
+          <h2 className="fr-heading">Your two keys</h2>
+          <p className="gv-sub">One on this phone, one on your Ledger.</p>
+          <div style={{ marginTop: 24 }}>
+            <div className="gv-choice" aria-disabled>
+              <span className="ic" aria-hidden>
+                <Icon name="phone" size={26} />
+              </span>
+              <span className="tx">
+                <b>This phone</b>
+                <small>{s.slots[0].key ? "Key added" : "Adding its key…"}</small>
+              </span>
+              {s.slots[0].key && (
+                <span style={{ color: "var(--green)" }} aria-label="Added">
+                  <Icon name="check" size={20} stroke={2.6} />
+                </span>
+              )}
+            </div>
+            <button className="gv-choice" disabled={busy} onClick={() => setHardware(true)}>
+              <span className="ic blue" aria-hidden>
+                <Icon name="device" size={26} />
+              </span>
+              <span className="tx">
+                <b>Add your Ledger</b>
+                <small>USB or Bluetooth. It signs your everyday spends with this phone.</small>
+              </span>
+              <Icon name="chevron" size={18} />
+            </button>
+          </div>
+          <p className="gv-foot-note" style={{ marginTop: 14 }}>Only a Ledger can sign for an inheritance vault in this version.</p>
+          {errorLine}
+        </div>
+      </Sheet>
+    );
   }
   return (
     <Sheet title={view.vault.name} left={<span />} right={<Done />}>
@@ -307,16 +352,24 @@ function Waiting({ view }: { view: GroupView }) {
         <h2 className="fr-heading gv-center" style={{ marginTop: 18 }}>
           {finishing ? "Finishing up" : s ? "Almost there" : "Waiting for everyone"}
         </h2>
-        <p className="gv-sub gv-center">{s ? "The vault finishes by itself when the last key arrives." : "You'll add your key once everyone is in."}</p>
+        <p className="gv-sub gv-center">
+          {view.vault.timer && !view.vault.creator
+            ? "Nothing for you to do. This phone adds its key by itself, and the vault finishes when the owner's keys are in."
+            : s
+              ? "The vault finishes by itself when the last key arrives."
+              : "You'll add your key once everyone is in."}
+        </p>
         <div className="group" style={{ marginTop: 24 }}>
           {who.map((p) => {
-            const slot = s?.slots.find((x) => x.holder === p.pubkey);
+            // Someone with two keys (an inheritance vault's owner) is done when both are in.
+            const theirs = s?.slots.filter((x) => x.holder === p.pubkey) ?? [];
+            const slot = theirs.length && theirs.every((x) => x.key) ? theirs[theirs.length - 1] : theirs.find((x) => !x.key);
             return (
               <div className="gv-person" key={p.pubkey}>
                 <Av name={p.name} tone={p.tone} />
                 <span className="who">
                   <b>{p.shown}</b>
-                  <small>{slot?.key ? (slot.device ?? "Key added") : s ? "Hasn't added a key" : "In"}</small>
+                  <small>{slot?.key ? (theirs.length > 1 ? "Both keys added" : (slot.device ?? "Key added")) : s ? (theirs.some((x) => x.key) ? "One key to go" : "Hasn't added a key") : "In"}</small>
                 </span>
                 {slot?.key || !s ? (
                   <span className="ok" aria-label="Done">
@@ -383,6 +436,11 @@ function Ready({ view }: { view: GroupView }) {
           </span>
           Any {s?.proposal.threshold ?? view.vault.threshold} of {s?.slots.length ?? view.vault.total} can spend
         </p>
+        {view.vault.timer && (
+          <p className="gv-sub gv-center" style={{ marginTop: 4 }}>
+            {view.vault.creator ? "Your heir's key alone" : "Your key alone"} after {timerText(view.vault.timer)} with no reset
+          </p>
+        )}
         <div className="group" style={{ marginTop: 28 }}>
           <div className="gv-row">
             <span className="ic green" aria-hidden>
@@ -495,7 +553,8 @@ export function GroupSheet({ groupId }: { groupId?: string }) {
   if (view.vault.account) return <Ready view={view} />;
 
   const s = view.setup;
-  const mine = s ? view.mySlots.some((i) => !s.slots[i].key) : false;
+  // An inheritance vault: the phone's key adds itself; only the owner's hardware key (the second slot) is added by hand.
+  const mine = s ? (s.proposal.timer ? view.mySlots.includes(1) && !s.slots[1].key : view.mySlots.some((i) => !s.slots[i].key)) : false;
   if (s && mine && !s.finalized) return <AddKey view={view} onChange={changed} />;
   if (s || !view.vault.creator) {
     return (
@@ -506,7 +565,7 @@ export function GroupSheet({ groupId }: { groupId?: string }) {
   }
   return (
     <Sheet
-      title={view.vault.name}
+      title={view.vault.timer ? "Invite your heir" : view.vault.name}
       left={
         <button className="text-button" onClick={() => open({ name: "vault" })}>
           Back

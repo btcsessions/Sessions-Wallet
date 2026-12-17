@@ -96,7 +96,7 @@ export function VaultQR({ details, account, initial = "output" }: { details: Vau
 
   return (
     <>
-      <div className="segmented" role="radiogroup" aria-label="QR format" style={{ marginBottom: 10 }}>
+      <div className="segmented" role="radiogroup" aria-label="QR format" style={{ marginBottom: 10, display: details.timer ? "none" : undefined }}>
         <button role="radio" aria-checked={kind === "output"} aria-pressed={kind === "output"} onClick={() => setKind("output")}>
           Descriptor
         </button>
@@ -164,7 +164,7 @@ export function VaultExport({ account }: { account: string }) {
       ) : (
         <>
           <div className="group">
-            {FORMATS.map((f) => (
+            {(details?.timer ? [{ id: "descriptor" as const, label: "Output descriptor", apps: "Liana, Bitcoin Core" }] : FORMATS).map((f) => (
               <button key={f.id} className={`cell${format === f.id ? " selected" : ""}`} onClick={() => setFormat(f.id)} aria-pressed={format === f.id}>
                 <span className="grow">
                   {f.label}

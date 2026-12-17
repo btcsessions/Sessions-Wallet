@@ -8,6 +8,7 @@ import { errorText } from "../format";
 import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
 import { BackupGate } from "./GroupParts";
+import { HeirInvite } from "./InheritSheets";
 
 const short = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
 
@@ -80,12 +81,43 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
             <Icon name="clock" size={40} />
           </div>
           <h2 className="fr-heading gv-center">Request sent</h2>
-          <p className="gv-sub gv-center">When they approve you, the vault appears on your home screen.</p>
+          <p className="gv-sub gv-center">{found.timer ? "When they approve you, this phone adds its key and the vault appears on your home screen." : "When they approve you, the vault appears on your home screen."}</p>
           <div className="gv-fill" />
           <div className="gv-foot">
             <button className="btn primary block" onClick={close}>
               Done
             </button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
+  if (found?.timer) {
+    return (
+      <Sheet
+        title="Invitation"
+        left={
+          <button className="text-button" onClick={() => (setFound(null), setError(null))}>
+            Back
+          </button>
+        }
+      >
+        <div className="gv">
+          <HeirInvite name={found.name} timer={found.timer} />
+          <label className="gv-field" style={{ marginTop: 16 }}>
+            <span>Your name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="So they know it's you" maxLength={40} />
+          </label>
+          {errorLine}
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" disabled={busy || !name.trim()} onClick={() => setGate(true)}>
+              {busy ? "Sending…" : "Accept and add my key"}
+            </button>
+            <p className="gv-foot-note">
+              From <span className="mono">{short(found.hostNpub)}</span>. You can also sign for them when they ask, as one of the vault's three keys.
+            </p>
           </div>
         </div>
       </Sheet>

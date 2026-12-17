@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import type { DescriptorPreview, FoundAccount } from "../api/types";
 import { Icon } from "../components/Icon";
@@ -27,8 +27,11 @@ async function exportText(r: ScanResult): Promise<string> {
 }
 
 /** Pick a device → connect or scan → name it and check the first address. */
-export function AddHardwareSheet() {
-  const { addModule, refresh, notify, close } = useWallet();
+export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
+  const { addModule, refresh, notify, close: closeSheet, open } = useWallet();
+  // Added from an inheritance vault's "Secure funds": carry on to the move.
+  const added = useRef<string | null>(null);
+  const close = () => (thenSecure && added.current ? open({ name: "inherit-secure", account: thenSecure, to: added.current }) : thenSecure ? open({ name: "inherit-secure", account: thenSecure }) : closeSheet());
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
   const [device, setDevice] = useState<DeviceDef | null>(null);
   const [preview, setPreview] = useState<DescriptorPreview | null>(null);
@@ -110,7 +113,8 @@ export function AddHardwareSheet() {
       if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
       notify("ok", `Added ${account.name}`);
-      if (direct && accountNo === "0") void lookForMore(account.name);
+      added.current = account.id;
+      if (direct && accountNo === "0" && !thenSecure) void lookForMore(account.name);
       else close();
     });
 

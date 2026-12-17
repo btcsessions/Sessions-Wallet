@@ -28,6 +28,7 @@ import { DiscoverSheet } from "./sheets/DiscoverSheet";
 import { ContactsSheet } from "./sheets/ContactsSheet";
 import { CheckinSheet } from "./components/Checkins";
 import { GroupSheet } from "./sheets/GroupSheet";
+import { InheritCheckSheet, InheritResetSheet, InheritSecureSheet, InheritSetupSheet } from "./sheets/InheritSheets";
 import { GroupJoinSheet } from "./sheets/GroupJoinSheet";
 import { GroupChatSheet } from "./sheets/GroupChatSheet";
 import { GroupHardwareSheet, GroupLeaveSheet, GroupVerifySheet } from "./sheets/GroupExtras";
@@ -69,7 +70,7 @@ function ActiveSheet() {
     case "gallery":
       return <GallerySheet key={sheet.screen ?? "home"} screen={sheet.screen} />;
     case "add-account":
-      return sheet.kind === "hardware" ? <AddHardwareSheet /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
+      return sheet.kind === "hardware" ? <AddHardwareSheet thenSecure={sheet.thenSecure} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
     case "swap":
       return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
     case "about-liquid":
@@ -92,6 +93,14 @@ function ActiveSheet() {
       return <SettingsSheet key={sheet.page ?? "menu"} page={sheet.page} />;
     case "nwc":
       return <NwcSheet />;
+    case "inherit-setup":
+      return <InheritSetupSheet />;
+    case "inherit-reset":
+      return <InheritResetSheet key={sheet.account} account={sheet.account} />;
+    case "inherit-check":
+      return <InheritCheckSheet key={sheet.account} account={sheet.account} />;
+    case "inherit-secure":
+      return <InheritSecureSheet key={`${sheet.account}-${sheet.to ?? ""}`} account={sheet.account} to={sheet.to} />;
     case "group":
       return <GroupSheet key={sheet.groupId ?? "new"} groupId={sheet.groupId} />;
     case "group-join":
@@ -167,7 +176,7 @@ function Splash() {
 }
 
 /** Screens worth coming back to after an auto-lock. */
-const RESUME = ["group", "group-join", "group-spend", "group-chat", "group-hw", "group-verify", "vault", "account"];
+const RESUME = ["group", "group-join", "group-spend", "group-chat", "group-hw", "group-verify", "vault", "account", "inherit-setup", "inherit-reset", "inherit-check", "inherit-secure"];
 let resumeAt: ReturnType<typeof useWallet.getState>["sheet"] = null;
 
 export function App() {

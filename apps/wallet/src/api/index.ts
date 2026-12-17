@@ -1,4 +1,7 @@
 import type {
+  InheritView,
+  InheritRole,
+  ClaimQuote,
   InstalledModule,
   PrivateView,
   LinkOffer,
@@ -375,7 +378,19 @@ export interface WalletApi {
   /** Save (save-as screen; Downloads on desktop) or share a file. False if the user backed out. */
   fileExport(file: ExportFile, share: boolean): Promise<boolean>;
   /** Group vaults: make one (the group plus a join code). */
-  groupCreate(req: { name: string; threshold: number; total: number; myName: string }): Promise<GroupView>;
+  groupCreate(req: { name: string; threshold: number; total: number; myName: string; timer?: number | null }): Promise<GroupView>;
+  /** An inheritance vault's timer and what there is to do about it. */
+  inheritView(account: string): Promise<InheritView>;
+  /** Every inheritance vault here and our part in it. */
+  inheritRoles(): Promise<InheritRole[]>;
+  /** Owner: the reset, ready for its second signature. */
+  inheritReset(account: string, all: boolean, fee: FeePriority): Promise<SendQuote>;
+  /** Heir: everything unlocked, to an account here or an address. */
+  inheritClaimPrepare(account: string, to: { account?: string; address?: string }, fee: FeePriority): Promise<ClaimQuote>;
+  inheritClaimSend(account: string, quote: SendQuote): Promise<Payment>;
+  /** Heir: the backup test just passed, so tell the owner. */
+  inheritReportCheck(account: string): Promise<InheritView>;
+  inheritSetHeadsUp(account: string, on: boolean): Promise<void>;
   groupView(groupId: string): Promise<GroupView>;
   /** Creator: a fresh join code. */
   groupCode(groupId: string): Promise<GroupView>;

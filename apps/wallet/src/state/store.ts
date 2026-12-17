@@ -14,7 +14,13 @@ export type SheetName =
   | { name: "receive"; account?: string }
   | { name: "move"; from?: string; to?: string; amount?: number }
   | { name: "gallery"; screen?: "spend" | "trade" }
-  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid" }
+  /** `thenSecure`: adding a hardware wallet from an inheritance vault's "Secure funds", which then carries on to the move. */
+  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string }
+  /** Inheritance vaults: set one up, reset its timer, the heir's key check and "Secure funds". */
+  | { name: "inherit-setup" }
+  | { name: "inherit-reset"; account: string }
+  | { name: "inherit-check"; account: string }
+  | { name: "inherit-secure"; account: string; to?: string }
   | { name: "swap"; from?: string; to?: string }
   | { name: "about-liquid"; back?: "add" }
   | { name: "account"; id: string }
@@ -101,6 +107,8 @@ interface State {
   sheet: SheetName | null;
   /** Vault accounts run with other people (group vaults). */
   groupAccounts: string[];
+  /** Inheritance vaults here and our part in each (an heir's vault isn't counted in their total). */
+  inherit: import("../api/types").InheritRole[];
   /** Desktop window: a sidebar and pages instead of a phone screen. */
   desktop: boolean;
   /** Desktop: what the main area shows. */
@@ -291,6 +299,7 @@ export const useWallet = create<State>((set, get) => {
     desktop: false,
     page: { kind: "home" },
     groupAccounts: [],
+    inherit: [],
     toast: null,
     syncing: false,
     isMock: false,
@@ -410,7 +419,7 @@ export const useWallet = create<State>((set, get) => {
         const view = get().privateOpen ? await a.privateView() : null;
         if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, editing: false });
         const inPrivate = !!view?.open;
-        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts, ecashMints] = await Promise.all([
+        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts, ecashMints, inherit] = await Promise.all([
           inPrivate ? Promise.resolve(view!.accounts) : a.accounts(),
           inPrivate ? a.privateActivity(50) : a.activity(50),
           a.layout(),
@@ -418,6 +427,7 @@ export const useWallet = create<State>((set, get) => {
           a.unavailableAccounts().catch(() => []),
           a.groupAccounts().catch(() => [] as string[]),
           a.ecashMints().catch(() => []),
+          a.inheritRoles().catch(() => [] as import("../api/types").InheritRole[]),
         ]);
         const prices = Object.fromEntries(fiats.map((c, i) => [c, priceList[i]]));
         // Closed or opened while this was loading: the next refresh shows it.
@@ -431,7 +441,7 @@ export const useWallet = create<State>((set, get) => {
         const wantsHome = inPrivate && (layout?.modules ?? []).some((m) => (m.config as { withHome?: boolean } | undefined)?.withHome === true);
         const homeTotal = wantsHome ? (await a.accounts().catch(() => [] as AccountInfo[])).reduce((s, x) => s + x.balance.confirmed + x.balance.pendingIn, 0) : null;
         if (get().privateOpen !== inPrivate) return;
-        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints, homeTotal });
+        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints, homeTotal, inherit });
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).
         if (layout && !inPrivate) {

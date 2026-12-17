@@ -65,6 +65,8 @@ export function GroupPropose({ account, paused, onDone }: { account: string; pau
   }, [account, psbt, setError]);
 
   const dest = sigs?.destinations ?? [];
+  // Nothing leaves the vault: an inheritance vault's timer reset.
+  const toSelf = !!sigs && dest.length === 0;
   const to = dest.length === 1 ? dest[0].address : dest.length > 1 ? `${dest.length} recipients` : "";
   const needed = sigs?.needed ?? quote.needsSignature?.signaturesNeeded ?? 2;
   const signedHere = (sigs?.signed ?? 0) > 0;
@@ -73,7 +75,7 @@ export function GroupPropose({ account, paused, onDone }: { account: string; pau
     run(async () => {
       setError(null);
       try {
-        const sp = await (await api()).groupSpendPropose(account, psbt, note.trim() || null);
+        const sp = await (await api()).groupSpendPropose(account, psbt, note.trim() || (toSelf ? "Reset the timer" : null));
         void useGroups.getState().load();
         onDone();
         open({ name: "group-spend", account, id: sp.id });
@@ -84,7 +86,7 @@ export function GroupPropose({ account, paused, onDone }: { account: string; pau
 
   return (
     <Sheet
-      title="Send from the vault"
+      title={toSelf ? "Reset the timer" : "Send from the vault"}
       left={
         <button className="text-button" onClick={close}>
           Cancel
@@ -99,7 +101,7 @@ export function GroupPropose({ account, paused, onDone }: { account: string; pau
               To
             </span>
             <span className="grow mono" style={{ fontSize: 14 }}>
-              {to ? shortTo(to) : "…"}
+              {toSelf ? "A fresh address in this vault" : to ? shortTo(to) : "…"}
             </span>
           </div>
           <label className="cell">
@@ -124,7 +126,7 @@ export function GroupPropose({ account, paused, onDone }: { account: string; pau
         <div className="gv-fill" />
         <div className="gv-foot">
           <button className="btn primary block" disabled={busy || !sigs} onClick={ask}>
-            <Icon name="edit" size={20} /> {busy ? "Asking…" : signedHere ? "Sign and ask the group" : "Ask the group"}
+            <Icon name="edit" size={20} /> {busy ? "Asking…" : toSelf && signedHere ? "Sign with this phone" : signedHere ? "Sign and ask the group" : "Ask the group"}
           </button>
         </div>
         {errorLine}
@@ -300,11 +302,12 @@ export function GroupSpendSheet({ account, id }: { account: string; id: string }
               </button>
             ) : (
               <>
-                {me && me.state !== "signed" && (
+                {me && (me.state !== "signed" || spend.canSignMore) && (
                   <button className="btn primary block" disabled={busy} onClick={sign}>
-                    <Icon name="edit" size={20} /> {busy ? "Signing…" : me.state === "declined" ? "Sign after all" : "Sign"}
+                    <Icon name="edit" size={20} /> {busy ? "Signing…" : spend.canSignMore ? "Sign with your hardware wallet" : me.state === "declined" ? "Sign after all" : "Sign"}
                   </button>
                 )}
+                {spend.canSignMore && <p className="gv-foot-note">Your phone has signed. Your hardware wallet finishes it, or your heir can sign instead.</p>}
                 {spend.needsMe && !spend.mine && (
                   <button className="btn block gv-danger" disabled={busy} onClick={decline}>
                     Decline

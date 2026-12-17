@@ -129,16 +129,160 @@ function mockEvent(text: string, tone: import("./types").GroupChatItem["tone"], 
 }
 /** Everyone is in: one key slot each, ours first. */
 function mockAutoPropose(g: MockGroup) {
-  if (g.setup || g.members.length !== g.vault.total) return;
-  const slots = g.members.map((p) => ({ holder: p, label: g.vault.names[p] ?? "Someone" }));
+  const timer = g.vault.timer ?? null;
+  if (g.setup || g.members.length !== (timer ? 2 : g.vault.total)) return;
+  // An inheritance vault: the owner's phone, the owner's Ledger, the heir.
+  const [owner, heir] = g.members;
+  const name = (p: string) => g.vault.names[p] ?? "Someone";
+  const slots = timer
+    ? [
+        { holder: owner, label: `${name(owner)}'s phone` },
+        { holder: owner, label: `${name(owner)}'s Ledger` },
+        { holder: heir, label: name(heir) },
+      ]
+    : g.members.map((p) => ({ holder: p, label: name(p) }));
   g.vault.proposal = "p1";
   g.code = null;
   g.setup = {
-    proposal: { id: "p1", name: g.vault.name, threshold: g.vault.threshold, slots, network: "bitcoin" },
-    proposer: ME,
+    proposal: { id: "p1", name: g.vault.name, threshold: g.vault.threshold, slots, network: "bitcoin", timer },
+    proposer: owner,
     slots: slots.map((x) => ({ ...x, key: null, fingerprint: null, device: null, confirmed: false })),
     descriptor: null, hash: null, firstAddress: null, finalized: false, ready: false, problems: [],
   };
+  if (timer) {
+    // This phone's key goes in by itself, and so does the other person's.
+    const mine = owner === ME ? 0 : 2;
+    setTimeout(() => {
+      const st = g.setup!;
+      Object.assign(st.slots[mine], { key: fakeKey("73c5da0a"), fingerprint: "73c5da0a", device: "This phone" });
+      if (owner !== ME) {
+        Object.assign(st.slots[0], { key: fakeKey("0f056943"), fingerprint: "0f056943", device: "This phone" });
+        Object.assign(st.slots[1], { key: fakeKey("5c9e228d"), fingerprint: "5c9e228d", device: "Ledger" });
+        void mockInheritFinish(g);
+      }
+      groupChanged();
+    }, 1500);
+  }
+}
+/** Every key is in: the inheritance vault becomes an account. */
+async function mockInheritFinish(g: MockGroup) {
+  const st = g.setup!;
+  if (!st.slots.every((x) => x.key) || g.vault.account) return;
+  st.descriptor = `wsh(or_d(multi(2,…),and_v(v:pkh(…),older(${st.proposal.timer}))))#mock`;
+  st.hash = "9a1c44e2" + "0".repeat(56);
+  st.firstAddress = "bc1qf7k0n5mrr6h2sy0c6l8vewx6d9e5k0u2j8qg3w4s5r7t9y0p2a4qd8xk2m";
+  st.finalized = true;
+  st.ready = true;
+  st.slots.forEach((x) => { x.confirmed = true; });
+  const owner = g.members[0] === ME;
+  const a = await mockApi.vaultCreate({
+    name: g.vault.name,
+    threshold: 2,
+    timer: st.proposal.timer,
+    keys: st.slots.map((x, i) => ({
+      key: x.key!,
+      label: x.label,
+      source: owner ? (i === 0 ? { type: "phone", account: 0 } : i === 1 ? { type: "device", device: "Ledger" } : { type: "external" }) : i === 2 ? { type: "phone", account: 0 } : { type: "external" },
+    })),
+  } as Parameters<typeof mockApi.vaultCreate>[0]);
+  a.balance = { confirmed: owner ? 0 : 2_500_000, pendingIn: 0, pendingOut: 0 };
+  g.vault.account = a.id;
+  if (owner) g.vault.myDevice = "Ledger";
+  const names = { owner: g.vault.names[g.members[0]] ?? "The owner", heir: g.vault.names[g.members[1]] ?? "Your heir" };
+  mockInherit.set(a.id, { role: owner ? "owner" : "heir", blocks: st.proposal.timer!, left: owner ? null : st.proposal.timer! - 400, lastChecked: now(), headsUp: false, groupId: g.vault.groupId, ...names });
+  groupSpends.set(a.id, []);
+  groupChats.get(g.vault.groupId)?.items.push(mockEvent("Inheritance vault ready · 2 of 3", "good"));
+  groupChanged();
+}
+interface MockInherit {
+  role: "owner" | "heir";
+  blocks: number;
+  /** Blocks left on the first coin; null: nothing confirmed in it yet. */
+  left: number | null;
+  lastChecked: number | null;
+  headsUp: boolean;
+  groupId: string | null;
+  owner: string;
+  heir: string;
+  /** The heir has asked for a check since the last one (a reset). */
+  due?: boolean;
+}
+const mockInherit = new Map<string, MockInherit>();
+function mockInheritView(account: string): import("./types").InheritView {
+  const m = mockInherit.get(account);
+  if (!m) throw "That isn't an inheritance vault";
+  const a = accounts.find((x) => x.id === account);
+  const total = a ? a.balance.confirmed + a.balance.pendingIn : 0;
+  const tip = 928_400;
+  const left = total > 0 ? m.left : null;
+  const unlock = left === null ? null : tip + 1 + left;
+  const coins = total > 0 ? [{ outpoint: `${"7f".repeat(32)}:0`, sats: Math.round(total * 0.6), confirmedAt: unlock! - m.blocks, unlocksAt: unlock }, { outpoint: `${"3a".repeat(32)}:1`, sats: total - Math.round(total * 0.6), confirmedAt: tip - 900, unlocksAt: tip - 900 + m.blocks }] : [];
+  const first = Math.min(90 * 144, Math.floor(m.blocks / 2));
+  const due = coins.filter((c) => c.unlocksAt! - tip - 1 <= first);
+  return {
+    account,
+    role: m.role,
+    blocks: m.blocks,
+    testing: [6, 144, 1008].includes(m.blocks),
+    timer: { blocks: m.blocks, tip, coins, earliestUnlock: unlock, blocksLeft: left, unlockedSat: left === 0 ? coins[0].sats : 0, totalSat: total },
+    unlocksAbout: left === null ? null : now() + left * 600,
+    ownerName: m.owner,
+    heirName: m.heir,
+    groupId: m.groupId,
+    lastChecked: m.lastChecked,
+    checkDue: m.role === "heir" && (m.due === true || m.lastChecked === null || now() - m.lastChecked > 90 * 86400),
+    resetCoins: due.length,
+    resetSat: due.reduce((s, c) => s + c.sats, 0),
+    reminders: [first, Math.min(30 * 144, Math.floor(m.blocks / 4)), Math.min(7 * 144, Math.floor(m.blocks / 10))],
+    headsUpBlocks: Math.min(30 * 144, Math.floor(m.blocks / 4)),
+    headsUp: m.headsUp,
+  };
+}
+/** `?inherit=owner|soon|heir|unlocked|check` in the address: preview an inheritance vault in that state. */
+export function inheritPreview(): string | null {
+  const m = typeof location !== "undefined" ? /[?&]inherit=(owner|soon|heir|unlocked|check)/.exec(location.search) : null;
+  return m ? m[1] : null;
+}
+function seedInherit(kind: string) {
+  const heir = kind === "heir" || kind === "unlocked" || kind === "check";
+  const blocks = 52_560;
+  const groupId = "g-inherit";
+  const [first, second] = heir ? [MOM, ME] : [ME, MOM];
+  const names = heir ? { [MOM]: "Ben", [ME]: "Sam" } : { [ME]: "Ben", [MOM]: "Sam" };
+  const key = (fp: string, label: string, source: KeySource) => mkKey(fakeKey(fp), label, source);
+  const id = "vault-inherit";
+  accounts.push({
+    balance: { confirmed: 25_000_000, pendingIn: 0, pendingOut: 0 }, id, name: "Family vault", rail: "onchain",
+    custody: { type: "multisig", threshold: 2, total: 3, localSigners: 1 },
+    receives: ["bitcoinAddress"], pays: ["bitcoinAddress"],
+  });
+  vaults.set(id, {
+    threshold: 2,
+    timer: blocks,
+    keys: heir
+      ? [key("0f056943", "Ben's phone", { type: "external" }), key("5c9e228d", "Ben's Ledger", { type: "external" }), key("73c5da0a", "Sam", { type: "phone", account: 0 })]
+      : [key("73c5da0a", "Ben's phone", { type: "phone", account: 0 }), key("5c9e228d", "Ben's Ledger", { type: "device", device: "Ledger" }), key("0f056943", "Sam", { type: "external" })],
+  });
+  groups.set(groupId, {
+    vault: { groupId, name: "Family vault", threshold: 2, total: 3, creator: !heir, proposal: "p1", account: id, names, created: now(), myDevice: heir ? null : "Ledger", timer: blocks },
+    members: [first, second],
+    code: null,
+    setup: null,
+    waiting: [],
+  });
+  groupChats.set(groupId, { items: [mockEvent("Inheritance vault ready · 2 of 3", "good")], unread: 0 });
+  groupSpends.set(id, []);
+  mockInherit.set(id, {
+    role: heir ? "heir" : "owner",
+    blocks,
+    left: kind === "unlocked" ? 0 : kind === "soon" ? 3_900 : blocks - 6_100,
+    lastChecked: kind === "check" ? now() - 95 * 86400 : now() - 14 * 86400,
+    headsUp: false,
+    groupId,
+    owner: "Ben",
+    heir: "Sam",
+  });
+  if (!layout.modules.some((m) => m.id === `vault:${id}`)) layout = { ...layout, advanced: true, modules: [...layout.modules, { id: `vault:${id}`, size: "small" }] };
 }
 function group(id: string): MockGroup {
   const g = groups.get(id);
@@ -175,7 +319,7 @@ function mkKey(key: string, label: string, source: KeySource): VaultKey {
   const fp = key.slice(1, 9);
   return { fingerprint: fp, path: "m/48'/0'/0'/2'", xpub: key.split("]")[1], key, label, source, ours: source.type === "phone" };
 }
-const vaults = new Map<string, { keys: VaultKey[]; threshold: number }>();
+const vaults = new Map<string, { keys: VaultKey[]; threshold: number; timer?: number | null }>();
 let proposalsMock: Proposal[] = [];
 const randFp = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, "0");
 
@@ -275,6 +419,8 @@ function seedDemo() {
     if (!layout.modules.some((m) => m.id === "liquid:liquid")) layout = { ...layout, advanced: true, modules: [...layout.modules, { id: "liquid:liquid", size: "small" }] };
   }
   if (liquidPreview() === "swaps") mockLiquid.swaps = ["spending"];
+  // Preview (?inherit=…): an inheritance vault, as its owner or its heir.
+  if (inheritPreview()) seedInherit(inheritPreview()!);
   const t = now();
   // Preview (?silent=on|off|scan|error): a hot on-chain account, with
   // silent payments in that state.
@@ -1693,7 +1839,7 @@ export const mockApi: WalletApi = {
       receives: ["bitcoinAddress"], pays: ["bitcoinAddress"],
     };
     accounts.push(a);
-    vaults.set(id, { threshold: v.threshold, keys: v.keys.map((k, i) => mkKey(k.key, k.label || `Key ${i + 1}`, k.source)) });
+    vaults.set(id, { threshold: v.threshold, timer: (v as { timer?: number | null }).timer ?? null, keys: v.keys.map((k, i) => mkKey(k.key, k.label || `Key ${i + 1}`, k.source)) });
     return a;
   },
   async vaultImportPreview(text) {
@@ -1708,7 +1854,8 @@ export const mockApi: WalletApi = {
   async vaultDetails(account) {
     const v = vaults.get(account) ?? { threshold: 2, keys: [mkKey(fakeKey("73c5da0a"), "This phone", { type: "phone", account: 0 }), mkKey(fakeKey("b17b0a02"), "BitBox02", { type: "device", device: "BitBox02" }), mkKey(fakeKey("5eed5157"), "SeedSigner", { type: "device", device: "SeedSigner" })] };
     const a = find(account);
-    return { name: a.name, threshold: v.threshold, total: v.keys.length, script: "Native SegWit (P2WSH)", keys: v.keys, coordination: { type: "solo" as const }, sorted: true, descriptor: `wsh(sortedmulti(${v.threshold},${v.keys.map((k) => k.key + "/<0;1>/*").join(",")}))#mockcsum`, firstAddress: "bc1qmockvaultaddress0000000000000000000000000000000000000000" };
+    const timer = (v as { timer?: number | null }).timer ?? null;
+    return { name: a.name, threshold: v.threshold, total: v.keys.length, script: "Native SegWit (P2WSH)", keys: v.keys, coordination: { type: "solo" as const }, sorted: true, timer, descriptor: `wsh(sortedmulti(${v.threshold},${v.keys.map((k) => k.key + "/<0;1>/*").join(",")}))#mockcsum`, firstAddress: "bc1qmockvaultaddress0000000000000000000000000000000000000000" };
   },
   async vaultSetKeyLabel(account, xpub, label) {
     const v = vaults.get(account);
@@ -1737,7 +1884,9 @@ export const mockApi: WalletApi = {
     const keys = (v?.keys ?? []).map((k, i) => ({ fingerprint: k.fingerprint, label: k.label, source: k.source, signed: k.ours || i < n }));
     const signed = keys.filter((k) => k.signed).length;
     const needed = v?.threshold ?? 2;
-    return { keys, signed, needed, ready: signed >= needed, destinations: [{ address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", amountSat: 50_000 }] };
+    // An inheritance vault's reset pays no one but the vault itself.
+    const destinations = psbt.includes("reset") ? [] : [{ address: "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh", amountSat: 50_000 }];
+    return { keys, signed, needed, ready: signed >= needed, destinations };
   },
   async vaultCombine(_account, psbt) {
     await sleep(200);
@@ -1773,11 +1922,11 @@ export const mockApi: WalletApi = {
     if (!req.myName.trim()) throw "Add your name (up to 40 characters)";
     const groupId = `g${Date.now().toString(36)}`;
     const g: MockGroup = {
-      vault: { groupId, name: req.name.trim() || "Vault", threshold: req.threshold, total: req.total, creator: true, proposal: null, account: null, names: { [ME]: req.myName.trim() }, created: now() },
+      vault: { groupId, name: req.name.trim() || "Vault", threshold: req.timer ? 2 : req.threshold, total: req.timer ? 3 : req.total, creator: true, proposal: null, account: null, names: { [ME]: req.myName.trim() }, created: now(), timer: req.timer ?? null },
       members: [ME],
       code: { code: "K7QM-2XPA-9TRD", link: "sessionswallet://join/K7QM2XPA9TRD", expires: now() + 86400 },
       setup: null,
-      waiting: [{ pubkey: MOM, name: "Mia", at: now() }, { pubkey: DAN, name: "Dan", at: now() }],
+      waiting: req.timer ? [{ pubkey: MOM, name: "Sam", at: now() }] : [{ pubkey: MOM, name: "Mia", at: now() }, { pubkey: DAN, name: "Dan", at: now() }],
     };
     groups.set(groupId, g);
     groupChats.set(groupId, { items: [], unread: 0 });
@@ -1786,6 +1935,50 @@ export const mockApi: WalletApi = {
   },
   async groupView(groupId) {
     return groupView(group(groupId));
+  },
+  async inheritView(account) {
+    await sleep(120);
+    return mockInheritView(account);
+  },
+  async inheritRoles() {
+    return [...mockInherit.keys()].map((account) => {
+      const v = mockInheritView(account);
+      return { account, role: v.role, unlockedSat: v.timer.unlockedSat, ownerName: v.ownerName };
+    });
+  },
+  async inheritReset(account) {
+    await sleep(500);
+    const v = mockInheritView(account);
+    if (v.role !== "owner") throw "Only the vault's owner resets its timer";
+    if (!v.resetCoins) throw "No coin in this vault needs its timer reset yet";
+    const amountSat = v.resetSat - 420;
+    return { account, method: "bitcoinAddress", amountSat, feeSat: 420, handle: "psbt-reset", needsSignature: { psbtBase64: "cHNidP8BAHECAAAAAbreset", signaturesNeeded: 1 }, private: false, payjoin: false } as unknown as import("./types").SendQuote;
+  },
+  async inheritClaimPrepare(account, to) {
+    await sleep(500);
+    const v = mockInheritView(account);
+    if (!v.timer.unlockedSat) throw `Nothing in this vault has unlocked yet. The first coin unlocks in about ${v.timer.blocksLeft} blocks`;
+    const address = to.address?.trim() || "bc1qhw8v0e3k5m7p9r2t4x6z8a0c2e4g6j8l0n2q4s";
+    if (!/^(bc1|[13])[a-zA-HJ-NP-Z0-9]{20,}$/.test(address)) throw "That isn't a bitcoin address";
+    return { address, quote: { account, method: "bitcoinAddress", amountSat: v.timer.unlockedSat - 610, feeSat: 610, handle: "psbt-claim", private: false, payjoin: false } as unknown as import("./types").SendQuote };
+  },
+  async inheritClaimSend(account, quote) {
+    await sleep(900);
+    const a = accounts.find((x) => x.id === account);
+    if (a) a.balance.confirmed = Math.max(0, a.balance.confirmed - quote.amountSat - quote.feeSat);
+    const m = mockInherit.get(account);
+    if (m) m.left = m.blocks - 900;
+    return { id: "c1a1m" + "0".repeat(59), account, direction: "outgoing", amountSat: quote.amountSat, feeSat: quote.feeSat, status: "pending", method: "bitcoinAddress", timestamp: now(), description: null, token: null } as unknown as import("./types").Payment;
+  },
+  async inheritReportCheck(account) {
+    await sleep(300);
+    const m = mockInherit.get(account);
+    if (m) Object.assign(m, { lastChecked: now(), due: false });
+    return mockInheritView(account);
+  },
+  async inheritSetHeadsUp(account, on) {
+    const m = mockInherit.get(account);
+    if (m) m.headsUp = on;
   },
   async groupCode(groupId) {
     const g = group(groupId);
@@ -1800,7 +1993,7 @@ export const mockApi: WalletApi = {
     await sleep(400);
     const g = group(groupId);
     g.waiting = g.waiting.filter((w) => w.pubkey !== joiner.pubkey);
-    if (g.members.length >= g.vault.total) throw `This vault has all ${g.vault.total} of its people`;
+    if (g.members.length >= (g.vault.timer ? 2 : g.vault.total)) throw `This vault has all ${g.vault.timer ? 2 : g.vault.total} of its people`;
     g.members.push(joiner.pubkey);
     g.vault.names[joiner.pubkey] = joiner.name;
     mockAutoPropose(g);
@@ -2040,6 +2233,17 @@ export const mockApi: WalletApi = {
   },
   async groupSpendPropose(account, _psbt, note) {
     await sleep(500);
+    const inh = mockInherit.get(account);
+    if (inh) {
+      // Two people, three keys: our phone has signed, our Ledger can still.
+      const v = mockInheritView(account);
+      const sp = mockSpend(account, `s${Date.now().toString(36)}`, "You", Math.max(0, v.resetSat - 420), note ?? "");
+      const other = inh.role === "owner" ? inh.heir : inh.owner;
+      Object.assign(sp, { to: "This vault", feeSat: 420, canSignMore: inh.role === "owner", signers: [sp.signers[0], { pubkey: MOM, name: other, me: false, state: "waiting", note: "" }] });
+      groupSpends.set(account, [sp, ...(groupSpends.get(account) ?? [])]);
+      groupChanged();
+      return JSON.parse(JSON.stringify(sp));
+    }
     const sp = mockSpend(account, `s${Date.now().toString(36)}`, "You", 250_000, note ?? "");
     groupSpends.set(account, [sp, ...(groupSpends.get(account) ?? [])]);
     const g = [...groups.values()].find((x) => x.vault.account === account);
@@ -2067,6 +2271,10 @@ export const mockApi: WalletApi = {
       me.state = "signed";
       me.note = "";
       sp.signed += 1;
+    } else if (sp.canSignMore) {
+      // Our second key (an inheritance vault's owner: the Ledger).
+      sp.signed += 1;
+      sp.canSignMore = false;
     }
     sp.ready = sp.signed >= sp.needed;
     sp.needsMe = false;
@@ -2145,6 +2353,15 @@ export const mockApi: WalletApi = {
     Object.assign(st.slots[slot], { key, fingerprint: fp, device });
     g.vault.myDevice = source === "device" ? device : null;
     groupChanged();
+    if (st.proposal.timer) {
+      // The heir's phone adds its key by itself a moment later.
+      setTimeout(async () => {
+        if (!groups.has(groupId)) return;
+        if (!st.slots[2].key) Object.assign(st.slots[2], { key: fakeKey("0f056943"), fingerprint: "0f056943", device: "This phone" });
+        await mockInheritFinish(g);
+      }, 2500);
+      return groupView(g);
+    }
     // The others add theirs one by one; the last key finishes the vault.
     const others = st.slots.flatMap((x, i) => (!x.key && x.holder !== ME ? [i] : []));
     others.forEach((i, n) =>
@@ -2196,11 +2413,29 @@ export const mockApi: WalletApi = {
     await sleep(500);
     const c = code.trim().replace(/^sessionswallet:\/\/join\//, "").replace(/[-\s]/g, "").toUpperCase();
     if (!/^[0-9A-HJKMNP-TV-Z]{12}$/.test(c)) throw "That isn't a join code (12 letters and numbers)";
-    return { name: "Family vault", host: "b".repeat(64), hostNpub: "npub1h0ujkgtktmqw4xx7cxv2r6mevhqeekgxg9r5qumw7t4q5dfanx4qkwxe4w" };
+    // Preview: a code starting with H is an invitation to be an heir.
+    return { name: "Family vault", host: "b".repeat(64), hostNpub: "npub1h0ujkgtktmqw4xx7cxv2r6mevhqeekgxg9r5qumw7t4q5dfanx4qkwxe4w", timer: c.startsWith("H") ? 52_560 : null };
   },
-  async groupJoinSend(_code, name) {
+  async groupJoinSend(code, name) {
     await sleep(500);
     if (!name.trim()) throw "Add your name (up to 40 characters) so they know it's you";
+    if (code.trim().replace(/^sessionswallet:\/\/join\//, "").toUpperCase().startsWith("H")) {
+      setTimeout(() => {
+        const groupId = `j${Date.now().toString(36)}`;
+        const g: MockGroup = {
+          vault: { groupId, name: "Family vault", threshold: 2, total: 3, creator: false, proposal: null, account: null, names: { [MOM]: "Ben", [ME]: name.trim() }, created: now(), timer: 52_560 },
+          members: [MOM, ME],
+          code: null,
+          setup: null,
+          waiting: [],
+        };
+        groups.set(groupId, g);
+        groupChats.set(groupId, { items: [], unread: 0 });
+        mockAutoPropose(g);
+        groupChanged();
+      }, 2500);
+      return;
+    }
     // They approve a moment later: the vault shows up, waiting for our key.
     setTimeout(() => {
       const groupId = `j${Date.now().toString(36)}`;

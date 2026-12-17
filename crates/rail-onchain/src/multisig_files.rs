@@ -130,6 +130,13 @@ impl MultisigConfig {
     /// The wallet as a file for another coordinator or signing device.
     pub fn export(&self, format: ExportFormat, network: Network) -> Result<ExportFile> {
         self.validate(network).map_err(net_err(network))?;
+        // An inheritance vault is only described by its descriptor: the
+        // other formats mean plain multisig to whatever opens them.
+        if self.policy.timer_blocks().is_some() && format != ExportFormat::Descriptor {
+            return Err(Error::Unsupported(
+                "export an inheritance vault in this format – it only describes plain multisig. Export the descriptor instead".into(),
+            ));
+        }
         let stem = file_stem(self.name.as_deref());
         let (filename, mime, content) = match format {
             ExportFormat::Descriptor => (

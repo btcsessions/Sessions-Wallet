@@ -797,6 +797,70 @@ export interface VaultDetails {
   firstAddress: string;
   /** sortedmulti (BIP67); false for an imported fixed-order `multi` vault. */
   sorted: boolean;
+  /** An inheritance vault's timer in blocks. */
+  timer?: number | null;
+}
+
+/** One coin in an inheritance vault and where its timer stands. */
+export interface TimedCoin {
+  outpoint: string;
+  sats: number;
+  confirmedAt: number | null;
+  unlocksAt: number | null;
+}
+
+/** Where an inheritance vault's timer stands, from the chain as this device has read it. */
+export interface TimerStatus {
+  blocks: number;
+  tip: number;
+  coins: TimedCoin[];
+  earliestUnlock: number | null;
+  blocksLeft: number | null;
+  /** What the heir's key alone can move right now. */
+  unlockedSat: number;
+  totalSat: number;
+}
+
+export type InheritRoleName = "owner" | "heir";
+
+/** An inheritance vault as its screen shows it. */
+export interface InheritView {
+  account: string;
+  role: InheritRoleName;
+  blocks: number;
+  /** One of the short timers meant for testing. */
+  testing: boolean;
+  timer: TimerStatus;
+  /** Estimated Unix time of the first unlock. */
+  unlocksAbout: number | null;
+  ownerName: string;
+  heirName: string;
+  groupId: string | null;
+  /** When the heir's key was last checked, as far as this device knows. */
+  lastChecked: number | null;
+  /** Heir: a key check is due. */
+  checkDue: boolean;
+  /** Owner: what a reset would move now. */
+  resetCoins: number;
+  resetSat: number;
+  /** Owner: blocks left at which this device reminds, largest first. */
+  reminders: number[];
+  /** Heir: the optional heads-up. */
+  headsUpBlocks: number;
+  headsUp: boolean;
+}
+
+/** Our part in an inheritance vault, for the home screen. */
+export interface InheritRole {
+  account: string;
+  role: InheritRoleName;
+  unlockedSat: number;
+  ownerName: string;
+}
+
+export interface ClaimQuote {
+  quote: SendQuote;
+  address: string;
 }
 
 /**
@@ -855,6 +919,8 @@ export interface GroupJoinFound {
   name: string;
   host: string;
   hostNpub: string;
+  /** An inheritance vault's timer in blocks: we're asked to be its heir. */
+  timer?: number | null;
 }
 
 /** A group vault this wallet takes part in. */
@@ -870,6 +936,8 @@ export interface GroupVault {
   created: number;
   /** The hardware wallet our own key is on, when it isn't this phone's. */
   myDevice?: string | null;
+  /** An inheritance vault's timer in blocks. Its creator is the owner, the one other member the heir. */
+  timer?: number | null;
 }
 
 export interface GroupSlotState {
@@ -882,7 +950,7 @@ export interface GroupSlotState {
 }
 
 export interface GroupSetupState {
-  proposal: { id: string; name: string; threshold: number; slots: { holder: string; label: string }[]; network: string };
+  proposal: { id: string; name: string; threshold: number; slots: { holder: string; label: string }[]; network: string; timer?: number | null };
   proposer: string;
   slots: GroupSlotState[];
   descriptor: string | null;
@@ -990,6 +1058,8 @@ export interface GroupSpend {
   cancelled: boolean;
   txid: string | null;
   needsMe: boolean;
+  /** We hold another key that hasn't signed (an inheritance vault's owner: phone signed, hardware wallet not). */
+  canSignMore?: boolean;
   /** Enough people declined that it can't reach its quorum. */
   stuck: boolean;
   /** The payment as a paused plan, for sending once it's signed. */

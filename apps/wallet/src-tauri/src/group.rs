@@ -1074,6 +1074,11 @@ pub async fn group_submit_key(
     if setup.finalized {
         return Err(Error::Invalid("The vault is already finalized".into()));
     }
+    // An inheritance vault: the phones' own keys go in by themselves. The
+    // only key added by hand is the owner's hardware wallet's, in its slot.
+    if setup.proposal.timer.is_some() && (slot != 1 || source.as_deref() != Some("device")) {
+        return Err(Error::Invalid("Add your Ledger as the second key. This phone's key is added by itself".into()));
+    }
     let network = {
         let guard = state.inner.lock().await;
         guard.as_ref().ok_or(Error::Locked)?.config.network

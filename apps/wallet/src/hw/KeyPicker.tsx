@@ -40,8 +40,11 @@ export function KeyPicker({
   taken,
   onPick,
   onCancel,
+  only,
 }: {
   index: number;
+  /** Offer just this device (by its `connect` kind): a vault only it can sign for. */
+  only?: DeviceDef["connect"];
   phoneUsed: boolean;
   /** Fingerprints already in the vault. */
   taken: string[];
@@ -129,32 +132,36 @@ export function KeyPicker({
 
   if (!source) {
     return (
-      <Sheet title={`Key ${index + 1}`} left={back}>
+      <Sheet title={only ? "Your hardware key" : `Key ${index + 1}`} left={back}>
         <p className="group-note" style={{ marginTop: 0 }}>
-          Where does this key live? Use a different device or person for each key, so losing one never costs you two.
+          {only ? "Your second key lives on a hardware wallet. Only devices that can sign for this kind of vault are listed." : "Where does this key live? Use a different device or person for each key, so losing one never costs you two."}
         </p>
         <div className="device-grid">
-          <button className="device-card featured" disabled={phoneUsed || busy} onClick={() => (setSource({ kind: "phone" }), void fromPhone())}>
-            <span className="device-icon-wrap">
-              <Icon name="key" size={36} />
-            </span>
-            <strong>This phone</strong>
-            <span>{phoneUsed ? "Already in this vault" : "A key from your recovery phrase"}</span>
-          </button>
-          {DEVICES.map((d) => (
+          {!only && (
+            <button className="device-card featured" disabled={phoneUsed || busy} onClick={() => (setSource({ kind: "phone" }), void fromPhone())}>
+              <span className="device-icon-wrap">
+                <Icon name="key" size={36} />
+              </span>
+              <strong>This phone</strong>
+              <span>{phoneUsed ? "Already in this vault" : "A key from your recovery phrase"}</span>
+            </button>
+          )}
+          {DEVICES.filter((d) => !only || d.connect === only).map((d) => (
             <button key={d.id} className="device-card featured" onClick={() => setSource({ kind: "device", def: d })}>
               <DeviceIcon device={d.name} size={40} />
               <strong>{d.name}</strong>
               <span>{viaFor(d)}</span>
             </button>
           ))}
-          <button className="device-card featured" onClick={() => setSource({ kind: "other" })}>
-            <span className="device-icon-wrap">
-              <Icon name="people" size={36} />
-            </span>
-            <strong>Someone else's key</strong>
-            <span>QR code, file or text</span>
-          </button>
+          {!only && (
+            <button className="device-card featured" onClick={() => setSource({ kind: "other" })}>
+              <span className="device-icon-wrap">
+                <Icon name="people" size={36} />
+              </span>
+              <strong>Someone else's key</strong>
+              <span>QR code, file or text</span>
+            </button>
+          )}
         </div>
         {errorLine}
       </Sheet>

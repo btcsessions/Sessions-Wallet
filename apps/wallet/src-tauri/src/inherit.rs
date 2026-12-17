@@ -475,6 +475,18 @@ pub(crate) async fn tick(app: &AppHandle, state: &AppState) {
                 }
             }
         }
+        // The heir's backup was tested when they joined (the gate before
+        // accepting): that is the vault's first key check.
+        if role == Role::Heir && load(state).get(&id.0).and_then(|l| l.last_checked).is_none() {
+            let tested = state.backup.status().last_tested_at.filter(|at| now.saturating_sub(*at) < 24 * 3600);
+            if let (Some(at), Some(v)) = (tested, group::vault_for_account(state, &id.0)) {
+                if let Ok(hash) = vault_hash(&v, &f.config) {
+                    if group::send(app, &v.group_id, &WalletMsg::KeyCheck(KeyCheck { vault: hash, method: "passkey".into() })).await.is_ok() {
+                        let _ = update(state, &id.0, |l| l.last_checked = Some(at));
+                    }
+                }
+            }
+        }
         if let Some(at) = asked {
             RESET_ASKED.lock().unwrap_or_else(|e| e.into_inner()).insert(id.0.clone(), at);
         }

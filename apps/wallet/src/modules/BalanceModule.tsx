@@ -9,8 +9,9 @@ import { activeAccounts } from "./AccountModule";
 const NAMED = 4;
 
 export function BalanceModule({ module }: ModuleProps) {
-  const { accounts: all, unit, price, currency, cycleUnit, open, layout, privateOpen, homeTotal, setModuleConfig } = useWallet();
-  const accounts = activeAccounts(all, layout);
+  const { accounts: all, unit, price, currency, cycleUnit, open, layout, privateOpen, homeTotal, setModuleConfig, inherit } = useWallet();
+  // A vault we are only the heir of isn't our money: it is left out of the total.
+  const accounts = activeAccounts(all, layout).filter((a) => !inherit.some((v) => v.account === a.id && v.role === "heir"));
   // On the private screen, by choice: everything on the home screen too,
   // for one true total. The choice is kept with the private screen's own
   // layout (sealed behind its PIN), never in the wallet's settings.

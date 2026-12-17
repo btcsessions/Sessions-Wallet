@@ -1,4 +1,5 @@
 import { GroupLeaveOption, GroupNeeds, GroupOptions, GroupPills, useGroupOf } from "./GroupAccount";
+import { InheritCard } from "./InheritSheets";
 import { ActivityRow } from "../modules/ActivityModule";
 import { walletAccounts } from "../modules/AccountModule";
 import { DiscoverHot } from "../components/Discover";
@@ -192,6 +193,7 @@ function AccountView({ a }: { a: AccountInfo }) {
     });
 
   const grp = useGroupOf(id);
+  const isInherit = useWallet((s) => s.inherit.some((v) => v.account === id));
   const pill = (() => {
     const no = switchable ? <span className="soft">Account {accountNo}</span> : null;
     const chevron = (
@@ -448,6 +450,7 @@ function AccountView({ a }: { a: AccountInfo }) {
       {spark && <SpendingRecovery account={id} />}
       {spark && <SpendingDeposits account={id} />}
       {a.rail === "ecash" && <EcashContactNotice account={id} />}
+      {isInherit && <InheritCard account={id} />}
       {a.custody.type === "multisig" && (grp ? <GroupNeeds account={id} /> : <VaultProposals account={id} />)}
       {spark && <LightningAddressRow address={lnAddress} onClaim={() => setPanel({ view: "address", viaMenu: false })} />}
 

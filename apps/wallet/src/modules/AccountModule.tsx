@@ -52,10 +52,14 @@ export function walletAccounts(accounts: AccountInfo[], a: AccountInfo): Account
 }
 
 export function AccountModule({ module }: ModuleProps) {
-  const { accounts, unit, price, currency, open, groupAccounts } = useWallet();
+  const { accounts, unit, price, currency, open, groupAccounts, inherit } = useWallet();
   const def = moduleDef(module.id)!;
   const account = resolveAccount(accounts, module.id);
   const badge = useGroups((g) => g.summary.vaults.find((v) => v.account === account?.id));
+  // An inheritance vault: say whose it is (an heir's isn't their money yet).
+  const part = inherit.find((v) => v.account === account?.id);
+  const heirOf = part?.role === "heir" ? part : null;
+  const ownerOf = part?.role === "owner" ? part : null;
 
   if (!account) {
     return (
@@ -126,6 +130,8 @@ export function AccountModule({ module }: ModuleProps) {
             {siblings.length} accounts
           </button>
         )}
+        {heirOf && <span className={`gv-tag${heirOf.unlockedSat > 0 ? " accent" : ""}`}>{heirOf.unlockedSat > 0 ? "UNLOCKED" : `${heirOf.ownerName}'s · heir`}</span>}
+        {ownerOf && <span className="gv-tag">Inheritance</span>}
         {(badge?.needsMe ?? 0) > 0 && (
           <span className="gv-tag accent">
             <Icon name="edit" size={12} stroke={2.4} />

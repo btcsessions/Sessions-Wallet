@@ -166,7 +166,10 @@ function GroupVaults() {
               </span>
               <span className="who">
                 <b>{v.name}</b>
-                <small style={v.account ? { color: "var(--green)" } : undefined}>{v.account ? `Ready · ${v.threshold} of ${v.total}` : v.proposal ? "Adding keys" : v.creator ? "Inviting" : "Waiting for everyone"}</small>
+                <small style={v.account ? { color: "var(--green)" } : undefined}>
+                  {v.timer ? "Inheritance · " : ""}
+                  {v.account ? `Ready · ${v.threshold} of ${v.total}` : v.proposal ? "Adding keys" : v.creator ? "Inviting" : "Waiting for everyone"}
+                </small>
               </span>
               <Icon name="chevron" size={16} />
             </button>
@@ -344,6 +347,13 @@ export function VaultSheet() {
               <button className="gv-opt" onClick={() => open({ name: "group-join" })}>
                 <Icon name="scan" size={30} />
                 Join a vault
+              </button>
+              <button className="gv-opt wide" onClick={() => open({ name: "inherit-setup" })}>
+                <Icon name="people" size={30} />
+                <span>
+                  Inheritance vault
+                  <small>If you go quiet, your heir's key takes over</small>
+                </span>
               </button>
             </>
           )}

@@ -63,10 +63,11 @@ function NavItem({ active, onClick, children, label }: { active: boolean; onClic
 }
 
 function Sidebar() {
-  const { accounts, page, showPage, open, unit, price, currency, syncing, layout } = useWallet();
+  const { accounts, page, showPage, open, unit, price, currency, syncing, layout, inherit } = useWallet();
   const spendOn = useSpend((s) => s.enabled);
   const tradeOn = useTrade((s) => s.enabled);
-  const total = accounts.reduce((s, a) => s + held(a), 0);
+  // A vault we are only the heir of isn't our money.
+  const total = accounts.filter((a) => !inherit.some((v) => v.account === a.id && v.role === "heir")).reduce((s, a) => s + held(a), 0);
   // Only what's on the home screen (and the page open now); the rest is in Settings › All accounts.
   const shown = accounts.filter((a) => homeCard(accounts, layout, a) || (page.kind === "account" && page.id === a.id));
   const hidden = accounts.length - shown.length;
