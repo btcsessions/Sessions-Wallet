@@ -1,3 +1,4 @@
+import { readClipboard } from "../clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { AccountInfo, Execution, FeePriority, Leg, PaymentRequest, Plan, Prepared, PrivateQuote, SpendStyle } from "../api/types";
@@ -221,9 +222,11 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
 
   async function paste() {
     try {
-      setInput((await navigator.clipboard.readText()).trim());
+      const text = (await readClipboard()).trim();
+      if (text) setInput(text);
+      else notify("error", "There's nothing to paste");
     } catch {
-      notify("error", "Clipboard access was blocked. Paste into the box instead.");
+      notify("error", "Couldn't read the clipboard. Paste into the box instead.");
     }
   }
 

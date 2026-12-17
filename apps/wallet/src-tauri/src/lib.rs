@@ -49,6 +49,7 @@ pub fn run() {
     tauri::Builder::default()
         // Trezor Suite on phones: we open its deep link, it calls us back.
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
         // BitBox02 over USB on Android (USB permission + HID reports).
         .plugin(tauri_plugin_bitbox::init())
@@ -156,12 +157,41 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let mut round: u64 = 0;
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    // While a swap is in flight it is ticked every 3
+                    // seconds (so its claim goes out, and shows, quickly);
+                    // everything else here keeps its 10-second round.
+                    let mut waited = 0;
+                    while waited < 10 {
+                        let state = handle.state::<state::AppState>();
+                        let wallet = state.inner.lock().await.as_ref().map(|u| u.wallet.clone());
+                        let busy = match &wallet {
+                            Some(w) => w.swaps_busy().await,
+                            None => false,
+                        };
+                        let nap = if busy { 3 } else { 10 - waited };
+                        tokio::time::sleep(std::time::Duration::from_secs(nap)).await;
+                        waited += nap;
+                        if busy && waited < 10 {
+                            if let Some(w) = wallet {
+                                w.tick_swaps().await;
+                            }
+                        }
+                    }
                     round += 1;
                     let state = handle.state::<state::AppState>();
-                    let wallet = state.inner.lock().await.as_ref().map(|u| u.wallet.clone());
+                    let (wallet, liquid) = match state.inner.lock().await.as_ref() {
+                        Some(u) => (Some(u.wallet.clone()), u.liquid.clone()),
+                        None => (None, None),
+                    };
                     if let Some(w) = wallet {
                         w.tick_swaps().await;
+                    }
+                    // The Liquid account's small questions about what it is
+                    // waiting for (an address shown, a payment unconfirmed).
+                    if let Some(l) = liquid {
+                        if let Err(e) = l.watch_tick().await {
+                            tracing::debug!("liquid: {e}");
+                        }
                     }
                     // Private receives waiting at the mint: move them on.
                     private::tick(&handle).await;

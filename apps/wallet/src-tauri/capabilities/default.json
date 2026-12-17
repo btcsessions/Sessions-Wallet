@@ -9,6 +9,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "deep-link:default",
+    "clipboard-manager:allow-read-text",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

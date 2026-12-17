@@ -420,6 +420,22 @@ impl LiquidAccount {
         }
     }
 
+    /// The cheap check, for the wallet's background loop: one small
+    /// question about each thing being waited for (at most every 20
+    /// seconds each, and nothing at all when nothing is expected), and a
+    /// full read only when one of them moved. Never a full read on a timer.
+    pub async fn watch_tick(&self) -> Result<()> {
+        if self.quiet() {
+            return Ok(());
+        }
+        // A claim arrived that couldn't be read in directly.
+        let owed = *self.scanned_once.lock() && self.last_scan.lock().is_none();
+        if owed || self.ask_watched().await? {
+            self.scan().await?;
+        }
+        Ok(())
+    }
+
     fn scan_due(&self, every: Duration) -> bool {
         self.last_scan.lock().is_none_or(|t| t.elapsed() >= every)
     }
@@ -526,6 +542,40 @@ impl Rail for LiquidAccount {
     fn set_name(&self, name: &str) -> Result<()> {
         *self.name.lock() = name.to_string();
         Ok(())
+    }
+
+    /// A transaction the wallet's swaps just sent (a claim paying this
+    /// account, or a refund back to it): shown at once as incoming. When
+    /// it pays an address this account is waiting on but can't be read in
+    /// yet, the chain is read at the next sync instead.
+    async fn take_transaction(&self, hex: &str) -> Result<bool> {
+        let tx: Transaction = deserialize(&hex_bytes(hex.trim()).map_err(rail)?).map_err(rail)?;
+        let txid = tx.txid().to_string();
+        let pays_watched = {
+            let params = self.params();
+            let watched: Vec<Script> = self
+                .watching
+                .lock()
+                .iter()
+                .filter_map(|w| match &w.what {
+                    Watched::Address(a) => Address::parse_with_params(a, params).ok().map(|a| a.script_pubkey()),
+                    Watched::Payment(_) => None,
+                })
+                .collect();
+            tx.output.iter().any(|o| watched.contains(&o.script_pubkey))
+        };
+        let before = self.fingerprint();
+        if let Err(e) = self.wollet.lock().apply_transaction(tx) {
+            tracing::warn!("liquid: couldn't take in {txid}: {e}");
+        }
+        let changed = self.fingerprint() != before;
+        if changed {
+            self.watch(Watched::Payment(txid));
+            self.changed();
+        } else if pays_watched {
+            *self.last_scan.lock() = None;
+        }
+        Ok(changed)
     }
 
     /// Called every few seconds while the app is open. Mostly it does
@@ -1246,6 +1296,48 @@ mod tests {
         // More than there is: refused in the wallet's usual words.
         let e = alice.prepare_send(pay(&to, Some(90_000), false)).await.unwrap_err();
         assert!(matches!(e, Error::InsufficientFunds { .. }), "{e}");
+    }
+
+    /// A swap's claim is handed to the account the moment the wallet sends
+    /// it: the amount shows as incoming with no read of the chain, once.
+    #[tokio::test]
+    async fn a_transaction_the_wallet_sent_shows_at_once() {
+        let chain = FakeChain::default();
+        let (alice, bob) = (open(ABANDON), open(OTHER));
+        bob.scan_with(chain.clone()).await.unwrap();
+        fund(&chain, &alice, 100_000).await;
+        let seen = Arc::new(Mutex::new(0u32));
+        let n = seen.clone();
+        bob.on_change(move |_| *n.lock() += 1);
+        // Bob shows an address (as he does to a swap), and is paid at it.
+        let target = bob
+            .receive(ReceiveRequest { method: Method::LiquidAddress, amount_sat: None, description: None })
+            .await
+            .unwrap();
+        let q = alice.prepare_send(pay(&target.request, Some(30_000), false)).await.unwrap();
+        let (tx, _) = alice.sign_quote(&q.handle).unwrap();
+        let hex = serialize_hex(&tx);
+
+        assert!(bob.take_transaction(&hex).await.unwrap());
+        let bal = bob.info().await.unwrap().balance;
+        assert_eq!((bal.confirmed, bal.pending_in), (0, 30_000));
+        assert_eq!(*seen.lock(), 1, "the screen is told once");
+        // It is now waited on until it confirms.
+        assert!(bob.watching.lock().iter().any(|w| w.what == Watched::Payment(tx.txid().to_string())));
+        // Handed over again (a retry), nothing changes and nothing is announced.
+        assert!(!bob.take_transaction(&hex).await.unwrap());
+        assert_eq!(*seen.lock(), 1);
+        // Someone else's transaction is not this account's business.
+        let carol = open("letter advice cage absurd amount doctor acoustic avoid letter advice cage above");
+        carol.scan_with(chain.clone()).await.unwrap();
+        assert!(!carol.take_transaction(&hex).await.unwrap());
+        assert_eq!(carol.info().await.unwrap().balance.total(), 0);
+        // Nonsense is refused, not swallowed.
+        assert!(bob.take_transaction("zz").await.is_err());
+        // The block then confirms it, from the chain.
+        chain.add(&tx);
+        assert!(bob.scan_with(chain.clone()).await.unwrap());
+        assert_eq!(bob.info().await.unwrap().balance.confirmed, 30_000);
     }
 
     #[tokio::test]

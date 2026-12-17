@@ -177,7 +177,34 @@ impl Wallet {
                 Err(e) => tracing::warn!(provider = s.name(), "swap tick failed: {e}"),
             }
         }
+        // What the swaps just sent on Liquid (a claim, a refund) goes
+        // straight to the Liquid accounts: it shows as incoming at once,
+        // not when a server gets round to listing it.
+        let mut sent = Vec::new();
+        for s in self.swaps.read().await.iter() {
+            sent.extend(s.drain_sent().await);
+        }
+        if !sent.is_empty() {
+            let rails: Vec<_> = self.accounts.read().await.values().cloned().collect();
+            for rail in rails.iter().filter(|r| r.kind() == RailKind::Liquid) {
+                for hex in &sent {
+                    if let Err(e) = rail.take_transaction(hex).await {
+                        tracing::warn!(account = %rail.id(), "couldn't take in a swap's transaction: {e}");
+                    }
+                }
+            }
+        }
         out
+    }
+
+    /// A swap is in flight: tick again in a few seconds.
+    pub async fn swaps_busy(&self) -> bool {
+        for s in self.swaps.read().await.iter() {
+            if s.busy().await {
+                return true;
+            }
+        }
+        false
     }
 
     pub async fn total_balance(&self) -> Result<Balance> {

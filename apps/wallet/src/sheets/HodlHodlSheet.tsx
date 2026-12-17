@@ -1,3 +1,4 @@
+import { readClipboard } from "../clipboard";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { HodlMessage, HodlMyInstruction, HodlOffer, HodlPayout, HodlTrade, HodlTrader } from "../api/types";
@@ -114,7 +115,9 @@ function Connect({ onDone, onCancel }: { onDone: () => void; onCancel: () => voi
   const ready = apiKey.trim() !== "" && understood && !!hodl?.backupOk && (signatureKey.trim() === "" || account !== "");
   const paste = async (set: (v: string) => void) => {
     try {
-      set((await navigator.clipboard.readText()).trim());
+      const text = (await readClipboard()).trim();
+      if (text) set(text);
+      else notify("error", "There's nothing to paste");
     } catch {
       notify("error", "Couldn't read the clipboard. Tap the field and paste.");
     }
@@ -312,7 +315,7 @@ function Offers({ go }: { go: (v: View) => void }) {
   const paste = async () => {
     let text = "";
     try {
-      text = await navigator.clipboard.readText();
+      text = await readClipboard();
     } catch {
       /* no clipboard access: ask for it to be typed */
     }

@@ -35,6 +35,9 @@ zeroize = "1"
 ciborium = "0.2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
+# The paste buttons: reading the clipboard through the system (Android's
+# web view refuses the web way). Read only; copying stays as it was.
+tauri-plugin-clipboard-manager = "2"
 tauri-plugin-bitbox = { path = "plugins/tauri-plugin-bitbox" }
 tauri-plugin-jade = { path = "plugins/tauri-plugin-jade" }
 # Passkeys (WebAuthn PRF) via Android Credential Manager, for passkey wallets.

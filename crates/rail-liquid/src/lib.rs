@@ -119,6 +119,8 @@ pub struct BoltzSwaps {
     driver: Mutex<()>,
     /// Swap index reconciled with Boltz's restore index in this process.
     index_synced: Mutex<bool>,
+    /// Liquid transactions (hex) sent since last asked for: see `drain_sent`.
+    sent_liquid: std::sync::Mutex<Vec<String>>,
     /// The service's terms as last read, for estimates on screen. Creating
     /// a swap always reads them afresh.
     terms: Mutex<Option<(std::time::Instant, Terms)>>,
@@ -358,8 +360,20 @@ impl BoltzSwaps {
             data_dir: cfg.data_dir,
             driver: Mutex::new(()),
             index_synced: Mutex::new(false),
+            sent_liquid: std::sync::Mutex::new(Vec::new()),
             terms: Mutex::new(None),
         })
+    }
+
+    /// Remember a Liquid transaction just sent, for `drain_sent`.
+    fn note_sent(&self, hex: String) {
+        if let Ok(mut sent) = self.sent_liquid.lock() {
+            // Nobody collecting (no Liquid account): don't grow forever.
+            if sent.len() >= 16 {
+                sent.remove(0);
+            }
+            sent.push(hex);
+        }
     }
 
     async fn terms(&self) -> Result<Terms> {
@@ -1336,7 +1350,9 @@ impl BoltzSwaps {
         self.put(r).await?;
         self.broadcast(Chain::Liquid(self.lchain), &hex, &txid)
             .await
-            .map_err(rail)
+            .map_err(rail)?;
+        self.note_sent(hex);
+        Ok(())
     }
 
     /// A signed BTC claim has sat unconfirmed long enough to bump its fee.
@@ -1843,7 +1859,9 @@ impl BoltzSwaps {
         self.record_refund(r, txid.clone(), hex.clone()).await?;
         self.broadcast(Chain::Liquid(self.lchain), &hex, &txid)
             .await
-            .map_err(rail)
+            .map_err(rail)?;
+        self.note_sent(hex);
+        Ok(())
     }
 
     async fn record_refund(&self, r: &mut SwapRecord, txid: String, hex: String) -> Result<()> {
@@ -2192,7 +2210,24 @@ impl SwapProvider for BoltzSwaps {
         }
         Ok(out)
     }
+
+    async fn drain_sent(&self) -> Vec<String> {
+        self.sent_liquid.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
+    }
+
+    async fn busy(&self) -> bool {
+        let at = now();
+        self.store
+            .lock()
+            .await
+            .swaps
+            .iter()
+            .any(|s| !s.phase.finished() && at.saturating_sub(s.created_at) < BUSY_FOR.as_secs())
+    }
 }
+
+/// How long after a swap is made it is ticked every few seconds.
+const BUSY_FOR: Duration = Duration::from_secs(150);
 
 #[cfg(test)]
 mod tests {
@@ -2276,6 +2311,25 @@ mod tests {
         for r in &b.store.lock().await.swaps {
             println!("{} {:?} {:?}", r.id, r.kind, r.phase);
         }
+    }
+
+    #[tokio::test]
+    async fn sent_transactions_are_handed_over_once_and_never_pile_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = BoltzSwaps::new(cfg(Network::Bitcoin, dir.path())).unwrap();
+        assert!(b.drain_sent().await.is_empty());
+        assert!(!b.busy().await);
+        b.note_sent("aa".into());
+        b.note_sent("bb".into());
+        assert_eq!(b.drain_sent().await, vec!["aa".to_string(), "bb".to_string()]);
+        assert!(b.drain_sent().await.is_empty());
+        // With nobody collecting, only the latest few are kept.
+        for i in 0..40 {
+            b.note_sent(format!("{i:02x}"));
+        }
+        let kept = b.drain_sent().await;
+        assert_eq!(kept.len(), 16);
+        assert_eq!(kept.last().map(String::as_str), Some("27"));
     }
 
     #[test]

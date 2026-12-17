@@ -1,3 +1,4 @@
+import { readClipboard } from "../clipboard";
 import { useEffect, useState } from "react";
 import { MINTS as SUGGESTED_MINTS } from "../state/mints";
 import { openMints, useEcashWallets } from "../state/ecash";
@@ -84,7 +85,7 @@ export function AddAccountSheet({ kind }: { kind: Kind }) {
 
   const paste = async () => {
     try {
-      const text = (await navigator.clipboard.readText()).trim();
+      const text = (await readClipboard()).trim();
       if (text) setDescriptor(text);
       else notify("error", "There's nothing to paste");
     } catch {

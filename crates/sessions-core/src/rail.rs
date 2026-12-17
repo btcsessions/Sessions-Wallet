@@ -27,6 +27,14 @@ pub trait Rail: Send + Sync {
         Ok(false)
     }
 
+    /// A transaction (hex) the wallet itself just sent on this account's
+    /// network, such as a swap's claim: take it in now instead of waiting
+    /// for a server to list it. `true` when it changed what the account
+    /// shows. Default: not interested.
+    async fn take_transaction(&self, _hex: &str) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Produce something a payer can pay (address, invoice…).
     async fn receive(&self, req: ReceiveRequest) -> Result<ReceiveTarget>;
 
@@ -166,6 +174,18 @@ pub trait SwapProvider: Send + Sync {
 
     /// Drive pending swaps forward (claims, refunds). Call periodically.
     async fn tick(&self) -> Result<Vec<SwapStatus>>;
+
+    /// Liquid transactions (hex) this provider has sent since last asked:
+    /// claims and refunds, for the Liquid account to take in at once.
+    async fn drain_sent(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// A swap was started in the last couple of minutes and isn't done:
+    /// worth ticking every few seconds instead of every ten.
+    async fn busy(&self) -> bool {
+        false
+    }
 }
 
 /// What a swap between two of our accounts costs, before anything is made.
