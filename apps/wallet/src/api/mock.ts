@@ -74,8 +74,8 @@ function groupSummaryNow(): import("./types").GroupSummary {
         stage: g.setup ? ("keys" as const) : ("inviting" as const),
         people: g.members.length,
         keysIn: g.setup ? g.setup.slots.filter((x) => x.key).length : 0,
-        total: g.vault.total,
-        needsMe: !!g.setup && g.setup.slots.some((x) => x.holder === ME && !x.key),
+        total: g.vault.timer && !g.setup ? 2 : g.vault.total,
+        needsMe: !!g.setup && (g.setup.proposal.timer ? g.setup.slots[1].holder === ME && !g.setup.slots[1].key : g.setup.slots.some((x) => x.holder === ME && !x.key)),
       })),
     vaults: all
       .filter((g) => g.vault.account)

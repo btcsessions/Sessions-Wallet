@@ -594,8 +594,9 @@ pub async fn group_approve(
     if v.proposal.is_some() {
         return Err(Error::Invalid("The vault is already set up; make a new one to add people".into()));
     }
-    // One key each: no more people than keys.
-    let total = v.total as usize;
+    // One key each: no more people than keys. (An inheritance vault is
+    // two people: its owner holds two of the three keys.)
+    let total = if v.timer.is_some() { 2 } else { v.total as usize };
     v.names.insert(joiner.pubkey.clone(), joiner.name.clone());
     save(&state, &s)?;
     let here = marmot(&app).members(&group_id).await.map_err(net)?;
@@ -934,6 +935,8 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
 
 /// Finalizes we've sent, so a slow echo doesn't make us send another.
 static FINALIZED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The same for this phone's own key in an inheritance vault.
+static PHONE_KEYS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Move a vault's setup along without anyone tapping:
 /// * everyone is in → the creator's app gives each person one key slot;
@@ -988,8 +991,15 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             // owner's first slot, the heir's only one). The owner's second
             // key is the hardware wallet's, added by hand.
             if let Some(slot) = inherit_phone_slot(s, &v.my_slots) {
+                {
+                    let mut sent = PHONE_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+                    if sent.contains(&s.proposal.id) {
+                        return Ok(false);
+                    }
+                    sent.push(s.proposal.id.clone());
+                }
                 let key = crate::vault::phone_key(state).await?;
-                send(
+                let r = send(
                     app,
                     group_id,
                     &WalletMsg::Key(KeySubmission {
@@ -999,8 +1009,11 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
                         device: Some("This phone".into()),
                     }),
                 )
-                .await?;
-                return Ok(true);
+                .await;
+                if r.is_err() {
+                    PHONE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != s.proposal.id);
+                }
+                return r.map(|_| true);
             }
             let holds = !v.my_slots.is_empty() || s.proposer == v.me;
             let (Some(descriptor), Some(hash)) = (s.descriptor.clone(), s.hash.clone()) else {
@@ -1348,7 +1361,12 @@ pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
             Some(s) => (
                 "keys",
                 s.slots.iter().filter(|x| x.key.is_some()).count() as u8,
-                now.my_slots.iter().any(|i| s.slots[*i].key.is_none()),
+                match s.proposal.timer {
+                    // An inheritance vault: the phones' keys add themselves;
+                    // only the owner's hardware key is added by hand.
+                    Some(_) => now.my_slots.contains(&1) && s.slots[1].key.is_none(),
+                    None => now.my_slots.iter().any(|i| s.slots[*i].key.is_none()),
+                },
             ),
         };
         if needs_me && first_notice(state, &format!("key:{}", v.group_id)) && state.alerts.settings().notify {
@@ -1367,7 +1385,11 @@ pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
             stage: stage.into(),
             people: now.members.len() as u8,
             keys_in,
-            total: now.vault.total.max(now.setup.as_ref().map(|s| s.slots.len() as u8).unwrap_or(0)),
+            total: match (&now.setup, now.vault.timer) {
+                // Still inviting an inheritance vault's heir: two people.
+                (None, Some(_)) => 2,
+                _ => now.vault.total.max(now.setup.as_ref().map(|s| s.slots.len() as u8).unwrap_or(0)),
+            },
             needs_me,
         });
     }
@@ -1422,6 +1444,34 @@ mod tests {
         // What a member said about themselves wins.
         assert_eq!(names.get("b").map(String::as_str), Some("Spare"));
         assert!(!names.contains_key("c") && !names.contains_key("d"));
+    }
+
+    #[test]
+    fn an_inheritance_vaults_phone_key_goes_in_by_itself() {
+        use sessions_group::setup::SlotState;
+        let slot = |holder: &str, key: Option<&str>| SlotState { holder: holder.into(), label: String::new(), key: key.map(String::from), fingerprint: None, device: None, confirmed: false };
+        let setup = |timer: Option<u16>, keys: [Option<&str>; 3]| SetupState {
+            proposal: VaultProposal { id: "p".into(), name: "Family".into(), threshold: 2, slots: Vec::new(), network: "bitcoin".into(), timer },
+            proposer: "a".into(),
+            slots: vec![slot("a", keys[0]), slot("a", keys[1]), slot("b", keys[2])],
+            descriptor: None,
+            hash: None,
+            first_address: None,
+            finalized: false,
+            ready: false,
+            problems: Vec::new(),
+        };
+        let none = [None, None, None];
+        // The owner's phone fills the first slot, never the hardware wallet's.
+        assert_eq!(inherit_phone_slot(&setup(Some(52_560), none), &[0, 1]), Some(0));
+        assert_eq!(inherit_phone_slot(&setup(Some(52_560), [Some("k"), None, None]), &[0, 1]), None);
+        // The heir's phone fills the last.
+        assert_eq!(inherit_phone_slot(&setup(Some(52_560), none), &[2]), Some(2));
+        assert_eq!(inherit_phone_slot(&setup(Some(52_560), [None, None, Some("k")]), &[2]), None);
+        // Nothing of the kind in an ordinary vault, or for someone with no slot.
+        assert_eq!(inherit_phone_slot(&setup(None, none), &[0]), None);
+        assert_eq!(inherit_phone_slot(&setup(None, none), &[2]), None);
+        assert_eq!(inherit_phone_slot(&setup(Some(52_560), none), &[]), None);
     }
 
     #[test]
