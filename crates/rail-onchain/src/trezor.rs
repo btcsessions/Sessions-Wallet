@@ -271,7 +271,9 @@ impl Vault {
             .iter()
             .map(|c| Xpub::from_str(&c.xpub).map(|x| hd_node(&x)).map_err(err))
             .collect::<Result<Vec<_>>>()?;
-        let Policy::Multi { threshold, sorted } = config.policy;
+        let Policy::Multi { threshold, sorted } = config.policy else {
+            return Err(Error::Unsupported("sign for an inheritance vault with a Trezor yet. Use the Ledger it was set up with".into()));
+        };
         let pair = config.descriptors()?;
         let parse = |s: &str| {
             Descriptor::<DescriptorPublicKey>::from_str(s)

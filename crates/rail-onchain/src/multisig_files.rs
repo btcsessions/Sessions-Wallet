@@ -184,7 +184,11 @@ impl MultisigConfig {
     }
 
     fn coldcard_text(&self) -> Result<String> {
-        let Policy::Multi { threshold, sorted } = self.policy;
+        let Policy::Multi { threshold, sorted } = self.policy else {
+            return Err(Error::Unsupported(
+                "export an inheritance vault in this format – it only describes plain multisig. Export the descriptor instead".into(),
+            ));
+        };
         if !sorted {
             return Err(Error::Unsupported(
                 "export a multi() wallet (keys in a fixed order) as a multisig setup file – those files always mean sortedmulti. Export the descriptor instead".into(),
@@ -222,7 +226,11 @@ impl MultisigConfig {
     }
 
     fn bsms(&self, network: Network) -> Result<String> {
-        let Policy::Multi { threshold, sorted } = self.policy;
+        let Policy::Multi { threshold, sorted } = self.policy else {
+            return Err(Error::Unsupported(
+                "export an inheritance vault in this format – it only describes plain multisig. Export the descriptor instead".into(),
+            ));
+        };
         let func = if sorted { "sortedmulti" } else { "multi" };
         let keys = self
             .cosigners
@@ -236,7 +244,11 @@ impl MultisigConfig {
     }
 
     fn caravan_json(&self, network: Network) -> Result<String> {
-        let Policy::Multi { threshold, sorted } = self.policy;
+        let Policy::Multi { threshold, sorted } = self.policy else {
+            return Err(Error::Unsupported(
+                "export an inheritance vault in this format – it only describes plain multisig. Export the descriptor instead".into(),
+            ));
+        };
         if !sorted {
             return Err(Error::Unsupported(
                 "export a multi() wallet (keys in a fixed order) to Caravan – Caravan only does sortedmulti. Export the descriptor instead".into(),

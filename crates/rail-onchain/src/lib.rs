@@ -18,6 +18,7 @@ pub mod electrum;
 pub mod mdns;
 pub mod netlog;
 pub mod electrum_chain;
+pub mod inherit;
 mod labels;
 pub mod multisig;
 pub mod net;
@@ -190,6 +191,9 @@ pub struct OnchainAccount {
     network: Network,
     custody: Custody,
     signer: Option<Xpriv>,
+    /// An inheritance vault's timer in blocks (read from its descriptor);
+    /// `None` for every other account.
+    timer: Option<u16>,
     chain: Backend,
     inner: std::sync::Arc<Mutex<Inner>>,
     pj: payjoin::PayjoinState,
@@ -335,6 +339,7 @@ impl OnchainAccount {
         Ok(Self {
             pj,
             silent,
+            timer: inherit::timer_of(&cfg.descriptors.external),
             id: cfg.id,
             name: std::sync::RwLock::new(cfg.name),
             group: cfg.group,
@@ -447,6 +452,67 @@ impl OnchainAccount {
         Ok(psbt.to_string())
     }
 
+    /// An inheritance vault's timer in blocks; `None` for any other account.
+    pub fn timer_blocks(&self) -> Option<u16> {
+        self.timer
+    }
+
+    /// Where an inheritance vault's timer stands, as far as this device
+    /// has read the chain.
+    pub async fn timer_status(&self) -> Option<inherit::TimerStatus> {
+        let blocks = self.timer?;
+        Some(inherit::status(&self.inner.lock().await.wallet, blocks))
+    }
+
+    /// The heir's claim: everything that has unlocked, to `to`, signed by
+    /// the heir's key on this device alone. Refused while nothing has
+    /// unlocked, and on a device that doesn't hold the heir's key.
+    pub async fn prepare_claim(&self, to: &str, fee: FeePriority) -> Result<SendQuote> {
+        let blocks = self.timer.ok_or_else(|| Error::Unsupported("do this: it isn't an inheritance vault".into()))?;
+        let to = Address::from_str(to.trim())
+            .map_err(|e| Error::Invalid(format!("That isn't a bitcoin address: {e}")))?
+            .require_network(self.network.to_bitcoin())
+            .map_err(|_| Error::Network("that address is for a different network".into()))?;
+        let fee_rate = self.fee_rate(fee).await?;
+        let mut inner = self.inner.lock().await;
+        let (mut psbt, out) = inherit::build_claim(&mut inner.wallet, blocks, &to, fee_rate)?;
+        drop(inner);
+        self.sign_locally(&mut psbt)?;
+        if !inherit::signed_alone(&psbt) {
+            return Err(Error::Invalid(
+                "Only the heir's key can move funds this way, and it isn't on this device".into(),
+            ));
+        }
+        let fee_sat = psbt.fee().map_err(err)?.to_sat();
+        Ok(SendQuote {
+            account: self.id.clone(),
+            method: Method::BitcoinAddress,
+            amount_sat: out,
+            fee_sat,
+            handle: encode_handle(&psbt, None),
+            needs_signature: None,
+            private: false,
+            payjoin: false,
+            notes: vec![],
+            parts: vec![],
+        })
+    }
+
+    /// The owner's reset: coins whose timer has `within` blocks or fewer
+    /// left (all confirmed coins for `None`) move to a fresh address of
+    /// this vault, which starts their timer again. An everyday spend: it
+    /// needs the second signature like any other.
+    pub async fn prepare_reset(&self, within: Option<u32>, fee: FeePriority) -> Result<SendQuote> {
+        let blocks = self.timer.ok_or_else(|| Error::Unsupported("do this: it isn't an inheritance vault".into()))?;
+        let fee_rate = self.fee_rate(fee).await?;
+        let mut inner = self.inner.lock().await;
+        let (psbt, out) = inherit::build_reset(&mut inner.wallet, blocks, within, fee_rate)?;
+        let Inner { wallet, conn, .. } = &mut *inner;
+        wallet.persist(conn).map_err(|e| Error::Storage(e.to_string()))?;
+        drop(inner);
+        self.quote(psbt, out, vec![], None)
+    }
+
     /// The quote handle: the PSBT, plus the payjoin URI when we'll try payjoin.
     fn decode_handle(handle: &str) -> Result<(Psbt, Option<String>)> {
         match handle.split_once('\n') {
@@ -510,6 +576,11 @@ impl OnchainAccount {
             psbt.combine(other).map_err(err)?;
         }
         self.sign_locally(&mut psbt)?;
+        // An inheritance vault's everyday spend must never be completed
+        // the heir-alone way (see `inherit::drop_alone_signatures`).
+        if let Some(blocks) = self.timer {
+            inherit::drop_alone_signatures(&mut psbt, blocks);
+        }
         let unfinalized = psbt.clone();
         let inner = self.inner.lock().await;
         // Coins received by silent payment have keys only this code can
@@ -903,6 +974,9 @@ impl Rail for OnchainAccount {
             && matches!(self.custody, Custody::Hot)
             && !req.send_max;
         let private = private_wanted;
+        // An inheritance vault's everyday spends say so (see `inherit`);
+        // empty, and so nothing, for every other account.
+        let ways = inherit::paths(wallet, inherit::Way::Everyday);
         // Private: payjoin when the recipient offers it, else the
         // coinjoin-style layout (payjoin's receiver rebuilds it anyway).
         let decoy = private && !payjoin;
@@ -954,6 +1028,7 @@ impl Rail for OnchainAccount {
             };
             notes.extend(plan.notes);
             let mut b = wallet.build_tx();
+            inherit::apply(&mut b, &ways);
             b.add_utxos(&plan.inputs).map_err(err)?;
             b.manually_selected_only();
             for (spk, value) in plan.outputs {
@@ -974,6 +1049,7 @@ impl Rail for OnchainAccount {
             if let Some(coins) = &chosen {
                 let ops: Vec<OutPoint> = coins.iter().map(|u| u.outpoint).collect();
                 let mut b = wallet.build_tx();
+            inherit::apply(&mut b, &ways);
                 b.fee_rate(fee_rate);
                 b.add_utxos(&ops).map_err(err)?;
                 for c in &silent_chosen {
@@ -1022,6 +1098,7 @@ impl Rail for OnchainAccount {
                 let mut result = None;
                 for &hold_back in tiers {
                     let mut b = wallet.build_tx();
+            inherit::apply(&mut b, &ways);
                     b.fee_rate(fee_rate);
                     let mut skip = frozen.clone();
                     if hold_back {
@@ -1053,6 +1130,7 @@ impl Rail for OnchainAccount {
                 if let (Some(sats), Some(Err(bdk_wallet::error::CreateTxError::CoinSelection(_)))) = (amount, &result) {
                     for n in 1..=silent_free.len() {
                         let mut b = wallet.build_tx();
+            inherit::apply(&mut b, &ways);
                         b.fee_rate(fee_rate);
                         if !frozen.is_empty() {
                             b.unspendable(frozen.clone());
@@ -1871,6 +1949,8 @@ impl OnchainAccount {
 
 #[cfg(test)]
 mod silent_tests;
+#[cfg(test)]
+mod inherit_tests;
 
 #[cfg(test)]
 mod tests {

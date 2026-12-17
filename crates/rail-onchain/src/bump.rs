@@ -361,7 +361,9 @@ fn rbf_speed_up(
     // absolute fee our worst-case size needs.
     let mut fee: Option<u64> = None;
     for _ in 0..4 {
+        let ways = crate::inherit::paths(wallet, crate::inherit::Way::Everyday);
         let mut b = wallet.build_fee_bump(txid).map_err(err)?;
+        crate::inherit::apply(&mut b, &ways);
         // Extra inputs, if needed, never come from frozen coins.
         if !frozen.is_empty() {
             b.unspendable(frozen.clone());
@@ -408,7 +410,9 @@ fn rbf_cancel(
         .reveal_next_address(KeychainKind::Internal)
         .script_pubkey();
     let build = |wallet: &mut Wallet, fee: Amount| -> Result<Psbt> {
+        let ways = crate::inherit::paths(wallet, crate::inherit::Way::Everyday);
         let mut b = wallet.build_fee_bump(txid).map_err(err)?;
+        crate::inherit::apply(&mut b, &ways);
         b.set_recipients(vec![]);
         b.drain_to(dest.clone());
         b.manually_selected_only();
@@ -478,7 +482,9 @@ fn cpfp(wallet: &mut Wallet, a: &Analysis, target: FeeRate) -> Result<(Psbt, Vec
         ))
     };
     let build = |wallet: &mut Wallet, fee: u64| -> Result<Psbt> {
+        let ways = crate::inherit::paths(wallet, crate::inherit::Way::Everyday);
         let mut b = wallet.build_tx();
+        crate::inherit::apply(&mut b, &ways);
         b.add_utxos(&a.ours).map_err(err)?;
         b.manually_selected_only();
         b.drain_to(dest.clone());

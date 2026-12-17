@@ -120,14 +120,17 @@ pub fn import(input: &str, network: Network) -> Result<DescriptorPair> {
 
     let pair = if s.contains('(') {
         if s.contains("<0;1>") {
+            // An inheritance vault's heir key also has its own pair of
+            // branches, `<2;3>` (see `multisig::Policy::Decaying`).
             DescriptorPair {
-                external: s.replace("<0;1>", "0"),
-                internal: s.replace("<0;1>", "1"),
+                external: s.replace("<0;1>", "0").replace("<2;3>", "2"),
+                internal: s.replace("<0;1>", "1").replace("<2;3>", "3"),
             }
         } else if s.contains("/0/*") {
+            let internal = s.replace("/0/*", "/1/*");
             DescriptorPair {
+                internal: if is_decaying(&s) { internal.replace("/2/*", "/3/*") } else { internal },
                 external: s.clone(),
-                internal: s.replace("/0/*", "/1/*"),
             }
         } else {
             return Err(Error::Unsupported(
@@ -507,7 +510,23 @@ pub fn same_account(a: &DescriptorPair, b: &DescriptorPair) -> bool {
 
 /// One line for the pair, `<0;1>` multipath, that [`import`] reads back.
 pub fn multipath(pair: &DescriptorPair) -> String {
+    if is_decaying(&pair.external) {
+        return multipath_decaying(&pair.external);
+    }
     pair.external.replacen("/0/*", "/<0;1>/*", usize::MAX)
+}
+
+/// The shape of an inheritance vault's descriptor (see
+/// `multisig::Policy::Decaying`): the only one whose keys use branches 2
+/// and 3 as well.
+pub fn is_decaying(descriptor: &str) -> bool {
+    descriptor.starts_with("wsh(or_d(multi(2,") && descriptor.contains("),and_v(v:pkh(") && descriptor.contains("),older(")
+}
+
+/// An inheritance vault's receive descriptor as one multipath line:
+/// `<0;1>` for the everyday keys, `<2;3>` for the heir's own path.
+pub fn multipath_decaying(external: &str) -> String {
+    external.replace("/0/*", "/<0;1>/*").replace("/2/*", "/<2;3>/*")
 }
 
 #[cfg(test)]

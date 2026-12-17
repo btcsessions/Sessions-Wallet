@@ -158,6 +158,30 @@ pub enum Policy {
     /// `threshold` of the keys, keys sorted per BIP67 (`sortedmulti`) or in
     /// the order given (`multi`, imported only).
     Multi { threshold: u8, sorted: bool },
+    /// An inheritance vault (since 0.1.98): any two of the three keys
+    /// spend; once a coin is `blocks` old, the last key (the heir's)
+    /// spends it alone. The keys are in a fixed order: the owner's phone,
+    /// the owner's hardware wallet, the heir.
+    ///
+    /// `wsh(or_d(multi(2,A,B,C),and_v(v:pkh(C'),older(blocks))))`, where
+    /// `C'` is the heir's key on its own branches (`/2/*`, `/3/*`) so no
+    /// key appears twice in a script.
+    Decaying { blocks: u16 },
+}
+
+/// The fewest blocks a decaying vault's timer can run (an hour, for tests).
+pub const MIN_TIMER_BLOCKS: u16 = 6;
+/// The most: `older()` counts blocks in 16 bits, about 15 months.
+pub const MAX_TIMER_BLOCKS: u16 = 65_535;
+
+impl Policy {
+    /// The timer of an inheritance vault, in blocks.
+    pub fn timer_blocks(&self) -> Option<u16> {
+        match self {
+            Policy::Decaying { blocks } => Some(*blocks),
+            Policy::Multi { .. } => None,
+        }
+    }
 }
 
 /// A multisig wallet's configuration.
@@ -173,6 +197,17 @@ pub struct MultisigConfig {
 }
 
 impl MultisigConfig {
+    /// A new inheritance vault: `[owner's phone, owner's hardware wallet,
+    /// heir]`, the heir alone after `blocks`.
+    pub fn decaying(blocks: u16, cosigners: Vec<Cosigner>) -> Self {
+        MultisigConfig {
+            name: None,
+            policy: Policy::Decaying { blocks },
+            script: ScriptType::P2wsh,
+            cosigners,
+        }
+    }
+
     /// A new `threshold`-of-N `wsh(sortedmulti)` wallet.
     pub fn sorted_p2wsh(threshold: u8, cosigners: Vec<Cosigner>) -> Self {
         MultisigConfig {
@@ -186,9 +221,11 @@ impl MultisigConfig {
         }
     }
 
+    /// Signatures needed for an everyday spend.
     pub fn threshold(&self) -> u8 {
         match self.policy {
             Policy::Multi { threshold, .. } => threshold,
+            Policy::Decaying { .. } => 2,
         }
     }
 
@@ -229,6 +266,18 @@ impl MultisigConfig {
                 "Signatures needed must be between 1 and {n}"
             )));
         }
+        if let Policy::Decaying { blocks } = self.policy {
+            if n != 3 || self.script != ScriptType::P2wsh {
+                return Err(Error::Invalid(
+                    "An inheritance vault has exactly three keys: the owner's two and the heir's".into(),
+                ));
+            }
+            if blocks < MIN_TIMER_BLOCKS {
+                return Err(Error::Invalid(format!(
+                    "The timer must be at least {MIN_TIMER_BLOCKS} blocks (about an hour)"
+                )));
+            }
+        }
         let mut seen = std::collections::HashSet::new();
         for c in &self.cosigners {
             if !seen.insert(c.xpub.clone()) {
@@ -246,7 +295,28 @@ impl MultisigConfig {
 
     /// The receive and change descriptors (no checksums).
     pub fn descriptors(&self) -> Result<DescriptorPair> {
-        let Policy::Multi { threshold, sorted } = self.policy;
+        let (threshold, sorted) = match self.policy {
+            Policy::Multi { threshold, sorted } => (threshold, sorted),
+            Policy::Decaying { blocks } => {
+                let [a, b, heir] = self.cosigners.as_slice() else {
+                    return Err(Error::Invalid("An inheritance vault has exactly three keys".into()));
+                };
+                // Receive: everyday keys on /0, the heir's own path on /2.
+                // Change: /1 and /3.
+                let inner = |everyday: u8, alone: u8| {
+                    format!(
+                        "wsh(or_d(multi(2,{a}/{everyday}/*,{b}/{everyday}/*,{h}/{everyday}/*),and_v(v:pkh({h}/{alone}/*),older({blocks}))))",
+                        a = a.key_expression(),
+                        b = b.key_expression(),
+                        h = heir.key_expression(),
+                    )
+                };
+                return Ok(DescriptorPair {
+                    external: inner(0, 2),
+                    internal: inner(1, 3),
+                });
+            }
+        };
         let func = if sorted { "sortedmulti" } else { "multi" };
         let inner = |branch: u8| {
             let keys = self
@@ -271,6 +341,9 @@ impl MultisigConfig {
     /// The configuration of a multisig descriptor (receive branch, or a
     /// `<0;1>` multipath one). Other descriptors are refused.
     pub fn from_descriptor(descriptor: &str, network: Network) -> Result<Self> {
+        if let Some(config) = decaying_from_descriptor(descriptor, network)? {
+            return Ok(config);
+        }
         let pair = descriptors::import(descriptor, network)?;
         let parsed = Descriptor::<DescriptorPublicKey>::from_str(&pair.external)
             .map_err(|e| Error::Crypto(format!("bad descriptor: {e}")))?;
@@ -324,6 +397,52 @@ impl MultisigConfig {
         config.validate(network)?;
         Ok(config)
     }
+}
+
+/// An inheritance vault's descriptor (its receive branch, or the multipath
+/// form the vault file carries), read back into its configuration. `None`
+/// for anything else. Only exactly the shape [`MultisigConfig::descriptors`]
+/// writes is taken: rebuilt from what was read, it must give the same text.
+fn decaying_from_descriptor(descriptor: &str, network: Network) -> Result<Option<MultisigConfig>> {
+    let text: String = descriptor.split_whitespace().collect();
+    let text = text.split('#').next().unwrap_or_default();
+    let Some(body) = text.strip_prefix("wsh(or_d(multi(2,").and_then(|r| r.strip_suffix("))))")) else {
+        return Ok(None);
+    };
+    let Some((keys, rest)) = body.split_once("),and_v(v:pkh(") else {
+        return Ok(None);
+    };
+    let Some((alone, blocks)) = rest.split_once("),older(") else {
+        return Ok(None);
+    };
+    let Ok(blocks) = blocks.parse::<u16>() else {
+        return Ok(None);
+    };
+    let strip = |k: &str| -> Option<String> {
+        ["/<0;1>/*", "/<2;3>/*", "/0/*", "/2/*"]
+            .iter()
+            .find_map(|end| k.strip_suffix(end))
+            .map(str::to_string)
+    };
+    let keys: Option<Vec<String>> = keys.split(',').map(strip).collect();
+    let (Some(keys), Some(alone)) = (keys, strip(alone)) else {
+        return Ok(None);
+    };
+    if keys.len() != 3 || keys[2] != alone {
+        return Ok(None);
+    }
+    let cosigners = keys
+        .iter()
+        .map(|k| Cosigner::parse(k, network))
+        .collect::<Result<Vec<_>>>()?;
+    let config = MultisigConfig::decaying(blocks, cosigners);
+    config.validate(network)?;
+    // Written our way, it is the same text (in either of the two forms).
+    let pair = config.descriptors()?;
+    if text != pair.external && text != descriptors::multipath_decaying(&pair.external) {
+        return Ok(None);
+    }
+    Ok(Some(config))
 }
 
 fn not_multisig() -> Error {
