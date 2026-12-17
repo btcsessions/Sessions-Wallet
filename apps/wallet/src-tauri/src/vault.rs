@@ -175,6 +175,15 @@ pub async fn vault_phone_key(state: State<'_, AppState>) -> Result<KeyView> {
     }))
 }
 
+/// This phone's key for a new vault, as a key expression (for a vault
+/// whose setup adds it without asking: an inheritance vault).
+pub(crate) async fn phone_key(state: &AppState) -> Result<String> {
+    let guard = state.inner.lock().await;
+    let u = guard.as_ref().ok_or(Error::Locked)?;
+    let network = u.config.network;
+    multisig_key(&u.seed.master_xpriv(network)?, network, u.config.next_multisig_account)
+}
+
 /// A key from whatever was scanned, pasted or opened: a key expression, a
 /// device's multisig export file.
 #[tauri::command]
@@ -214,6 +223,10 @@ pub struct NewVault {
     pub name: String,
     pub threshold: u8,
     pub keys: Vec<NewKey>,
+    /// An inheritance vault's timer in blocks: the keys are then the
+    /// owner's phone, the owner's hardware wallet and the heir, in that order.
+    #[serde(default)]
+    pub timer: Option<u16>,
 }
 
 fn clean_label(label: &str, i: usize) -> String {
@@ -283,7 +296,10 @@ pub(crate) fn build(u: &mut crate::state::Unlocked, v: NewVault) -> Result<Accou
             "Two keys come from the same seed. Each key needs its own device or seed, or one loss could cost you two keys".into(),
         ));
     }
-    let config = MultisigConfig::sorted_p2wsh(v.threshold, cosigners);
+    let config = match v.timer {
+        Some(blocks) => MultisigConfig::decaying(blocks, cosigners),
+        None => MultisigConfig::sorted_p2wsh(v.threshold, cosigners),
+    };
     config.validate(network)?;
     let descriptors = config.descriptors()?;
     if let Some(a) = local_account {
@@ -297,7 +313,7 @@ pub(crate) fn build(u: &mut crate::state::Unlocked, v: NewVault) -> Result<Accou
     Ok(AccountSpec::Multisig {
         id: u.config.fresh_id("vault"),
         name,
-        threshold: v.threshold,
+        threshold: config.threshold(),
         total: config.total(),
         descriptors,
         local_account,
@@ -381,9 +397,14 @@ pub async fn vault_import_preview(
     if !keys.iter().any(|k| k.ours) {
         notes.push("None of these keys is this phone's: you'll sign with your hardware wallets or other cosigners.".into());
     }
-    let multisig::Policy::Multi { sorted, .. } = config.policy;
-    if !sorted {
-        notes.push("This vault keeps its keys in a fixed order (multi, not sortedmulti). That's fine; it's kept as it is.".into());
+    match config.policy {
+        multisig::Policy::Multi { sorted: false, .. } => {
+            notes.push("This vault keeps its keys in a fixed order (multi, not sortedmulti). That's fine; it's kept as it is.".into());
+        }
+        multisig::Policy::Multi { .. } => {}
+        multisig::Policy::Decaying { blocks } => notes.push(format!(
+            "This is an inheritance vault: any two of its keys spend, and the last key spends alone once a coin is {blocks} blocks old."
+        )),
     }
     Ok(ImportPreview {
         name: config.name.clone().unwrap_or_else(|| "Vault".into()),
@@ -500,6 +521,8 @@ pub struct VaultDetails {
     pub first_address: String,
     /// Keys sorted per BIP67 (`sortedmulti`); false for an imported `multi`.
     pub sorted: bool,
+    /// An inheritance vault's timer in blocks.
+    pub timer: Option<u16>,
 }
 
 pub(crate) fn find<'a>(config: &'a Config, id: &AccountId) -> Result<&'a AccountSpec> {
@@ -541,6 +564,7 @@ pub async fn vault_details(state: State<'_, AppState>, account: AccountId) -> Re
         descriptor: config.descriptor_with_checksum()?,
         first_address: config.first_address(network)?,
         sorted: matches!(config.policy, multisig::Policy::Multi { sorted: true, .. }),
+        timer: config.policy.timer_blocks(),
     })
 }
 
@@ -843,6 +867,7 @@ mod tests {
         };
         // A foreign key can't pose as this phone's.
         let bad = NewVault {
+            timer: None,
             name: "x".into(),
             threshold: 2,
             keys: vec![
@@ -853,6 +878,7 @@ mod tests {
         assert!(build(u, bad).is_err());
         // The same seed twice is refused.
         let dup = NewVault {
+            timer: None,
             name: "x".into(),
             threshold: 1,
             keys: vec![
@@ -863,6 +889,7 @@ mod tests {
         assert!(build(u, dup).is_err());
         // Our own key added as "external" is still recognised as ours.
         let v = NewVault {
+            timer: None,
             name: "Family".into(),
             threshold: 2,
             keys: vec![
@@ -913,6 +940,7 @@ mod tests {
         let mut g = state.inner.lock().await;
         let u = g.as_mut().unwrap();
         let again = NewVault {
+            timer: None,
             name: "Again".into(),
             threshold: 2,
             keys: vec![
@@ -924,6 +952,87 @@ mod tests {
         let spec2 = build(u, again).unwrap();
         drop(g);
         assert!(state.add_account(spec2).await.is_err());
+    }
+
+    /// An inheritance vault on its two phones: the owner's (phone key and
+    /// a Ledger) and the heir's. Both build the same vault from the same
+    /// three keys, each knows its part, and the account is stored exactly
+    /// as an ordinary vault is, so an older version still reads the backup.
+    #[tokio::test]
+    async fn an_inheritance_vault_on_the_owners_and_the_heirs_phone() {
+        let net = Network::Bitcoin;
+        let (phone, ledger, heir) = (key_of(ABANDON, net), key_of(OTHER, net), key_of(THIRD, net));
+        let key = |k: &str, l: &str, source: KeySource| NewKey { key: k.to_string(), label: l.to_string(), source };
+        let vault = |mine_is_device: bool| NewVault {
+            name: "Family".into(),
+            threshold: 2,
+            timer: Some(52_560),
+            keys: vec![
+                key(&phone, "Ben's phone", KeySource::External),
+                key(&ledger, "Ben's Ledger", if mine_is_device { KeySource::Device { device: "Ledger".into() } } else { KeySource::External }),
+                key(&heir, "Sam", KeySource::External),
+            ],
+        };
+        let mut specs = Vec::new();
+        for (phrase, device) in [(ABANDON, true), (THIRD, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let state = AppState::new(dir.path().to_path_buf(), None);
+            state.create(Seed::from_phrase(phrase).unwrap(), "123456").await.unwrap();
+            let spec = {
+                let mut g = state.inner.lock().await;
+                build(g.as_mut().unwrap(), vault(device)).unwrap()
+            };
+            let id = state.add_account(spec.clone()).await.unwrap();
+            let g = state.inner.lock().await;
+            let u = g.as_ref().unwrap();
+            // The account that opened is the vault, timer and all.
+            assert_eq!(u.onchain.get(&id).unwrap().timer_blocks(), Some(52_560));
+            let (config, keys) = vault_keys(&spec, net, &our_fingerprint(u).unwrap()).unwrap();
+            assert_eq!(config.policy, multisig::Policy::Decaying { blocks: 52_560 });
+            specs.push((spec, keys));
+        }
+        let AccountSpec::Multisig { descriptors: owner_d, threshold, total, local_account, .. } = &specs[0].0 else { panic!() };
+        let AccountSpec::Multisig { descriptors: heir_d, .. } = &specs[1].0 else { panic!() };
+        assert_eq!(owner_d, heir_d, "both phones hold the same vault");
+        assert_eq!((*threshold, *total, *local_account), (2, 3, Some(0)));
+        assert!(owner_d.external.starts_with("wsh(or_d(multi(2,") && owner_d.external.ends_with("older(52560))))"));
+        // Each phone knows its part from where its own key sits.
+        assert_eq!(crate::inherit::role_of(&specs[0].1), crate::inherit::Role::Owner);
+        assert_eq!(crate::inherit::role_of(&specs[1].1), crate::inherit::Role::Heir);
+        assert_eq!(specs[0].1[0].source, KeySource::Phone { account: 0 });
+        assert_eq!(specs[0].1[1].source, KeySource::Device { device: "Ledger".into() });
+        assert_eq!(specs[1].1[2].source, KeySource::Phone { account: 0 });
+
+        // Stored with the same fields as any vault: nothing an older
+        // version's backup reader hasn't seen.
+        let plain = {
+            let dir = tempfile::tempdir().unwrap();
+            let state = AppState::new(dir.path().to_path_buf(), None);
+            state.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+            let mut g = state.inner.lock().await;
+            let mut v = vault(true);
+            v.timer = None;
+            build(g.as_mut().unwrap(), v).unwrap()
+        };
+        let fields = |s: &AccountSpec| {
+            let v = serde_json::to_value(s).unwrap();
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            (k, v["kind"].clone())
+        };
+        assert_eq!(fields(&specs[0].0), fields(&plain));
+
+        // The vault file is the descriptor, and reads back as this vault.
+        let our = "00000000";
+        let (config, _) = vault_keys(&specs[0].0, net, our).unwrap();
+        let file = config.export(multisig::ExportFormat::Descriptor, net).unwrap();
+        assert!(file.content.contains("/<2;3>/*"));
+        let again = MultisigConfig::import(&file.content, net).unwrap();
+        assert_eq!(again.descriptors().unwrap(), *owner_d);
+        // The plain-multisig file formats can't describe it, and say so.
+        for f in [multisig::ExportFormat::Coldcard, multisig::ExportFormat::Bsms, multisig::ExportFormat::Caravan] {
+            assert!(config.export(f, net).is_err());
+        }
     }
 
     #[test]

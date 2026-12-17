@@ -137,6 +137,9 @@ pub struct SpendView {
     pub txid: Option<String>,
     /// Waiting on us: open, not enough signatures, and we haven't answered.
     pub needs_me: bool,
+    /// We hold another key that hasn't signed yet (an inheritance vault's
+    /// owner: this phone has signed, the hardware wallet hasn't).
+    pub can_sign_more: bool,
     /// Enough people have declined that it can no longer reach its quorum.
     pub stuck: bool,
     /// The payment as a paused plan, for the signing and sending screens.
@@ -199,8 +202,20 @@ fn view_of(c: &Ctx, s: &SpendState) -> Option<SpendView> {
         many => format!("{} recipients", many.len()),
     };
     let ready = signed >= needed;
+    let mine_unsigned = c
+        .holders
+        .iter()
+        .zip(&signed_keys)
+        .any(|(h, s)| !*s && h.as_deref() == Some(c.me.as_str()));
     let mine_state = signers.iter().find(|x| x.me).map(|x| x.state.clone());
-    let can_still = signers.iter().filter(|x| x.state != "declined").count() as u8;
+    // Keys that can still sign: one whose holder hasn't said no. (One each
+    // in an ordinary vault; an inheritance vault's owner holds two.)
+    let can_still = c
+        .holders
+        .iter()
+        .flatten()
+        .filter(|h| signers.iter().any(|x| x.pubkey == **h && x.state != "declined"))
+        .count() as u8;
     Some(SpendView {
         id: s.id.clone(),
         account: c.account.0.clone(),
@@ -212,6 +227,7 @@ fn view_of(c: &Ctx, s: &SpendState) -> Option<SpendView> {
         fee_sat,
         to,
         needs_me: s.open() && !ready && mine_state.as_deref() == Some("waiting"),
+        can_sign_more: s.open() && !ready && mine_unsigned && mine_state.as_deref() == Some("signed"),
         stuck: s.open() && !ready && can_still < needed,
         execution: Execution {
             payments: Vec::new(),
@@ -685,6 +701,7 @@ mod tests {
                 created: 0,
                 hash: Some(hash.clone()),
                 my_device: None,
+                timer: None,
             },
             account: AccountId("vault-1".into()),
             me: me.into(),
@@ -822,5 +839,94 @@ mod tests {
         assert!(v[0].mine && !v[0].needs_me && !v[0].stuck);
         msgs.push(msg(4, C, WalletMsg::Decline(Decline { spend: "s1".into(), note: String::new() })));
         assert!(views(&c, &msgs)[0].stuck);
+    }
+
+    /// An inheritance vault: Ben holds the first two keys (phone and
+    /// hardware wallet), Mia, the heir, the third.
+    fn inherit_ctx(me: &str) -> (Ctx, Vec<Xpriv>) {
+        let (mut c, keys) = ctx_for(me);
+        c.config = MultisigConfig::decaying(52_560, c.config.cosigners.clone());
+        c.holders = vec![Some(A.into()), Some(A.into()), Some(B.into())];
+        c.hash = sessions_group::setup::descriptor_hash(&c.config.descriptor_with_checksum().unwrap());
+        // `ctx_for` sorts nothing, so the private keys are in the same order
+        // as the vault's keys.
+        let secp = Secp256k1::new();
+        for (k, x) in keys.iter().zip(&c.config.cosigners) {
+            assert_eq!(Xpub::from_priv(&secp, k).to_string(), x.xpub);
+        }
+        (c, keys)
+    }
+
+    /// 250,000 sats from the inheritance vault's first address, unsigned,
+    /// with the key paths a wallet puts in (the heir's own branch included).
+    fn inherit_payment(c: &Ctx) -> Psbt {
+        let secp = Secp256k1::new();
+        let witness_script = multisig::inner_script(&c.config, 0, 0).unwrap();
+        let spk = ScriptBuf::new_p2wsh(&witness_script.wscript_hash());
+        let first = bitcoin::Address::from_str(&c.config.first_address(Network::Bitcoin).unwrap()).unwrap().assume_checked();
+        assert_eq!(first.script_pubkey(), spk);
+        let to = bitcoin::Address::from_str("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4").unwrap().assume_checked();
+        let tx = Transaction {
+            version: transaction::Version::TWO,
+            lock_time: absolute::LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint { txid: bitcoin::Txid::from_str(&"11".repeat(32)).unwrap(), vout: 0 },
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut { value: Amount::from_sat(250_000), script_pubkey: to.script_pubkey() }],
+        };
+        let mut psbt = Psbt::from_unsigned_tx(tx).unwrap();
+        psbt.inputs[0].witness_utxo = Some(TxOut { value: Amount::from_sat(250_564), script_pubkey: spk });
+        psbt.inputs[0].witness_script = Some(witness_script);
+        let mut add = |x: &Cosigner, branch: u32| {
+            let step = [ChildNumber::from_normal_idx(branch).unwrap(), ChildNumber::from_normal_idx(0).unwrap()];
+            let child = Xpub::from_str(&x.xpub).unwrap().derive_pub(&secp, &step).unwrap();
+            let path = DerivationPath::from_str(&format!("m/48'/0'/0'/2'/{branch}/0")).unwrap();
+            psbt.inputs[0].bip32_derivation.insert(child.public_key, (bitcoin::bip32::Fingerprint::from_str(&x.fingerprint).unwrap(), path));
+        };
+        for x in &c.config.cosigners {
+            add(x, 0);
+        }
+        add(&c.config.cosigners[2], 2);
+        psbt
+    }
+
+    #[test]
+    fn an_inheritance_vaults_owner_signs_twice_and_the_heir_cant_block_it() {
+        let (owner, keys) = inherit_ctx(A);
+        let (heir, _) = inherit_ctx(B);
+        let unsigned = inherit_payment(&owner);
+        let spend = WalletMsg::Spend(Spend { id: "s1".into(), vault: owner.hash.clone(), psbt: signed_by(&unsigned, &keys[0]).to_string(), note: "Reset the timer".into() });
+        let mut msgs = vec![msg(1, A, spend)];
+
+        // The owner's phone has signed; their hardware wallet can still.
+        let v = views(&owner, &msgs);
+        assert_eq!((v[0].amount_sat, v[0].signed, v[0].needed, v[0].ready), (250_000, 1, 2, false));
+        assert_eq!(v[0].signers.len(), 2, "two people, three keys");
+        assert!(v[0].can_sign_more && !v[0].needs_me);
+        // The heir is asked, and can't sign more than once.
+        let h = views(&heir, &msgs);
+        assert!(h[0].needs_me && !h[0].can_sign_more);
+
+        // The heir says no: the owner's second key still completes it.
+        msgs.push(msg(2, B, WalletMsg::Decline(Decline { spend: "s1".into(), note: String::new() })));
+        let v = views(&owner, &msgs);
+        assert!(!v[0].stuck && v[0].can_sign_more);
+        msgs.push(msg(3, A, WalletMsg::Signature(Signature { spend: "s1".into(), psbt: signed_by(&unsigned, &keys[1]).to_string() })));
+        let v = views(&owner, &msgs);
+        assert_eq!((v[0].signed, v[0].ready, v[0].can_sign_more), (2, true, false));
+
+        // Or the heir signs instead of the hardware wallet.
+        let mut msgs = vec![msgs.remove(0)];
+        msgs.push(msg(2, B, WalletMsg::Signature(Signature { spend: "s1".into(), psbt: signed_by(&unsigned, &keys[2]).to_string() })));
+        let v = views(&owner, &msgs);
+        assert_eq!((v[0].signed, v[0].ready), (2, true));
+        // An ordinary vault's member never has a second key to sign with.
+        let (plain, pk) = ctx_for(A);
+        let p = signed_by(&payment(&plain), &pk[0]);
+        let m = vec![msg(1, A, WalletMsg::Spend(Spend { id: "s".into(), vault: plain.hash.clone(), psbt: p.to_string(), note: String::new() }))];
+        assert!(!views(&plain, &m)[0].can_sign_more);
     }
 }

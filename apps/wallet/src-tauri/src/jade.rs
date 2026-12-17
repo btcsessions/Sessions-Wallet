@@ -924,7 +924,9 @@ fn jade_variant(script: ScriptType) -> &'static str {
 
 /// The vault as Jade registers it.
 fn jade_multisig(config: &MultisigConfig) -> Result<rpc::Multisig> {
-    let Policy::Multi { threshold, sorted } = config.policy;
+    let Policy::Multi { threshold, sorted } = config.policy else {
+        return Err(Error::Invalid("Jade can't sign for an inheritance vault in this app yet. Use the Ledger it was set up with".into()));
+    };
     let signers = config
         .cosigners
         .iter()

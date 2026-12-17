@@ -584,7 +584,9 @@ fn xpub_type(network: Network) -> pb::btc_xpubs_request::XPubType {
 
 /// The BitBox02's script type for a vault, if it can sign for it at all.
 fn multisig_type(config: &MultisigConfig) -> Result<MultisigType> {
-    let Policy::Multi { sorted, .. } = config.policy;
+    let Policy::Multi { sorted, .. } = config.policy else {
+        return Err(Error::Invalid("The BitBox02 can't sign for an inheritance vault in this app yet. Use the Ledger it was set up with".into()));
+    };
     if !sorted {
         return Err(Error::Invalid(
             "The BitBox02 only supports vaults with sorted keys (sortedmulti)".into(),

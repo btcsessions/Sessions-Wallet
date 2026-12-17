@@ -54,6 +54,11 @@ pub struct GroupVault {
     /// The hardware wallet our own key is on, when it isn't this phone's.
     #[serde(default)]
     pub my_device: Option<String>,
+    /// An inheritance vault's timer in blocks (since 0.1.98). The creator
+    /// is its owner (two keys: this phone and a hardware wallet), the one
+    /// other member its heir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<u16>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -367,7 +372,16 @@ pub struct NewGroup {
     pub total: u8,
     /// Our name, shown to the others.
     pub my_name: String,
+    /// An inheritance vault: the timer in blocks. `threshold` and `total`
+    /// are then 2 and 3 whatever was sent.
+    #[serde(default)]
+    pub timer: Option<u16>,
 }
+
+/// The timers offered: 3, 6, 12 and 15 months (15 is the longest Bitcoin
+/// allows this way), and three short ones for testing.
+pub(crate) const TIMERS: [u16; 4] = [13_140, 26_280, 52_560, 65_535];
+pub(crate) const TEST_TIMERS: [u16; 3] = [6, 144, 1_008];
 
 /// Make a group vault: the group, and a join code for the others.
 #[tauri::command]
@@ -375,7 +389,16 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
     state.check_screen()?;
     let name = crate::config::check_name(&req.name)?;
     let my_name = check_name(&req.my_name)?;
-    if !(2..=15).contains(&req.total) || req.threshold == 0 || req.threshold > req.total {
+    let (threshold, total) = match req.timer {
+        Some(blocks) => {
+            if !TIMERS.contains(&blocks) && !TEST_TIMERS.contains(&blocks) {
+                return Err(Error::Invalid("Pick one of the timer lengths offered".into()));
+            }
+            (2, 3)
+        }
+        None => (req.threshold, req.total),
+    };
+    if !(2..=15).contains(&total) || threshold == 0 || threshold > total {
         return Err(Error::Invalid("Pick 1 to N signatures from 2 to 15 keys".into()));
     }
     let me = ready(&app, &state).await?;
@@ -385,8 +408,8 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
     s.vaults.push(GroupVault {
         group_id: group_id.clone(),
         name: name.clone(),
-        threshold: req.threshold,
-        total: req.total,
+        threshold,
+        total,
         creator: true,
         proposal: None,
         account: None,
@@ -394,10 +417,11 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
         created: group_join::now(),
         hash: None,
         my_device: None,
+        timer: req.timer,
     });
     save(&state, &s)?;
     send(&app, &group_id, &WalletMsg::Hello(Hello { name: my_name })).await?;
-    group_join::open_code(&state, &group_id, &name).await?;
+    group_join::open_code(&state, &group_id, &name, req.timer).await?;
     view(&app, &state, &group_id).await
 }
 
@@ -538,7 +562,7 @@ pub async fn group_code(app: AppHandle, state: State<'_, AppState>, group_id: St
         .find(|v| v.group_id == group_id && v.creator)
         .ok_or_else(|| Error::Invalid("Only the vault's creator can invite".into()))?;
     group_join::close_code(&state, &group_id)?;
-    group_join::open_code(&state, &group_id, &v.name).await?;
+    group_join::open_code(&state, &group_id, &v.name, v.timer).await?;
     view(&app, &state, &group_id).await
 }
 
@@ -666,7 +690,8 @@ pub(crate) async fn list(app: &AppHandle, state: &AppState) -> Result<GroupList>
             if let Some(i) = js.requested.iter().position(|q| q.host == from) {
                 // We asked to join this one.
                 marmot(app).accept(&r.group_id).await.map_err(net)?;
-                let name = js.requested.remove(i).name;
+                let asked = js.requested.remove(i);
+                let (name, timer) = (asked.name, asked.timer);
                 group_join::store(state, &js)?;
                 if !s.vaults.iter().any(|v| v.group_id == r.group_id) {
                     s.vaults.push(GroupVault {
@@ -681,6 +706,7 @@ pub(crate) async fn list(app: &AppHandle, state: &AppState) -> Result<GroupList>
                         created: group_join::now(),
                         hash: None,
                         my_device: None,
+                        timer,
                     });
                     changed = true;
                 }
@@ -710,6 +736,7 @@ pub(crate) async fn list(app: &AppHandle, state: &AppState) -> Result<GroupList>
                 created: group_join::now(),
                 hash: None,
                 my_device: None,
+                timer: None,
             });
             changed = true;
         }
@@ -876,6 +903,7 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
     if slots.len() != v.total as usize {
         return Err(Error::Invalid(format!("Assign all {} keys", v.total)));
     }
+    let timer = v.timer;
     if let Some(s) = slots.iter().find(|s| !members.members.contains(&s.holder)) {
         return Err(Error::Invalid(format!("\"{}\" isn't in the group", s.label)));
     }
@@ -895,6 +923,7 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
             })
             .collect(),
         network: setup::network_name(network).into(),
+        timer,
     };
     setup::check_proposal(&p).map_err(Error::Invalid)?;
     v.proposal = Some(p.id.clone());
@@ -913,26 +942,66 @@ static FINALIZED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new
 ///
 /// Returns whether it did something.
 pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -> Result<bool> {
-    let v = view(app, state, group_id).await?;
+    let mut v = view(app, state, group_id).await?;
     if v.vault.account.is_some() {
         return Ok(false);
     }
+    // The proposal says what kind of vault this is, whatever we were told
+    // when we asked to join.
+    if let Some(s) = &v.setup {
+        if s.proposal.timer != v.vault.timer {
+            let mut st = load(state);
+            if let Some(x) = st.vaults.iter_mut().find(|x| x.group_id == group_id) {
+                x.timer = s.proposal.timer;
+                save(state, &st)?;
+            }
+            v.vault.timer = s.proposal.timer;
+        }
+    }
     match &v.setup {
         None => {
-            if !v.vault.creator || v.vault.proposal.is_some() || v.members.len() != v.vault.total as usize {
+            // An inheritance vault is two people: the owner holds two of
+            // its three keys.
+            let people_needed = if v.vault.timer.is_some() { 2 } else { v.vault.total as usize };
+            if !v.vault.creator || v.vault.proposal.is_some() || v.members.len() != people_needed {
                 return Ok(false);
             }
             // Us first, then the others in the order they joined.
             let mut people: Vec<&MemberView> = v.members.iter().collect();
             people.sort_by_key(|m| m.pubkey != v.me);
-            let slots = people
-                .into_iter()
-                .map(|m| NewSlot { holder: m.pubkey.clone(), label: m.name.clone() })
-                .collect();
+            let slots = match (v.vault.timer, people.as_slice()) {
+                (Some(_), [me, heir]) => vec![
+                    NewSlot { holder: me.pubkey.clone(), label: format!("{}'s phone", me.name).chars().take(32).collect() },
+                    NewSlot { holder: me.pubkey.clone(), label: format!("{}'s Ledger", me.name).chars().take(32).collect() },
+                    NewSlot { holder: heir.pubkey.clone(), label: heir.name.clone() },
+                ],
+                _ => people
+                    .into_iter()
+                    .map(|m| NewSlot { holder: m.pubkey.clone(), label: m.name.clone() })
+                    .collect(),
+            };
             propose(app, state, group_id, slots).await?;
             Ok(true)
         }
         Some(s) if !s.finalized => {
+            // An inheritance vault: this phone's key goes in by itself (the
+            // owner's first slot, the heir's only one). The owner's second
+            // key is the hardware wallet's, added by hand.
+            if let Some(slot) = inherit_phone_slot(s, &v.my_slots) {
+                let key = crate::vault::phone_key(state).await?;
+                send(
+                    app,
+                    group_id,
+                    &WalletMsg::Key(KeySubmission {
+                        proposal: s.proposal.id.clone(),
+                        slot,
+                        key,
+                        device: Some("This phone".into()),
+                    }),
+                )
+                .await?;
+                return Ok(true);
+            }
             let holds = !v.my_slots.is_empty() || s.proposer == v.me;
             let (Some(descriptor), Some(hash)) = (s.descriptor.clone(), s.hash.clone()) else {
                 return Ok(false);
@@ -966,6 +1035,19 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             Ok(true)
         }
     }
+}
+
+/// In an inheritance vault being set up: the slot this phone's own key
+/// goes in, when it isn't in yet. The owner's first slot (the second is the
+/// hardware wallet's), or the heir's one slot.
+fn inherit_phone_slot(s: &SetupState, mine: &[usize]) -> Option<usize> {
+    s.proposal.timer?;
+    let slot = match mine {
+        [0, 1] => 0,
+        [2] => 2,
+        _ => return None,
+    };
+    s.slots.get(slot)?.key.is_none().then_some(slot)
 }
 
 /// Fill one of our slots with a key (from the key picker).
@@ -1102,6 +1184,7 @@ async fn confirm(app: &AppHandle, state: &AppState, group_id: &str) -> Result<Ac
                     u,
                     crate::vault::NewVault {
                         name: setup.proposal.name.clone(),
+                        timer: setup.proposal.timer,
                         threshold: setup.proposal.threshold,
                         keys: setup
                             .slots
@@ -1140,6 +1223,7 @@ async fn confirm(app: &AppHandle, state: &AppState, group_id: &str) -> Result<Ac
                 v.threshold = setup.proposal.threshold;
                 v.total = setup.slots.len() as u8;
                 v.hash = setup.hash.clone();
+                v.timer = setup.proposal.timer;
             }
             save(state, &s)?;
             id
@@ -1304,6 +1388,8 @@ pub async fn run(app: AppHandle) {
             last = None;
             continue;
         }
+        // Inheritance vaults: key checks, and reminders that have come due.
+        crate::inherit::tick(&app, &state).await;
         match pump(&app, &state).await {
             Ok(now) => {
                 if last.as_ref() != Some(&now) {

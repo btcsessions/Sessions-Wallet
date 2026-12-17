@@ -412,3 +412,36 @@ async fn a_vaults_unconfirmed_payment_can_be_sped_up_and_cancelled() {
         consensus_check(&phone, &tx).await.unwrap();
     }
 }
+
+/// What the group's payment screen relies on: who has signed, where the
+/// money goes, and taking in another phone's signature after checking it.
+#[tokio::test]
+async fn a_vault_payment_is_read_and_combined_like_any_vaults() {
+    use crate::multisig;
+    let dir = tempfile::tempdir().unwrap();
+    let (phone, heir) = (open(dir.path(), "phone", ABANDON), open(dir.path(), "heir", LEGAL));
+    for a in [&phone, &heir] {
+        coin(a, 0, 500_000, 100, 1).await;
+        tip(a, 101).await;
+    }
+    let c = config();
+    let q = phone.prepare_send(send(120_000)).await.unwrap();
+    let asked = OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+    // The phone has signed; the hardware wallet and the heir have not.
+    assert_eq!(multisig::signers(&c, &asked).unwrap(), vec![true, false, false]);
+    // One destination: the change is recognised as the vault's own.
+    assert_eq!(multisig::destinations(&c, &asked, Network::Bitcoin).unwrap(), vec![(PAYEE.to_string(), 120_000)]);
+
+    // The heir's phone signs (with both its keys); only its everyday
+    // signature is taken in.
+    let theirs = OnchainAccount::psbt_from_b64(&heir.sign_own(&asked.to_string()).unwrap()).unwrap();
+    assert_eq!(theirs.inputs[0].partial_sigs.len(), 3);
+    let mut ours = asked.clone();
+    assert_eq!(multisig::combine_verified(&c, &mut ours, &theirs).unwrap(), 1);
+    assert_eq!(ours.inputs[0].partial_sigs.len(), 2);
+    assert_eq!(multisig::signers(&c, &ours).unwrap(), vec![true, false, true]);
+    // ... and the result is a transaction Bitcoin accepts.
+    let (psbt, _) = OnchainAccount::decode_handle(&q.handle).unwrap();
+    let (psbt, _) = phone.sign_and_finalize(psbt, Some(ours.to_string())).await.unwrap();
+    consensus_check(&phone, &psbt.extract_tx().unwrap()).await.unwrap();
+}

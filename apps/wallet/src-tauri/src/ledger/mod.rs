@@ -591,7 +591,30 @@ fn policy_name(name: &str) -> String {
 
 /// The vault as a Ledger wallet policy, keys in the vault's own order.
 fn vault_policy(name: &str, config: &MultisigConfig) -> Result<WalletPolicy> {
-    let Policy::Multi { threshold, sorted } = config.policy;
+    let (threshold, sorted) = match config.policy {
+        Policy::Multi { threshold, sorted } => (threshold, sorted),
+        // An inheritance vault: the general wallet policy, with the heir's
+        // key (the last) named twice on its two pairs of branches.
+        Policy::Decaying { blocks } => {
+            let bad = || Error::Invalid("This vault has a key the Ledger can't read".into());
+            let mut keys = Vec::with_capacity(3);
+            for c in &config.cosigners {
+                let fp = Fingerprint::from_str(&c.fingerprint).map_err(|_| bad())?;
+                let at = DerivationPath::from_str(&c.path).map_err(|_| bad())?;
+                let xpub = bitcoin::bip32::Xpub::from_str(&c.xpub).map_err(|_| bad())?;
+                keys.push(WalletPubKey::from(((fp, at), xpub)));
+            }
+            if keys.len() != 3 {
+                return Err(bad());
+            }
+            return Ok(WalletPolicy::new(
+                name.to_string(),
+                Version::V2,
+                format!("wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older({blocks}))))"),
+                keys,
+            ));
+        }
+    };
     let kind = match config.script {
         ScriptType::P2wsh => AddressType::NativeSegwit,
         ScriptType::P2shP2wsh => AddressType::NestedSegwit,
@@ -831,6 +854,34 @@ mod tests {
         let fp = Fingerprint::from_str(&cosigners[1].fingerprint).unwrap();
         assert!(holds_key(&config, fp));
         assert!(!holds_key(&config, Fingerprint::from_str("00000000").unwrap()));
+    }
+
+    /// The inheritance vault as the Ledger is told about it: what the
+    /// Ledger derives from the policy is exactly what this wallet derives,
+    /// for receive and for change.
+    #[test]
+    fn inheritance_policy_matches_the_wallets_addresses() {
+        use rail_onchain::multisig::Cosigner;
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let cosigners: Vec<Cosigner> = (1u8..=3)
+            .map(|i| {
+                let master = bitcoin::bip32::Xpriv::new_master(bitcoin::Network::Bitcoin, &[i; 32]).unwrap();
+                let at = DerivationPath::from_str("m/48'/0'/0'/2'").unwrap();
+                let xpub = bitcoin::bip32::Xpub::from_priv(&secp, &master.derive_priv(&secp, &at).unwrap());
+                Cosigner { fingerprint: master.fingerprint(&secp).to_string(), path: "m/48'/0'/0'/2'".into(), xpub: xpub.to_string(), label: None }
+            })
+            .collect();
+        let config = MultisigConfig::decaying(52_560, cosigners);
+        let policy = vault_policy("Family", &config).unwrap();
+        assert_eq!(
+            policy.descriptor_template,
+            "wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older(52560))))"
+        );
+        assert_eq!(policy.keys.len(), 3);
+        let ours = config.descriptors().unwrap();
+        let strip = |d: &str| d.split('#').next().unwrap().replace('\'', "h");
+        assert_eq!(strip(&policy.get_descriptor(false).unwrap()), strip(&ours.external));
+        assert_eq!(strip(&policy.get_descriptor(true).unwrap()), strip(&ours.internal));
     }
 
     #[test]

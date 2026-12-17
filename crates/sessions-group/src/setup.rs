@@ -101,19 +101,36 @@ pub fn check_proposal(p: &VaultProposal) -> Result<(), String> {
     if p.slots.iter().any(|s| s.holder.len() != 64 || !s.holder.chars().all(|c| c.is_ascii_hexdigit())) {
         return Err("A slot has no valid holder".into());
     }
+    if let Some(blocks) = p.timer {
+        // The owner's phone, the owner's hardware wallet, the heir.
+        let [phone, hardware, heir] = p.slots.as_slice() else {
+            return Err("An inheritance vault has exactly three keys".into());
+        };
+        if p.threshold != 2 || phone.holder != hardware.holder || heir.holder == phone.holder {
+            return Err("An inheritance vault is the owner's two keys and the heir's one".into());
+        }
+        if blocks < rail_onchain::multisig::MIN_TIMER_BLOCKS {
+            return Err("The timer is too short".into());
+        }
+    }
     Ok(())
 }
 
 fn build(
-    threshold: u8,
+    proposal: &VaultProposal,
     keys: &[String],
     network: Network,
 ) -> Result<(MultisigConfig, String, String), String> {
+    let threshold = proposal.threshold;
     let cosigners = keys
         .iter()
         .map(|k| Cosigner::parse(k, network).map_err(|e| e.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
-    let config = MultisigConfig::sorted_p2wsh(threshold, cosigners);
+    let config = match proposal.timer {
+        // Keys in slot order: the heir's is the last.
+        Some(blocks) => MultisigConfig::decaying(blocks, cosigners),
+        None => MultisigConfig::sorted_p2wsh(threshold, cosigners),
+    };
     config.validate(network).map_err(|e| e.to_string())?;
     let descriptor = config.descriptor_with_checksum().map_err(|e| e.to_string())?;
     let address = config.first_address(network).map_err(|e| e.to_string())?;
@@ -210,7 +227,7 @@ pub fn reduce(msgs: &[Msg], id: &str, network: Network) -> Option<SetupState> {
                     s.problems.push("The vault was finalized before every key was in; ignored".into());
                     continue;
                 };
-                match build(s.proposal.threshold, &keys, network) {
+                match build(&s.proposal, &keys, network) {
                     Ok((_, descriptor, address)) => {
                         let hash = descriptor_hash(&descriptor);
                         if descriptor_hash(&f.descriptor) != hash || f.hash != hash {
@@ -246,7 +263,7 @@ pub fn reduce(msgs: &[Msg], id: &str, network: Network) -> Option<SetupState> {
     // Before finalize, show what the keys so far would make.
     if !s.finalized && s.all_keys_in() {
         let keys: Vec<String> = s.slots.iter().filter_map(|x| x.key.clone()).collect();
-        match build(s.proposal.threshold, &keys, network) {
+        match build(&s.proposal, &keys, network) {
             Ok((_, d, a)) => {
                 s.hash = Some(descriptor_hash(&d));
                 s.descriptor = Some(d);
@@ -312,6 +329,7 @@ mod tests {
                 })
                 .collect(),
             network: "bitcoin".into(),
+            timer: None,
         })
     }
 
@@ -395,5 +413,124 @@ mod tests {
         assert!(s.slots[1].key.is_none());
         assert!(reduce(&msgs, "p1", Network::Testnet).is_none());
         assert!(reduce(&msgs, "other", Network::Bitcoin).is_none());
+    }
+}
+
+#[cfg(test)]
+mod inherit_tests {
+    use super::*;
+    use crate::msg::*;
+
+    fn keys() -> Vec<String> {
+        use bitcoin::bip32::{DerivationPath, Xpriv, Xpub};
+        use std::str::FromStr;
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        (1u8..=3)
+            .map(|i| {
+                let m = Xpriv::new_master(bitcoin::NetworkKind::Main, &[i; 32]).unwrap();
+                let fp = m.fingerprint(&secp);
+                let p = DerivationPath::from_str("m/48'/0'/0'/2'").unwrap();
+                let x = Xpub::from_priv(&secp, &m.derive_priv(&secp, &p).unwrap());
+                format!("[{fp}/48h/0h/0h/2h]{x}")
+            })
+            .collect()
+    }
+
+    const OWNER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEIR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn msg(n: usize, sender: &str, w: WalletMsg) -> Msg {
+        Msg { id: format!("m{n}"), sender: sender.into(), kind: w.kind(), content: w.content(), created_at: n as u64 }
+    }
+
+    fn proposal(holders: [&str; 3], timer: u16) -> VaultProposal {
+        VaultProposal {
+            id: "p1".into(),
+            name: "Family".into(),
+            threshold: 2,
+            slots: holders
+                .iter()
+                .zip(["My phone", "My Ledger", "Heir"])
+                .map(|(h, l)| Slot { holder: h.to_string(), label: l.into() })
+                .collect(),
+            network: "bitcoin".into(),
+            timer: Some(timer),
+        }
+    }
+
+    fn key(slot: usize, k: &str) -> WalletMsg {
+        WalletMsg::Key(KeySubmission { proposal: "p1".into(), slot, key: k.into(), device: None })
+    }
+
+    #[test]
+    fn only_the_agreed_shape_is_a_proposal() {
+        assert!(check_proposal(&proposal([OWNER, OWNER, HEIR], 52_560)).is_ok());
+        // The heir can't be the owner, and the owner's two keys are the first two.
+        assert!(check_proposal(&proposal([OWNER, OWNER, OWNER], 52_560)).is_err());
+        assert!(check_proposal(&proposal([OWNER, HEIR, HEIR], 52_560)).is_err());
+        assert!(check_proposal(&proposal([OWNER, OWNER, HEIR], 5)).is_err());
+        let mut p = proposal([OWNER, OWNER, HEIR], 52_560);
+        p.threshold = 1;
+        assert!(check_proposal(&p).is_err());
+        p.threshold = 2;
+        p.slots.pop();
+        assert!(check_proposal(&p).is_err());
+    }
+
+    #[test]
+    fn two_phones_set_up_the_vault_and_agree_on_it() {
+        let k = keys();
+        let mut msgs = vec![
+            msg(0, OWNER, WalletMsg::Proposal(proposal([OWNER, OWNER, HEIR], 52_560))),
+            // The heir can't put a key in the owner's slots.
+            msg(1, HEIR, key(1, &k[2])),
+            msg(2, OWNER, key(0, &k[0])),
+            msg(3, OWNER, key(1, &k[1])),
+            msg(4, HEIR, key(2, &k[2])),
+        ];
+        let s = reduce(&msgs, "p1", Network::Bitcoin).unwrap();
+        assert!(s.all_keys_in() && !s.finalized);
+        assert_eq!(s.problems.len(), 1);
+        let d = s.descriptor.clone().unwrap();
+        let h = s.hash.clone().unwrap();
+        // Exactly the agreed vault, the heir's key last and alone after the timer.
+        assert!(d.starts_with("wsh(or_d(multi(2,"), "{d}");
+        assert!(d.contains(&format!("and_v(v:pkh({}/<2;3>/*),older(52560))", k[2])), "{d}");
+        let config = MultisigConfig::from_descriptor(&d, Network::Bitcoin).unwrap();
+        assert_eq!(config.policy.timer_blocks(), Some(52_560));
+        assert_eq!(s.first_address.as_deref(), Some(config.first_address(Network::Bitcoin).unwrap().as_str()));
+
+        // A finalize naming a plain 2-of-3 of the same keys (or a shorter
+        // timer) is not what these keys and this proposal make: ignored.
+        let plain = MultisigConfig::sorted_p2wsh(2, config.cosigners.clone()).descriptor_with_checksum().unwrap();
+        let short = MultisigConfig::decaying(144, config.cosigners.clone()).descriptor_with_checksum().unwrap();
+        let fin = |desc: &str| {
+            WalletMsg::Finalize(Finalize { proposal: "p1".into(), descriptor: desc.into(), hash: descriptor_hash(desc) })
+        };
+        msgs.push(msg(5, OWNER, fin(&plain)));
+        msgs.push(msg(6, HEIR, fin(&short)));
+        assert!(!reduce(&msgs, "p1", Network::Bitcoin).unwrap().finalized);
+        msgs.push(msg(7, HEIR, fin(&d)));
+        let s = reduce(&msgs, "p1", Network::Bitcoin).unwrap();
+        assert!(s.finalized && !s.ready);
+
+        // Ready once both people have confirmed (the owner once, for both keys).
+        let addr = s.first_address.clone().unwrap();
+        let conf = || WalletMsg::Confirm(Confirm { proposal: "p1".into(), hash: h.clone(), address: addr.clone() });
+        msgs.push(msg(8, OWNER, conf()));
+        assert!(!reduce(&msgs, "p1", Network::Bitcoin).unwrap().ready);
+        msgs.push(msg(9, HEIR, conf()));
+        assert!(reduce(&msgs, "p1", Network::Bitcoin).unwrap().ready);
+    }
+
+    #[test]
+    fn an_app_that_only_reads_plain_proposals_sees_none() {
+        // What an older app does: it parses kind 4601 only, and skips the rest.
+        let m = msg(0, OWNER, WalletMsg::Proposal(proposal([OWNER, OWNER, HEIR], 52_560)));
+        assert_eq!(m.kind, KIND_INHERIT_PROPOSAL);
+        assert!(![4601u16, 4602, 4603, 4604, 4605, 4606, 4607, 4608, 4609, 4610].contains(&m.kind));
+        // And a timer smuggled into a plain proposal is refused here.
+        let forged = Msg { kind: KIND_VAULT_PROPOSAL, ..m };
+        assert!(reduce(&[forged], "p1", Network::Bitcoin).is_none());
     }
 }

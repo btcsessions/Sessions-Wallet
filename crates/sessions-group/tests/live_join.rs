@@ -43,6 +43,7 @@ async fn beacon_and_request_over_relays() {
         relays: relays.clone(),
         name: "Test vault".into(),
         expires: t + 3600,
+        timer: None,
     };
     let pubs = r.publish(&relays, &[join::beacon_event(&code, &beacon, t).unwrap()]).await;
     println!("beacon: {:?}", pubs.iter().map(|(u, x)| (u, x.is_ok())).collect::<Vec<_>>());

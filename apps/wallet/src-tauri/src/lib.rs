@@ -25,6 +25,7 @@ mod group;
 mod group_join;
 mod group_spend;
 mod hidden;
+mod inherit;
 mod node;
 mod nostr_id;
 mod nwc;
@@ -451,6 +452,13 @@ pub fn run() {
             group::group_diagnostics,
             group::group_leave,
             group::group_summary,
+            inherit::inherit_view,
+            inherit::inherit_roles,
+            inherit::inherit_reset,
+            inherit::inherit_claim_prepare,
+            inherit::inherit_claim_send,
+            inherit::inherit_report_check,
+            inherit::inherit_set_heads_up,
             group_spend::group_spends,
             group_spend::group_spend_propose,
             group_spend::group_spend_sign,

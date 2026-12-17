@@ -26,7 +26,7 @@ pub use files::{cosigner_from_export, ExportFile, ExportFormat};
 
 #[path = "multisig_psbt.rs"]
 mod psbt;
-pub use psbt::{combine_verified, destinations, signers};
+pub use psbt::{combine_verified, destinations, inner_script, signers};
 
 /// Largest quorum (`sortedmulti` under P2WSH allows 20; wallets agree on 15).
 pub const MAX_KEYS: usize = 15;

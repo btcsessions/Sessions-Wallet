@@ -60,13 +60,24 @@ fn child_keys<C: Verification>(
         .collect()
 }
 
-fn input_branch_index(psbt: &Psbt, i: usize) -> Option<(u32, u32)> {
+/// An inheritance vault's scripts also hold the heir's own key, on
+/// branches 2 (receive) and 3 (change). Whichever key path is read first,
+/// the script's branch is the everyday one: 0 or 1.
+fn everyday_branch(config: &MultisigConfig, at: (u32, u32)) -> (u32, u32) {
+    match (config.policy.timer_blocks(), at) {
+        (Some(_), (b @ (2 | 3), i)) => (b - 2, i),
+        _ => at,
+    }
+}
+
+fn input_branch_index(config: &MultisigConfig, psbt: &Psbt, i: usize) -> Option<(u32, u32)> {
     branch_index(
         psbt.inputs[i]
             .bip32_derivation
             .values()
             .map(|(_, p)| p.clone()),
     )
+    .map(|at| everyday_branch(config, at))
 }
 
 /// Per cosigner (config order): has it signed every input?
@@ -77,7 +88,7 @@ pub fn signers(config: &MultisigConfig, psbt: &Psbt) -> Result<Vec<bool>> {
         return Ok(vec![false; config.cosigners.len()]);
     }
     for i in 0..psbt.inputs.len() {
-        let Some((b, idx)) = input_branch_index(psbt, i) else {
+        let Some((b, idx)) = input_branch_index(config, psbt, i) else {
             return Err(err("This transaction is missing its key paths"));
         };
         let keys = child_keys(&secp, config, b, idx)?;
@@ -100,6 +111,15 @@ fn vault_script(config: &MultisigConfig, branch: u32, index: u32) -> Result<Scri
     Ok(d.at_derivation_index(index).map_err(err)?.script_pubkey())
 }
 
+/// The witness (or redeem) script behind the vault's address at
+/// `branch`/`index`: what a signature for one of its coins commits to.
+pub fn inner_script(config: &MultisigConfig, branch: u32, index: u32) -> Result<ScriptBuf> {
+    let pair = config.descriptors()?;
+    let d = if branch == 0 { &pair.external } else { &pair.internal };
+    let d = Descriptor::<DescriptorPublicKey>::from_str(d).map_err(err)?;
+    d.at_derivation_index(index).map_err(err)?.explicit_script().map_err(err)
+}
+
 /// Outputs that aren't the vault's own (its change or receive addresses):
 /// `(address, sats)`. An output only counts as the vault's when its script
 /// really is one the vault derives, whatever the PSBT claims.
@@ -111,6 +131,7 @@ pub fn destinations(
     let mut out = Vec::new();
     for (txo, o) in psbt.unsigned_tx.output.iter().zip(&psbt.outputs) {
         let ours = branch_index(o.bip32_derivation.values().map(|(_, p)| p.clone()))
+            .map(|at| everyday_branch(config, at))
             .filter(|(b, _)| *b <= 1)
             .and_then(|(b, i)| vault_script(config, b, i).ok())
             .is_some_and(|s| s == txo.script_pubkey);
@@ -157,7 +178,7 @@ pub fn combine_verified(config: &MultisigConfig, ours: &mut Psbt, theirs: &Psbt)
     let secp = Secp256k1::verification_only();
     let mut added = 0;
     for i in 0..ours.inputs.len() {
-        let Some((b, idx)) = input_branch_index(ours, i) else {
+        let Some((b, idx)) = input_branch_index(config, ours, i) else {
             return Err(err("This transaction is missing its key paths"));
         };
         let keys = child_keys(&secp, config, b, idx)?;

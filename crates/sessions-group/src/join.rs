@@ -152,14 +152,29 @@ pub struct Beacon {
     /// The vault's name, shown to the joiner.
     pub name: String,
     pub expires: u64,
+    /// An inheritance vault's timer in blocks: the joiner is asked to be
+    /// its heir. Absent for every ordinary vault.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<u16>,
 }
 
 const BEACON_AAD: &[u8] = b"sessions-wallet/join-beacon/v1";
+/// An inheritance vault's beacon (since 0.1.98) is sealed differently, so an
+/// older app, which couldn't build that vault, finds no vault for the code
+/// instead of joining something it can't finish.
+const BEACON_AAD_INHERIT: &[u8] = b"sessions-wallet/join-beacon/v2-inherit";
+
+fn beacon_aad(timer: Option<u16>) -> &'static [u8] {
+    match timer {
+        Some(_) => BEACON_AAD_INHERIT,
+        None => BEACON_AAD,
+    }
+}
 
 pub fn beacon_event(code: &JoinCode, beacon: &Beacon, now: u64) -> Result<Event> {
     let d = code.derive();
     let plain = serde_json::to_vec(beacon).map_err(|e| Error::Invalid(e.to_string()))?;
-    let sealed = sessions_backup::crypto::seal(&d.key, BEACON_AAD, &plain)?;
+    let sealed = sessions_backup::crypto::seal(&d.key, beacon_aad(beacon.timer), &plain)?;
     Ok(Event::sign(
         &NostrKey::generate(),
         now,
@@ -182,8 +197,12 @@ pub fn open_beacon(code: &JoinCode, events: &[Event], now: u64) -> Option<Beacon
             let sealed = base64::engine::general_purpose::STANDARD
                 .decode(&e.content)
                 .ok()?;
-            let plain = sessions_backup::crypto::open(&d.key, BEACON_AAD, &sealed).ok()?;
-            let b: Beacon = serde_json::from_slice(&plain).ok()?;
+            // Each kind of vault under its own seal, and only its own.
+            let b = [BEACON_AAD, BEACON_AAD_INHERIT].into_iter().find_map(|aad| {
+                let plain = sessions_backup::crypto::open(&d.key, aad, &sealed).ok()?;
+                let b: Beacon = serde_json::from_slice(&plain).ok()?;
+                (beacon_aad(b.timer) == aad).then_some(b)
+            })?;
             (b.expires > now && b.host.len() == 64).then_some((e.created_at, b))
         })
         .max_by_key(|(at, _)| *at)
@@ -313,8 +332,18 @@ mod tests {
             relays: vec!["wss://relay.example".into()],
             name: "Family vault".into(),
             expires: now + CODE_LIFETIME_SECS,
+            timer: None,
         };
+        // An inheritance vault's beacon opens here, with its timer, but not
+        // under the seal older apps try (they find no vault for the code).
+        let heirs = Beacon { timer: Some(52_560), ..beacon.clone() };
+        let ev = beacon_event(&code, &heirs, now).unwrap();
+        assert_eq!(open_beacon(&code, std::slice::from_ref(&ev), now), Some(heirs));
+        let sealed = base64::engine::general_purpose::STANDARD.decode(&ev.content).unwrap();
+        assert!(sessions_backup::crypto::open(&code.derive().key, BEACON_AAD, &sealed).is_err());
         let ev = beacon_event(&code, &beacon, now).unwrap();
+        let sealed = base64::engine::general_purpose::STANDARD.decode(&ev.content).unwrap();
+        assert!(sessions_backup::crypto::open(&code.derive().key, BEACON_AAD, &sealed).is_ok());
         assert!(!ev.content.contains("Family"));
         assert_ne!(ev.pubkey, host.public_hex());
         assert_eq!(open_beacon(&code, std::slice::from_ref(&ev), now), Some(beacon.clone()));

@@ -47,6 +47,9 @@ pub struct Requested {
     pub host: String,
     pub name: String,
     pub at: u64,
+    /// The vault's timer, when we asked to be an inheritance vault's heir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<u16>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -131,7 +134,7 @@ fn view(code: &JoinCode, expires: u64) -> CodeView {
 }
 
 /// Make (or return the open) join code for a draft vault, and publish its beacon.
-pub async fn open_code(state: &AppState, draft: &str, name: &str) -> Result<CodeView> {
+pub async fn open_code(state: &AppState, draft: &str, name: &str, timer: Option<u16>) -> Result<CodeView> {
     let mut s = load(state);
     if let Some(c) = s.codes.iter().find(|c| c.draft == draft && c.expires > now() + 3600) {
         return Ok(view(&JoinCode::parse(&c.code)?, c.expires));
@@ -145,6 +148,7 @@ pub async fn open_code(state: &AppState, draft: &str, name: &str) -> Result<Code
         relays: relays(),
         name: name.to_string(),
         expires,
+        timer,
     };
     let event = join::beacon_event(&code, &beacon, now)?;
     published(Relays::default().publish(&relays(), &[event]).await)?;
@@ -215,6 +219,8 @@ pub struct Found {
     pub name: String,
     pub host: String,
     pub host_npub: String,
+    /// An inheritance vault's timer in blocks: we are asked to be its heir.
+    pub timer: Option<u16>,
 }
 
 async fn find(code: &JoinCode) -> Result<Beacon> {
@@ -247,6 +253,7 @@ pub async fn group_join_lookup(state: State<'_, AppState>, code: String) -> Resu
         name: b.name,
         host_npub: crate::nostr_id::npub(&b.host)?,
         host: b.host,
+        timer: b.timer,
     })
 }
 
@@ -290,6 +297,7 @@ async fn ask(app: &tauri::AppHandle, state: &AppState, code: &str, name: &str) -
         host: b.host,
         name: b.name,
         at: now(),
+        timer: b.timer,
     });
     store(state, &s)
 }
