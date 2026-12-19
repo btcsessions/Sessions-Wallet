@@ -13,8 +13,12 @@ import { HeirInvite } from "./InheritSheets";
 const short = (npub: string) => `${npub.slice(0, 10)}…${npub.slice(-4)}`;
 
 /** Join someone's group vault with the code (or link, or QR) they gave you. */
-export function GroupJoinSheet({ code: initial }: { code?: string }) {
+export function GroupJoinSheet({ code: initial, heir }: { code?: string; heir?: boolean }) {
   const { close, open, notify } = useWallet();
+  // Group vaults are an Advanced feature; accepting an invitation to be
+  // someone's heir is for everyone (0.1.99).
+  const advanced = useWallet((s) => s.layout?.advanced ?? false);
+  const asHeir = heir || !advanced;
   const [code, setCode] = useState(initial ?? "");
   const [found, setFound] = useState<GroupJoinFound | null>(null);
   const [name, setName] = useState("");
@@ -27,7 +31,12 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
     run(async () => {
       setError(null);
       try {
-        setFound(await (await api()).groupJoinLookup(c));
+        const f = await (await api()).groupJoinLookup(c);
+        if (!f.timer && !advanced) {
+          setError("That invite is for a group vault, which is an Advanced feature. Turn Advanced mode on in Settings, then open the invite again.");
+          return;
+        }
+        setFound(f);
         setCode(c);
       } catch (e) {
         setError(errorText(e));
@@ -70,6 +79,12 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
   useEffect(() => {
     if (sent && joined) open({ name: "group", groupId: joined.groupId });
   }, [sent, joined, open]);
+
+  // Opened from a link or a scanned invite: straight to the invitation.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (initial?.trim()) lookup(initial);
+  }, []);
 
   if (gate && found) return <BackupGate title={found.name} onOk={send} onBack={() => setGate(false)} />;
 
@@ -161,22 +176,22 @@ export function GroupJoinSheet({ code: initial }: { code?: string }) {
 
   return (
     <Sheet
-      title="Join a vault"
+      title={asHeir ? "Join an inheritance" : "Join a vault"}
       left={
-        <button className="text-button" onClick={() => open({ name: "vault" })}>
+        <button className="text-button" onClick={() => (asHeir ? close() : open({ name: "vault" }))}>
           Cancel
         </button>
       }
     >
       <div className="gv">
-        <h2 className="fr-heading">Scan their code</h2>
-        <p className="gv-sub">It's the QR on the vault creator's phone. Or type the code they sent.</p>
+        <h2 className="fr-heading">{asHeir ? "Scan their invite" : "Scan their code"}</h2>
+        <p className="gv-sub">{asHeir ? "It's the QR on the owner's phone. Or type the code they sent you." : "It's the QR on the vault creator's phone. Or type the code they sent."}</p>
         <div style={{ height: 20 }} />
         <ScanButton
           className="btn primary block"
-          label="Scan join QR"
-          title="Scan join QR"
-          hint="Scan the QR on the vault creator's phone."
+          label={asHeir ? "Scan invite QR" : "Scan join QR"}
+          title={asHeir ? "Scan invite QR" : "Scan join QR"}
+          hint={asHeir ? "Scan the QR on the owner's phone." : "Scan the QR on the vault creator's phone."}
           onResult={(r) => {
             if (r.kind === "text") lookup(r.text);
             else setError("That QR isn't a join code");

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { local } from "../clock";
 import { api } from "../api";
 import type { BumpAction, Execution, SendQuote, TxDetails } from "../api/types";
 import { Icon } from "../components/Icon";
@@ -173,7 +174,7 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
       <div className="group">
         <Row label="What" value={title} />
         <Row label="Account" value={account?.name ?? p.account} />
-        <Row label="When" value={new Date(p.timestamp * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} />
+        <Row label="When" value={local(new Date(p.timestamp * 1000)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} />
         <Row label="Network" value={METHOD_LABEL[p.method]} />
         {p.direction !== "incoming" && <Row label="Fee" value={`${formatSats(details?.feeSat ?? p.feeSat)} sats${advanced && details?.feeRate ? ` · ${details.feeRate.toFixed(1)} sat/vB` : ""}`} />}
         {details?.blockHeight != null && <Row label="Block" value={details.blockHeight.toLocaleString()} />}

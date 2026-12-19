@@ -119,6 +119,8 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
         const a = await api();
         await (d.connect === "bitbox" ? a.bitboxRegisterMultisig(account) : d.connect === "ledger" ? a.ledgerRegisterMultisig(account) : a.jadeRegisterMultisig(account));
         setStage("check");
+        // An inheritance vault's "finish set-up" note goes once this is done.
+        void useWallet.getState().refresh();
       } catch (e) {
         setError(errorText(e));
       }

@@ -14,7 +14,19 @@
          Start9), and find .local names. A runtime prompt ("Nearby devices"). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Reminders the phone shows by itself (an inheritance vault's timer):
+         set again after a restart. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application>
+        <receiver
+            android:name="io.btcsessions.alerts.DueReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name="io.btcsessions.alerts.WatchService"
             android:exported="false"

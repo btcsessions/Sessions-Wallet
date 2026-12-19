@@ -574,6 +574,14 @@ fn registry_key(fp: Fingerprint, external: &str) -> String {
     format!("{fp}:{}", sha256::Hash::hash(external.as_bytes()))
 }
 
+/// Whether a Ledger has been shown this vault from this device (any Ledger:
+/// the vault's own, since only a key holder can register it).
+pub(crate) fn vault_registered(state: &AppState, external: &str) -> bool {
+    use bitcoin::hashes::{sha256, Hash};
+    let tail = format!(":{}", sha256::Hash::hash(external.as_bytes()));
+    registry(state).keys().any(|k| k.ends_with(&tail))
+}
+
 /// A name the Ledger can show: plain letters, at most 32 of them.
 fn policy_name(name: &str) -> String {
     let clean: String = name

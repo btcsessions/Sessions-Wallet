@@ -120,6 +120,9 @@ export function Tile({
   );
 }
 
+/** The most a nearly-fitting home screen is tightened by, in pixels. */
+const HOME_SQUEEZE_MAX = 24;
+
 export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   const { layout, editing, setEditing, reorder, open, sync, syncing, isMock, unavailable, accounts, notify } = useWallet();
   const hideBalances = useWallet((s) => s.hideBalances);
@@ -206,6 +209,32 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
     return () => clearInterval(t);
   }, [loading]);
 
+  // A home screen that is only a little taller than the phone shouldn't
+  // scroll by a few pixels (0.1.99): take the difference out of the spare
+  // room under the last card and under the title. Anything taller scrolls
+  // as before.
+  const root = useRef<HTMLElement>(null);
+  const cards = layout?.modules.length ?? 0;
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !el.closest(".with-tabs")) return;
+    const fit = () => {
+      const had = parseFloat(el.style.getPropertyValue("--home-squeeze")) || 0;
+      // What it would overflow by with nothing taken out.
+      const over = Math.ceil(el.getBoundingClientRect().height + had - window.innerHeight);
+      const take = !editing && over > 0 && over <= HOME_SQUEEZE_MAX ? over : 0;
+      if (take !== had) el.style.setProperty("--home-squeeze", `${take}px`);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    window.addEventListener("resize", fit);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", fit);
+    };
+  }, [editing, cards]);
+
   if (!layout) return null;
   // Every card, hidden ones included: reordering must not drop them.
   const ids = layout.modules.map((m) => m.id);
@@ -217,7 +246,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
   };
 
   return (
-    <main className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
+    <main ref={root} className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
       {isMock && <p className="mock-banner">Design preview with pretend sats. Real funds only move in the app.</p>}
       <div className="topbar">
         {editing ? (

@@ -104,6 +104,11 @@ pub(crate) fn set_chat_read(state: &AppState, group: &str, at: u64) -> Result<()
     save(state, &s)
 }
 
+/// Whether `key` has been announced already (without marking it).
+pub(crate) fn noticed(state: &AppState, key: &str) -> bool {
+    load(state).notified.iter().any(|k| k == key)
+}
+
 /// True the first time `key` is seen: the caller then announces it.
 pub(crate) fn first_notice(state: &AppState, key: &str) -> bool {
     let mut s = load(state);
@@ -846,6 +851,7 @@ pub async fn group_leave(app: AppHandle, state: State<'_, AppState>, account: St
         state.save_config(&u.config)?;
     }
     state.backup.touch();
+    crate::inherit::forget_scheduled(&account);
     forget(&app, &state, &v.group_id, false).await
 }
 
@@ -933,10 +939,34 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
     group_join::close_code(state, group_id)
 }
 
+/// A setup message of ours and when it went out, by proposal.
+type SentList = std::sync::Mutex<Vec<(String, u64)>>;
 /// Finalizes we've sent, so a slow echo doesn't make us send another.
-static FINALIZED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static FINALIZED: SentList = std::sync::Mutex::new(Vec::new());
 /// The same for this phone's own key in an inheritance vault.
-static PHONE_KEYS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static PHONE_KEYS: SentList = std::sync::Mutex::new(Vec::new());
+/// A message of ours that still hasn't shown in the group after this long is
+/// sent again: relays lose things, and until 0.1.99 a lost key left the
+/// setup waiting until the app was restarted.
+const RESEND_SECS: u64 = 45;
+
+/// Whether to send now: it hasn't gone out yet, or it went out long enough
+/// ago that it would have shown by now. Notes the time when it says yes.
+/// (Callers only ask while the group still lacks the message.)
+fn should_send(list: &SentList, id: &str, now: u64) -> bool {
+    let mut sent = list.lock().unwrap_or_else(|e| e.into_inner());
+    if sent.iter().any(|(p, at)| p == id && now.saturating_sub(*at) < RESEND_SECS) {
+        return false;
+    }
+    sent.retain(|(p, _)| p != id);
+    sent.push((id.to_string(), now));
+    true
+}
+
+/// It didn't go out after all: the next round tries again.
+fn not_sent(list: &SentList, id: &str) {
+    list.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| p != id);
+}
 
 /// Move a vault's setup along without anyone tapping:
 /// * everyone is in → the creator's app gives each person one key slot;
@@ -991,27 +1021,26 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             // owner's first slot, the heir's only one). The owner's second
             // key is the hardware wallet's, added by hand.
             if let Some(slot) = inherit_phone_slot(s, &v.my_slots) {
-                {
-                    let mut sent = PHONE_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-                    if sent.contains(&s.proposal.id) {
-                        return Ok(false);
-                    }
-                    sent.push(s.proposal.id.clone());
+                if !should_send(&PHONE_KEYS, &s.proposal.id, group_join::now()) {
+                    return Ok(false);
                 }
-                let key = crate::vault::phone_key(state).await?;
-                let r = send(
-                    app,
-                    group_id,
-                    &WalletMsg::Key(KeySubmission {
-                        proposal: s.proposal.id.clone(),
-                        slot,
-                        key,
-                        device: Some("This phone".into()),
-                    }),
-                )
+                let r = async {
+                    let key = crate::vault::phone_key(state).await?;
+                    send(
+                        app,
+                        group_id,
+                        &WalletMsg::Key(KeySubmission {
+                            proposal: s.proposal.id.clone(),
+                            slot,
+                            key,
+                            device: Some("This phone".into()),
+                        }),
+                    )
+                    .await
+                }
                 .await;
                 if r.is_err() {
-                    PHONE_KEYS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != s.proposal.id);
+                    not_sent(&PHONE_KEYS, &s.proposal.id);
                 }
                 return r.map(|_| true);
             }
@@ -1022,12 +1051,8 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             if !holds || !s.all_keys_in() {
                 return Ok(false);
             }
-            {
-                let mut sent = FINALIZED.lock().unwrap_or_else(|e| e.into_inner());
-                if sent.contains(&s.proposal.id) {
-                    return Ok(false);
-                }
-                sent.push(s.proposal.id.clone());
+            if !should_send(&FINALIZED, &s.proposal.id, group_join::now()) {
+                return Ok(false);
             }
             let r = send(
                 app,
@@ -1036,7 +1061,7 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             )
             .await;
             if r.is_err() {
-                FINALIZED.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != s.proposal.id);
+                not_sent(&FINALIZED, &s.proposal.id);
             }
             r.map(|_| true)
         }
@@ -1061,6 +1086,24 @@ fn inherit_phone_slot(s: &SetupState, mine: &[usize]) -> Option<usize> {
         _ => return None,
     };
     s.slots.get(slot)?.key.is_none().then_some(slot)
+}
+
+/// An inheritance vault being set up, and this phone's own key still isn't
+/// in: send it now rather than waiting for the next round, and say why if it
+/// can't go. The way out when the automatic send keeps failing.
+#[tauri::command]
+pub async fn group_send_phone_key(app: AppHandle, state: State<'_, AppState>, group_id: String) -> Result<GroupView> {
+    state.check_screen()?;
+    let current = view(&app, &state, &group_id).await?;
+    let Some(setup) = current.setup.as_ref().filter(|s| !s.finalized) else {
+        return Ok(current);
+    };
+    if inherit_phone_slot(setup, &current.my_slots).is_none() {
+        return Ok(current);
+    }
+    not_sent(&PHONE_KEYS, &setup.proposal.id);
+    advance(&app, &state, &group_id).await?;
+    view(&app, &state, &group_id).await
 }
 
 /// Fill one of our slots with a key (from the key picker).
@@ -1350,7 +1393,14 @@ pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
             out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me, unread, sent });
             continue;
         }
-        let _ = noted("moving the setup along", advance(app, state, &v.group_id).await);
+        // A setup has up to three moves to make in a row (this phone's key,
+        // locking the vault in, adding it here). One a round made the
+        // finish take most of a minute; do what is ready now.
+        for _ in 0..3 {
+            if !matches!(noted("moving the setup along", advance(app, state, &v.group_id).await), Ok(true)) {
+                break;
+            }
+        }
         let Ok(now) = view(app, state, &v.group_id).await else { continue };
         if let Some(account) = &now.vault.account {
             out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me: 0, unread: 0, sent: 0 });
@@ -1435,6 +1485,24 @@ pub async fn run(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setup_message_that_never_shows_is_sent_again() {
+        let list: SentList = std::sync::Mutex::new(Vec::new());
+        // The first time: send. Straight after: wait for it to show.
+        assert!(should_send(&list, "p1", 1_000));
+        assert!(!should_send(&list, "p1", 1_010));
+        assert!(!should_send(&list, "p1", 1_000 + RESEND_SECS - 1));
+        // Still not in the group after the wait: send again, and wait again.
+        assert!(should_send(&list, "p1", 1_000 + RESEND_SECS));
+        assert!(!should_send(&list, "p1", 1_000 + RESEND_SECS + 5));
+        // A send that failed is tried again on the next round.
+        not_sent(&list, "p1");
+        assert!(should_send(&list, "p1", 1_000 + RESEND_SECS + 6));
+        // Other vaults are their own.
+        assert!(should_send(&list, "p2", 1_000));
+        assert_eq!(list.lock().unwrap().len(), 2);
+    }
 
     #[test]
     fn late_joiners_get_names_from_the_key_slots() {

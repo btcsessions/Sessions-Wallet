@@ -1,4 +1,6 @@
 import { useGroups } from "./state/groups";
+import { setDeviceOffset } from "./clock";
+import { InheritPrompts } from "./sheets/InheritPrompts";
 import { Fragment, useEffect } from "react";
 import { lockAfterMinutes } from "./state/autolock";
 import { refreshChainStatus } from "./components/NodeConnection";
@@ -104,7 +106,7 @@ function ActiveSheet() {
     case "group":
       return <GroupSheet key={sheet.groupId ?? "new"} groupId={sheet.groupId} />;
     case "group-join":
-      return <GroupJoinSheet code={sheet.code} />;
+      return <GroupJoinSheet code={sheet.code} heir={sheet.heir} />;
     case "group-spend":
       return <GroupSpendSheet key={sheet.id} account={sheet.account} id={sheet.id} />;
     case "group-chat":
@@ -215,6 +217,19 @@ export function App() {
     }
   }, [status]);
 
+  // The phone's own clock is the truth for every time shown (see clock.ts).
+  useEffect(() => {
+    const read = () =>
+      void api()
+        .then((a) => a.deviceUtcOffset())
+        .then((m) => setDeviceOffset(m))
+        .catch(() => {});
+    read();
+    const again = () => document.visibilityState === "visible" && read();
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, []);
+
   // Join links (sessionswallet://join/CODE) from a text message or a browser.
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -226,9 +241,9 @@ export function App() {
       const join = urls?.find((u) => u.startsWith("sessionswallet://join/"));
       if (!join) return;
       const st = useWallet.getState();
-      // Group vaults are an Advanced feature.
-      if (st.layout?.advanced) st.open({ name: "group-join", code: join });
-      else st.notify("error", "Group vaults are in Advanced mode. Turn it on in Settings, then open the link again.");
+      // Anyone can accept an invitation to be an heir; the join screen
+      // turns a group vault's invite away while Advanced is off.
+      st.open({ name: "group-join", code: join, heir: !st.layout?.advanced });
     };
     void import("@tauri-apps/plugin-deep-link").then(async ({ onOpenUrl, getCurrent }) => {
       handle(await getCurrent().catch(() => null));
@@ -356,6 +371,7 @@ export function App() {
             <Home />
           )}
           {!(posOpen && !privateOpen) && <ActiveSheet />}
+          {!posOpen && !privateOpen && <InheritPrompts />}
         </Fragment>
       )}
       <Toast />

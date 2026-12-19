@@ -1,4 +1,5 @@
 import { readClipboard } from "../clipboard";
+import { local } from "../clock";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { HodlMessage, HodlMyInstruction, HodlOffer, HodlPayout, HodlTrade, HodlTrader } from "../api/types";
@@ -1442,7 +1443,7 @@ function Chat({ id, go }: { id: string; go: (v: View) => void }) {
   }, [load]);
   const time = (iso: string) => {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return Number.isNaN(d.getTime()) ? "" : local(d).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   };
 
   return (

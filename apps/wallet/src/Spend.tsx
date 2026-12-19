@@ -1,4 +1,5 @@
 import { groupNeedsMe, useGroups } from "./state/groups";
+import { useInheritAttention } from "./sheets/InheritPrompts";
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useEffect } from "react";
@@ -323,6 +324,7 @@ export function SpendTabs() {
   const editing = useWallet((s) => s.editing);
   const notify = useWallet((s) => s.notify);
   const waiting = useGroups((g) => groupNeedsMe(g.summary));
+  const attention = useInheritAttention();
   return (
     <nav className={`tabs ${editing ? "editing" : ""}`} aria-label="Sections">
       <div className="tab-slot">
@@ -330,6 +332,11 @@ export function SpendTabs() {
           <Icon name="wallet" size={22} />
           Wallet
         </button>
+        {attention && waiting === 0 && tab !== "wallet" && !editing && (
+          <span className="gv-dot" aria-label="An inheritance vault needs you">
+            !
+          </span>
+        )}
         {waiting > 0 && tab !== "wallet" && !editing && (
           <span className="gv-dot" aria-label={`${waiting} waiting for you in a group vault`}>
             {waiting}

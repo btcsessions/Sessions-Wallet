@@ -208,6 +208,8 @@ interface MockInherit {
   due?: boolean;
 }
 const mockInherit = new Map<string, MockInherit>();
+/** Reminders and questions the preview has shown. */
+const mockSeen = new Set<string>();
 function mockInheritView(account: string): import("./types").InheritView {
   const m = mockInherit.get(account);
   if (!m) throw "That isn't an inheritance vault";
@@ -1943,8 +1945,47 @@ export const mockApi: WalletApi = {
   async inheritRoles() {
     return [...mockInherit.keys()].map((account) => {
       const v = mockInheritView(account);
-      return { account, role: v.role, unlockedSat: v.timer.unlockedSat, ownerName: v.ownerName };
+      const left = v.timer.blocksLeft;
+      const level = v.role !== "owner" || left === null ? 0 : left === 0 || left <= v.reminders[2] ? 2 : left <= v.reminders[0] ? 1 : 0;
+      const unlock = v.timer.earliestUnlock;
+      const key = `inh:${account}:${unlock}:${v.role === "heir" ? "open" : left === 0 ? "now" : level}`;
+      const due = (v.role === "owner" && level > 0) || (v.role === "heir" && v.timer.unlockedSat > 0);
+      const name = accounts.find((a) => a.id === account)?.name ?? "Vault";
+      const notice =
+        due && !mockSeen.has(key)
+          ? v.role === "heir"
+            ? { key, title: `${name} has unlocked`, body: "Your key alone can now move it. Open the vault to secure the funds." }
+            : { key, title: `${name}: reset the timer`, body: left === 0 ? `${v.heirName} can now move what has unlocked. Reset the timer to start the count again.` : `${v.heirName} can claim in about ${Math.max(1, Math.round((left ?? 0) / 144))} days. Reset the timer to start the count again.` }
+          : null;
+      return {
+        account,
+        role: v.role,
+        unlockedSat: v.timer.unlockedSat,
+        ownerName: v.ownerName,
+        heirName: v.heirName,
+        totalSat: v.timer.totalSat,
+        blocks: v.blocks,
+        blocksLeft: left,
+        earliestUnlock: unlock,
+        level: level as 0 | 1 | 2,
+        needsDevice: v.role === "owner" && !mockSeen.has(`registered:${account}`) && new URLSearchParams(location.search).has("unregistered") ? "Ledger" : null,
+        notice,
+        ownerLeft: new URLSearchParams(location.search).has("ownerleft") && v.role === "heir",
+      };
     });
+  },
+  async inheritSeen(key) {
+    if (mockSeen.has(key)) return false;
+    mockSeen.add(key);
+    return true;
+  },
+  async groupSendPhoneKey(groupId) {
+    await sleep(600);
+    return this.groupView(groupId);
+  },
+  async deviceUtcOffset() {
+    const q = new URLSearchParams(location.search).get("utc");
+    return q === null ? null : Number(q);
   },
   async inheritReset(account) {
     await sleep(500);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { local } from "../clock";
 import { api } from "../api";
 import type { GroupChat } from "../api/types";
 import { Icon } from "../components/Icon";
@@ -8,7 +9,7 @@ import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
 import { Av, toneOf, useError } from "./GroupParts";
 
-const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const clock = (at: number) => local(new Date(at * 1000)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** The vault's conversation, with what happened in the vault (proposed, signed, sent) in between. */
 export function GroupChatSheet({ groupId, spend }: { groupId: string; spend?: string }) {

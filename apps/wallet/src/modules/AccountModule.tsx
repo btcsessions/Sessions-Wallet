@@ -1,4 +1,5 @@
 import { useGroups } from "../state/groups";
+import { inheritState } from "../sheets/InheritPrompts";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
@@ -60,6 +61,8 @@ export function AccountModule({ module }: ModuleProps) {
   const part = inherit.find((v) => v.account === account?.id);
   const heirOf = part?.role === "heir" ? part : null;
   const ownerOf = part?.role === "owner" ? part : null;
+  // How pressing the timer is: colours the card and adds a line (0.1.99).
+  const state = inheritState(part);
 
   if (!account) {
     return (
@@ -130,8 +133,9 @@ export function AccountModule({ module }: ModuleProps) {
             {siblings.length} accounts
           </button>
         )}
-        {heirOf && <span className={`gv-tag${heirOf.unlockedSat > 0 ? " accent" : ""}`}>{heirOf.unlockedSat > 0 ? "UNLOCKED" : `${heirOf.ownerName}'s · heir`}</span>}
-        {ownerOf && <span className="gv-tag">Inheritance</span>}
+        {state && <span className={`inh-state ${state.tone}`} aria-hidden />}
+        {state ? <span className={`gv-tag inh-tag ${state.tone}`}>{state.tag}</span> : heirOf ? <span className="gv-tag">{heirOf.ownerName}'s · heir</span> : ownerOf ? <span className="gv-tag">Inheritance</span> : null}
+        {state && module.size !== "small" && <span className={`inh-tile-line ${state.tone}`}>{state.line}</span>}
         {(badge?.needsMe ?? 0) > 0 && (
           <span className="gv-tag accent">
             <Icon name="edit" size={12} stroke={2.4} />

@@ -2046,6 +2046,14 @@ pub async fn save_prefs(app: tauri::AppHandle, state: State<'_, AppState>, prefs
 }
 
 /// Payment alerts: what the phone allows, and whether the watch service runs.
+/// The device's own UTC offset in minutes, where the system can be asked
+/// (Android). The app formats every time with it when it differs from the
+/// web view's idea of local time.
+#[tauri::command]
+pub fn device_utc_offset() -> Option<i32> {
+    tauri_plugin_alerts::utc_offset_minutes()
+}
+
 #[tauri::command]
 pub async fn alerts_status(app: AppHandle) -> Result<tauri_plugin_alerts::Status> {
     Ok(app

@@ -35,7 +35,8 @@ export type SheetName =
   | { name: "nostr-id" }
   | { name: "devices" }
   | { name: "accounts" }
-  | { name: "group-join"; code?: string }
+  /** `heir`: opened as "Join an inheritance" (anyone can; a group vault's invite needs Advanced). */
+  | { name: "group-join"; code?: string; heir?: boolean }
   | { name: "group"; groupId?: string }
   /** A payment in a group vault: who's signed, sign or decline. */
   | { name: "group-spend"; account: string; id: string }

@@ -58,6 +58,9 @@ struct Local {
     /// Heir: tell me a while before the vault unlocks. Off unless turned on.
     #[serde(default)]
     heads_up: bool,
+    /// Heir: the owner is no longer in the vault's group (they left it).
+    #[serde(default)]
+    owner_left: bool,
 }
 
 fn path(state: &AppState) -> std::path::PathBuf {
@@ -153,6 +156,9 @@ struct Found {
     blocks: u16,
     account: std::sync::Arc<rail_onchain::OnchainAccount>,
     network: sessions_core::Network,
+    /// The account's name and its receive descriptor as stored.
+    name: String,
+    external: String,
 }
 
 async fn find(state: &AppState, account: &AccountId) -> Result<Found> {
@@ -169,7 +175,11 @@ async fn find(state: &AppState, account: &AccountId) -> Result<Found> {
         .get(account)
         .cloned()
         .ok_or_else(|| Error::Invalid("That vault isn't open on this device".into()))?;
-    Ok(Found { config, keys, blocks, account, network: u.config.network })
+    let external = match spec {
+        AccountSpec::Multisig { descriptors, .. } => descriptors.external.clone(),
+        _ => String::new(),
+    };
+    Ok(Found { config, keys, blocks, account, network: u.config.network, name: spec.name().to_string(), external })
 }
 
 fn name_of(key: Option<&VaultKey>, fallback: &str) -> String {
@@ -237,6 +247,50 @@ pub struct InheritRole {
     pub role: Role,
     pub unlocked_sat: u64,
     pub owner_name: String,
+    pub heir_name: String,
+    pub total_sat: u64,
+    /// The timer's length, what is left on the first coin, and its unlock block.
+    pub blocks: u16,
+    pub blocks_left: Option<u32>,
+    pub earliest_unlock: Option<u32>,
+    /// Owner: how pressing a reset is. 0: plenty of time; 1: inside the
+    /// first reminder; 2: inside the last one, or already unlocked.
+    pub level: u8,
+    /// Owner: the hardware wallet that hasn't been shown this vault yet.
+    pub needs_device: Option<String>,
+    /// A reminder that has come due and hasn't been shown: the app shows it
+    /// itself when it is opened, then calls `inherit_seen`.
+    pub notice: Option<DueNotice>,
+    /// Heir: the owner has left the vault's group.
+    pub owner_left: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DueNotice {
+    pub key: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// Owner: how pressing a reset is (see [`InheritRole::level`]).
+pub(crate) fn level(left: Option<u32>, reminders: &[u32; 3]) -> u8 {
+    match left {
+        None => 0,
+        Some(l) if l == 0 || l <= reminders[2] => 2,
+        Some(l) if l <= reminders[0] => 1,
+        Some(_) => 0,
+    }
+}
+
+/// Owner: the vault's hardware wallet, when it is a Ledger this phone has
+/// not yet registered the vault on (the Ledger can't sign for it until then).
+fn needs_device(state: &AppState, f: &Found) -> Option<String> {
+    let device = f.keys.iter().find_map(|k| match &k.source {
+        KeySource::Device { device } => Some(device.clone()),
+        _ => None,
+    })?;
+    (device.to_lowercase().contains("ledger") && !crate::ledger::vault_registered(state, &f.external)).then_some(device)
 }
 
 #[tauri::command]
@@ -247,14 +301,40 @@ pub async fn inherit_roles(state: State<'_, AppState>) -> Result<Vec<InheritRole
     for id in ids {
         let Ok(f) = find(&state, &id).await else { continue };
         let Ok(t) = timer(&f).await else { continue };
+        let role = role_of(&f.keys);
+        let local = load(&state).get(&id.0).cloned().unwrap_or_default();
+        let v = view_of(&state, &id, &f, t, None, crate::group_join::now());
+        let notice = due_notice(role, &v, &f.name)
+            .filter(|(key, _, _)| !group::noticed(&state, key))
+            .map(|(key, title, body)| DueNotice { key, title, body });
         out.push(InheritRole {
             account: id.0.clone(),
-            role: role_of(&f.keys),
-            unlocked_sat: t.unlocked_sat,
-            owner_name: name_of(f.keys.first(), "The owner"),
+            role,
+            unlocked_sat: v.timer.unlocked_sat,
+            total_sat: v.timer.total_sat,
+            blocks: f.blocks,
+            blocks_left: v.timer.blocks_left,
+            earliest_unlock: v.timer.earliest_unlock,
+            level: if role == Role::Owner { level(v.timer.blocks_left, &v.reminders) } else { 0 },
+            needs_device: if role == Role::Owner { needs_device(&state, &f) } else { None },
+            notice,
+            owner_left: role == Role::Heir && local.owner_left,
+            owner_name: v.owner_name,
+            heir_name: v.heir_name,
         });
     }
     Ok(out)
+}
+
+/// The app has shown this reminder (or this question) itself. True the first
+/// time, so the same thing isn't shown twice, here or as a notification.
+#[tauri::command]
+pub async fn inherit_seen(state: State<'_, AppState>, key: String) -> Result<bool> {
+    state.check_screen()?;
+    if !key.starts_with("inh:") || key.len() > 200 {
+        return Err(Error::Invalid("That isn't a vault reminder".into()));
+    }
+    Ok(group::first_notice(&state, &key))
 }
 
 /// The accounts that are inheritance vaults (told by their descriptor).
@@ -405,10 +485,120 @@ fn is_reset(config: &MultisigConfig, psbt: &str, network: sessions_core::Network
         .is_some_and(|d| d.is_empty())
 }
 
+/// What the lock screen shows in place of a vault reminder.
+const PUBLIC_TITLE: &str = "A vault needs you";
+
+/// Post a reminder, and count it as given only once it has really been
+/// shown. Until 0.1.99 it was marked first, so one that came due while the
+/// app was on screen (Android posts nothing then) was used up unseen. The
+/// app shows a due reminder itself when it is open (`InheritRole::notice`).
 fn notify(state: &AppState, key: &str, title: &str, body: &str) {
-    if group::first_notice(state, key) && state.alerts.settings().notify {
-        tauri_plugin_alerts::post(&tauri_plugin_alerts::Notice { key, title, body, public_title: "A vault needs you" });
+    if group::noticed(state, key) {
+        return;
     }
+    // The phone showed the scheduled copy while the wallet was closed.
+    let shown = tauri_plugin_alerts::was_shown(key)
+        || (state.alerts.settings().notify && tauri_plugin_alerts::post(&tauri_plugin_alerts::Notice { key, title, body, public_title: PUBLIC_TITLE }));
+    if shown {
+        group::first_notice(state, key);
+    }
+}
+
+/// Reminders still ahead, as (key, title, body, blocks from now), for the
+/// phone to show by itself at about the right time even if the wallet is
+/// closed or locked then. Keys match [`due_notice`], so one that the phone
+/// has shown isn't posted again by the wallet.
+fn upcoming(role: Role, v: &InheritView, name: &str) -> Vec<(String, String, String, u32)> {
+    let (Some(unlock), Some(left)) = (v.timer.earliest_unlock, v.timer.blocks_left) else { return Vec::new() };
+    if left == 0 {
+        return Vec::new();
+    }
+    let key = |what: &str| format!("inh:{}:{unlock}:{what}", v.account);
+    let mut out = Vec::new();
+    match role {
+        Role::Owner => {
+            for (i, at) in v.reminders.iter().enumerate() {
+                if *at > 0 && left > *at {
+                    out.push((
+                        key(&i.to_string()),
+                        format!("{name}: reset the timer"),
+                        format!("{} can claim in {}. Reset the timer to start the count again.", v.heir_name, about(*at)),
+                        left - *at,
+                    ));
+                }
+            }
+            out.push((
+                key("now"),
+                format!("{name}: reset the timer"),
+                format!("{} may now be able to move what has unlocked. Reset the timer to start the count again.", v.heir_name),
+                left,
+            ));
+        }
+        Role::Heir => {
+            if v.heads_up && left > v.heads_up_blocks {
+                out.push((
+                    key("soon"),
+                    format!("{name} opens for you in {}", about(v.heads_up_blocks)),
+                    format!("{} may just need a nudge to reset the timer.", v.owner_name),
+                    left - v.heads_up_blocks,
+                ));
+            }
+            out.push((
+                key("open"),
+                format!("{name} should be unlocked about now"),
+                "Open the wallet to check, then secure the funds.".into(),
+                left,
+            ));
+        }
+    }
+    out
+}
+
+/// When each vault's group was last asked who is in it.
+static OWNER_LOOKED: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// True at most once every `secs` for each key (and the first time).
+fn due_every(last: &std::sync::Mutex<BTreeMap<String, u64>>, key: &str, now: u64, secs: u64) -> bool {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if last.get(key).is_some_and(|at| now.saturating_sub(*at) < secs) {
+        return false;
+    }
+    last.insert(key.to_string(), now);
+    true
+}
+
+/// What the phone was last asked to show for each vault, so it is only asked
+/// again when the timer has moved (a new block, a reset, a setting).
+static SCHEDULED: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Hand the reminders still ahead to the phone (ten minutes a block, so the
+/// times are "about"; each new block sets them again from the chain).
+fn schedule(state: &AppState, role: Role, v: &InheritView, name: &str, now: u64) {
+    let list: Vec<_> = if state.alerts.settings().notify {
+        upcoming(role, v, name).into_iter().filter(|(key, ..)| !group::noticed(state, key)).collect()
+    } else {
+        Vec::new()
+    };
+    let sig = format!("{:?}|{}", v.timer.blocks_left, list.iter().map(|(k, ..)| k.as_str()).collect::<Vec<_>>().join(","));
+    {
+        let mut last = SCHEDULED.lock().unwrap_or_else(|e| e.into_inner());
+        if last.get(&v.account) == Some(&sig) {
+            return;
+        }
+        last.insert(v.account.clone(), sig);
+    }
+    forget_scheduled(&v.account);
+    for (key, title, body, blocks) in &list {
+        tauri_plugin_alerts::schedule(
+            &tauri_plugin_alerts::Notice { key, title, body, public_title: PUBLIC_TITLE },
+            now + u64::from(*blocks) * 600,
+        );
+    }
+}
+
+/// The vault is gone from this device (or was reset): its waiting reminders go.
+pub(crate) fn forget_scheduled(account: &str) {
+    tauri_plugin_alerts::cancel_scheduled(&format!("inh:{account}:"));
 }
 
 /// What to say, if anything, about a vault's timer right now. Each notice
@@ -419,13 +609,16 @@ fn due_notice(role: Role, v: &InheritView, name: &str) -> Option<(String, String
     let left = v.timer.blocks_left?;
     match role {
         Role::Owner => {
+            if left == 0 {
+                return Some((
+                    format!("inh:{}:{unlock}:now", v.account),
+                    format!("{name}: reset the timer"),
+                    format!("{} can now move what has unlocked. Reset the timer to start the count again.", v.heir_name),
+                ));
+            }
             // The nearest reminder that has been reached.
             let i = v.reminders.iter().rposition(|at| left <= *at)?;
-            let body = if left == 0 {
-                format!("{} can now move what has unlocked. Reset the timer to start the count again.", v.heir_name)
-            } else {
-                format!("{} can claim in {}. Reset the timer to start the count again.", v.heir_name, about(left))
-            };
+            let body = format!("{} can claim in {}. Reset the timer to start the count again.", v.heir_name, about(left));
             Some((format!("inh:{}:{unlock}:{i}", v.account), format!("{name}: reset the timer"), body))
         }
         Role::Heir if v.timer.unlocked_sat > 0 => Some((
@@ -490,14 +683,25 @@ pub(crate) async fn tick(app: &AppHandle, state: &AppState) {
         if let Some(at) = asked {
             RESET_ASKED.lock().unwrap_or_else(|e| e.into_inner()).insert(id.0.clone(), at);
         }
+        // Heir: has the owner left the group? (Only a clear answer counts:
+        // a list we couldn't read changes nothing.)
+        if role == Role::Heir && due_every(&OWNER_LOOKED, &id.0, now, 300) {
+            if let Some(v) = group::vault_for_account(state, &id.0) {
+                let owner = f.keys.first().and_then(|k| k.holder.as_ref()).and_then(|h| crate::nostr_id::parse_pubkey(&h.npub).ok());
+                if let (Some(owner), Ok(m)) = (owner, group::marmot(app).members(&v.group_id).await) {
+                    let left = !m.members.is_empty() && !m.members.contains(&owner);
+                    if load(state).get(&id.0).is_some_and(|l| l.owner_left) != left {
+                        let _ = update(state, &id.0, |l| l.owner_left = left);
+                    }
+                }
+            }
+        }
         let v = view_of(state, &id, &f, t, asked, now);
-        let name = {
-            let guard = state.inner.lock().await;
-            guard.as_ref().and_then(|u| crate::vault::find(&u.config, &id).ok().map(|s| s.name().to_string())).unwrap_or_else(|| "Vault".into())
-        };
+        let name = f.name.clone();
         if let Some((key, title, body)) = due_notice(role, &v, &name) {
             notify(state, &key, &title, &body);
         }
+        schedule(state, role, &v, &name, now);
         if v.check_due {
             // Once per reason: the three-month mark, or this reset.
             let why = asked.filter(|a| v.last_checked.is_none_or(|c| *a > c)).unwrap_or(now / CHECK_EVERY_SECS);
@@ -607,6 +811,49 @@ mod tests {
         let (key, title, _) = heir(0, 5, false).unwrap();
         assert_eq!(title, "Family has unlocked");
         assert!(key.ends_with(":open"));
+    }
+
+    #[test]
+    fn the_phone_is_handed_the_reminders_still_ahead() {
+        // The owner, a year's timer, 20,000 blocks left: all three marks and the unlock.
+        let v = view(Role::Owner, Some(20_000), 0, false);
+        let list = upcoming(Role::Owner, &v, "Family");
+        let ahead: Vec<_> = list.iter().map(|(k, _, _, b)| (k.rsplit(':').next().unwrap().to_string(), *b)).collect();
+        assert_eq!(ahead, [("0".to_string(), 20_000 - 12_960), ("1".into(), 20_000 - 4_320), ("2".into(), 20_000 - 1_008), ("now".into(), 20_000)]);
+        assert!(list[0].2.contains("Sam can claim in about 3 months"), "{}", list[0].2);
+        // Each key is the one the wallet's own check uses for that mark, so
+        // one the phone has shown isn't posted a second time.
+        let (due_key, _, _) = due_notice(Role::Owner, &view(Role::Owner, Some(12_960), 0, false), "Family").unwrap();
+        assert_eq!(due_key.rsplit(':').next(), Some("0"));
+        let (now_key, _, _) = due_notice(Role::Owner, &view(Role::Owner, Some(0), 5, false), "Family").unwrap();
+        assert!(now_key.ends_with(":now"));
+        // Past a mark: only what is still ahead.
+        let list = upcoming(Role::Owner, &view(Role::Owner, Some(3_000), 0, false), "Family");
+        assert_eq!(list.len(), 2);
+        // Unlocked, or nothing in the vault: nothing to schedule.
+        assert!(upcoming(Role::Owner, &view(Role::Owner, Some(0), 5, false), "Family").is_empty());
+        assert!(upcoming(Role::Owner, &view(Role::Owner, None, 0, false), "Family").is_empty());
+        // The heir: the unlock always, the heads-up only if switched on.
+        let heir = |on| upcoming(Role::Heir, &view(Role::Heir, Some(9_000), 0, on), "Family");
+        assert_eq!(heir(false).len(), 1);
+        assert!(heir(false)[0].0.ends_with(":open") && heir(false)[0].3 == 9_000);
+        assert!(heir(false)[0].1.contains("about now"));
+        assert_eq!(heir(true).len(), 2);
+        assert_eq!(heir(true)[0].3, 9_000 - 4_320);
+    }
+
+    #[test]
+    fn the_card_gets_more_pressing_as_the_timer_runs_down() {
+        let r = owner_reminders(52_560);
+        assert_eq!(level(None, &r), 0);
+        assert_eq!(level(Some(20_000), &r), 0);
+        assert_eq!(level(Some(12_960), &r), 1);
+        assert_eq!(level(Some(1_009), &r), 1);
+        assert_eq!(level(Some(1_008), &r), 2);
+        assert_eq!(level(Some(0), &r), 2);
+        // The one-day test timer: 12 hours, then about 2 hours.
+        let r = owner_reminders(144);
+        assert_eq!((level(Some(73), &r), level(Some(72), &r), level(Some(14), &r)), (0, 1, 2));
     }
 
     #[test]

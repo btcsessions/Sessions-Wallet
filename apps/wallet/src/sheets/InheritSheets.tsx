@@ -13,8 +13,10 @@ import { readClipboard } from "../clipboard";
 import { Icon } from "../components/Icon";
 import { ScanButton } from "../components/Scanner";
 import { FactRow, Tile } from "../components/settingsUi";
-import { HoldButton, Sheet, useBusy } from "../components/ui";
+import { HoldButton, Sheet, useBusy, useSecureScreen } from "../components/ui";
 import { errorText, formatSats, held } from "../format";
+import { local } from "../clock";
+import { noteClaimed } from "./InheritPrompts";
 import { DeviceIcon } from "../hw/devices";
 import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
@@ -56,8 +58,8 @@ export function dateText(unix: number): string {
   const d = new Date(unix * 1000);
   const soon = Math.abs(unix * 1000 - Date.now()) < 2 * 86_400_000;
   return soon
-    ? d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    ? local(d).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+    : local(d).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
 function ago(unix: number): string {
@@ -278,6 +280,7 @@ function Progress({ view }: { view: InheritView }) {
 export function InheritCard({ account }: { account: string }) {
   const open = useWallet((s) => s.open);
   const [view] = useInherit(account);
+  const needsDevice = useWallet((s) => s.inherit.find((r) => r.account === account)?.needsDevice ?? null);
   if (!view) return null;
   const t = view.timer;
   const left = t.blocksLeft;
@@ -288,6 +291,18 @@ export function InheritCard({ account }: { account: string }) {
     const urgent = left !== null && left <= view.reminders[0];
     return (
       <>
+        {needsDevice && (
+          <button className="gv-need" onClick={() => open({ name: "group-hw", account, device: needsDevice })}>
+            <span className="ic" aria-hidden>
+              <Icon name="device" size={18} />
+            </span>
+            <span className="tx">
+              <b>Finish set-up: show the vault to your {needsDevice}</b>
+              <small>It can't sign for this vault until it has seen it. About a minute, once.</small>
+            </span>
+            <Icon name="chevron" size={16} />
+          </button>
+        )}
         <div className={`inh-card${urgent ? " urgent" : ""}`}>
           <div className="inh-card-top">
             <span className="gv-tag">INHERITANCE</span>
@@ -514,6 +529,18 @@ export function InheritCheckSheet({ account }: { account: string }) {
   const [done, setDone] = useState(false);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
+  // A wallet kept with a recovery phrase is checked with the phrase, here
+  // (0.1.99): until then this screen only knew the passkey test.
+  const [passkey, setPasskey] = useState<boolean | null>(null);
+  const [words, setWords] = useState("");
+  useEffect(() => {
+    void api()
+      .then((a) => a.backupStatus())
+      .then((b) => setPasskey(b.passkey))
+      .catch(() => setPasskey(true));
+  }, []);
+  const byPhrase = passkey === false;
+  useSecureScreen(byPhrase);
   const back = (
     <button className="text-button" onClick={() => open({ name: "account", id: account })}>
       {done ? "Done" : "Later"}
@@ -524,12 +551,17 @@ export function InheritCheckSheet({ account }: { account: string }) {
       setError(null);
       try {
         const a = await api();
-        const t = await a.testBackup("passkey");
+        const t = byPhrase ? await a.testBackup("phrase", words) : await a.testBackup("passkey");
+        if (byPhrase && t.seedMatches === false) {
+          setError(t.message || "Those words don't open this wallet. Check each word and its order, then try again.");
+          return;
+        }
         if (!t.ok) {
           setError(t.message || "The backup test didn't pass. Open Settings › Backup to fix it, then check again.");
           return;
         }
         await a.inheritReportCheck(account);
+        setWords("");
         setDone(true);
         void reload();
       } catch (e) {
@@ -560,7 +592,14 @@ export function InheritCheckSheet({ account }: { account: string }) {
   return (
     <Sheet title="Key check" left={back}>
       <div className="gv">
-        <Hero icon="key" line={`Your phone proves its backup still holds your key to ${view.ownerName}'s vault. Nothing moves and it takes a few seconds.`} />
+        <Hero
+          icon="key"
+          line={
+            byPhrase
+              ? `Type your recovery phrase to prove you still hold your key to ${view.ownerName}'s vault. Nothing moves, and the words never leave this phone.`
+              : `Your phone proves its backup still holds your key to ${view.ownerName}'s vault. Nothing moves and it takes a few seconds.`
+          }
+        />
         <div className="group">
           <div className="cell">
             <span className="grow">Last check</span>
@@ -575,15 +614,30 @@ export function InheritCheckSheet({ account }: { account: string }) {
             <span className="muted">That it passed, and when</span>
           </div>
         </div>
-        <p className="swap-why">It is the same test as Settings › Backup: your passkey opens your saved backup and finds this wallet in it.</p>
+        {byPhrase ? (
+          <label className="gv-field" style={{ marginTop: 12, minHeight: 96 }}>
+            <span>Recovery phrase</span>
+            <textarea
+              value={words}
+              onChange={(e) => setWords(e.target.value)}
+              rows={3}
+              placeholder="Your 12 or 24 words, in order"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              autoComplete="off"
+              style={{ background: "none", border: 0, color: "inherit", font: "inherit", resize: "none", width: "100%", outline: "none" }}
+            />
+          </label>
+        ) : (
+          <p className="swap-why">It is the same test as Settings › Backup: your passkey opens your saved backup and finds this wallet in it.</p>
+        )}
+        {byPhrase && <p className="swap-why">It is the same test as Settings › Backup. Do it somewhere private: anyone who sees these words can take your wallet.</p>}
         {errorLine}
         <div className="gv-fill" />
         <div className="gv-foot">
-          <button className="btn primary block" disabled={busy} onClick={check}>
+          <button className="btn primary block" disabled={busy || passkey === null || (byPhrase && words.trim().split(/\s+/).length < 12)} onClick={check}>
             {busy ? "Checking…" : "Check my key"}
-          </button>
-          <button className="btn block" onClick={() => open({ name: "settings", page: "backup" })}>
-            I use a recovery phrase
           </button>
         </div>
       </div>
@@ -591,7 +645,7 @@ export function InheritCheckSheet({ account }: { account: string }) {
   );
 }
 
-type SecureStep = "choose" | "address" | "review" | "done";
+type SecureStep = "choose" | "address" | "temporary" | "about" | "review" | "done";
 
 /** Heir: move what has unlocked to somewhere only they control. */
 export function InheritSecureSheet({ account, to: preset }: { account: string; to?: string }) {
@@ -605,7 +659,14 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
   const [setError, errorLine] = useError();
   const fee: FeePriority = "normal";
   const hardware = accounts.filter((a) => a.custody.type === "hardware" && a.rail === "onchain");
-  const hot = accounts.find((a) => a.custody.type === "hot" && a.rail === "onchain");
+  // The person's own wallets on this phone that can take bitcoin sent to an
+  // address (Spending, a hot on-chain account), whether or not they have a
+  // card on the home screen. Fine for a while, not where it should stay.
+  const inherit = useWallet((s) => s.inherit);
+  const onPhone = accounts.filter(
+    (a) => a.id !== account && (a.rail === "spark" || (a.rail === "onchain" && a.custody.type === "hot")) && a.receives.includes("bitcoinAddress") && !inherit.some((r) => r.account === a.id),
+  );
+  const [temp, setTemp] = useState<AccountInfo | null>(null);
 
   const prepare = (to: { account?: string; address?: string }, into: AccountInfo | null) =>
     run(async () => {
@@ -631,6 +692,7 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
       setError(null);
       try {
         await (await api()).inheritClaimSend(account, claim.quote);
+        noteClaimed(account);
         await refresh();
         setStep("done");
       } catch (e) {
@@ -654,7 +716,10 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
             <Icon name="check" size={40} />
           </div>
           <h2 className="fr-heading gv-center">On its way{target ? ` to ${target.name}` : ""}</h2>
-          <p className="gv-sub gv-center">{formatSats(claim.quote.amountSat)} sats · confirms in about 10 minutes</p>
+          <p className="gv-sub gv-center">
+            {formatSats(claim.quote.amountSat)} sats · {target?.rail === "spark" ? "arrives after 3 confirmations, about 30 minutes" : "confirms in about 10 minutes"}
+          </p>
+          {target && target.custody.type !== "hardware" && <p className="gv-sub gv-center">{target.name} is a temporary home. Move it to a hardware wallet when you can.</p>}
           <div className="gv-fill" />
           <div className="gv-foot">
             {target && (
@@ -702,7 +767,11 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
               </span>
             </div>
           </div>
-          <p className="swap-why">Once it confirms, the funds are in an ordinary account that only you control. Coins still on their timer stay in the vault.</p>
+          <p className="swap-why">
+            {target?.rail === "spark"
+              ? `It shows in ${target.name} after 3 confirmations, about 30 minutes, less a small network fee for adding it. Coins still on their timer stay in the vault.`
+              : "Once it confirms, the funds are in an ordinary account that only you control. Coins still on their timer stay in the vault."}
+          </p>
           {errorLine}
           <div className="gv-fill" />
           <div className="gv-foot">
@@ -750,23 +819,122 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
     );
   }
 
+  if (step === "temporary" && temp) {
+    return (
+      <Sheet title="Secure funds" left={back("choose")}>
+        <div className="gv">
+          <div className="gv-hero warn" aria-hidden>
+            <Icon name="phone" size={40} />
+          </div>
+          <h2 className="fr-heading gv-center">{temp.name} is a temporary home</h2>
+          <p className="gv-sub gv-center">Fine for now. Not where an inheritance should stay.</p>
+          <div className="group" style={{ marginTop: 20 }}>
+            <FactRow icon="check" tint="var(--green)" title="It becomes yours alone" sub="In a wallet you already use, on this phone." />
+            <FactRow icon="phone" tint="#f5b942" title="A phone is easier to lose or break into" sub="A hardware wallet keeps the keys off it." />
+            <FactRow
+              icon="clock"
+              tint="var(--label-3)"
+              title={temp.rail === "spark" ? "Arrives in about 30 minutes" : "Confirms in about 10 minutes"}
+              sub={temp.rail === "spark" ? "After 3 confirmations. A small network fee comes out of it." : "A network fee comes out of it."}
+            />
+          </div>
+          {errorLine}
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" disabled={busy} onClick={() => open({ name: "add-account", kind: "hardware", thenSecure: account })}>
+              <Icon name="device" size={18} /> Add a hardware wallet instead
+            </button>
+            <button className="btn block" disabled={busy} onClick={() => prepare({ account: temp.id }, temp)}>
+              {busy ? "Checking…" : `Move to ${temp.name} for now`}
+            </button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
+  if (step === "about") {
+    return (
+      <Sheet title="Hardware wallets" left={back("choose")}>
+        <div className="gv">
+          <Hero icon="device" line="A small device that keeps your keys off your phone." />
+          <div className="group">
+            <FactRow icon="shield" tint="var(--green)" title="Why it is safer" sub="A lost, stolen or hacked phone can't move your bitcoin: every payment is approved on the device." />
+            <FactRow icon="key" tint="var(--rail-vault)" title="You hold it" sub="It comes with its own recovery words. Keep them on paper, somewhere safe." />
+            <FactRow icon="device" tint="var(--rail-hardware)" title="Works with this wallet" sub="Trezor, BitBox02, Ledger, Jade, Passport Prime, SeedSigner." />
+          </div>
+          <p className="swap-why">Buy one from its maker's own website, never second-hand. Your inheritance can wait in the vault, or in a wallet on this phone, until it arrives.</p>
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" onClick={() => open({ name: "add-account", kind: "hardware", thenSecure: account })}>
+              I have one: add it
+            </button>
+            <button className="btn block" onClick={() => setStep("choose")}>
+              Back to the choices
+            </button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
+
   const ready = view.timer.unlockedSat;
   return (
     <Sheet title="Secure funds" left={back(null)}>
       <div className="gv">
         <Hero icon="shield" tone="open" line={ready > 0 ? `${formatSats(ready)} sats ready to move, signed by this phone.` : "Nothing has unlocked yet."} />
-        {hardware.length > 0 && (
+        <p className="group-label">Safest</p>
+        <div className="group">
+          {hardware.map((h) => (
+            <button className="cell settings-row" key={h.id} disabled={busy || ready === 0} onClick={() => prepare({ account: h.id }, h)}>
+              <span className="settings-icon" style={{ background: "var(--rail-hardware)" }} aria-hidden>
+                <DeviceIcon device={h.custody.type === "hardware" ? h.custody.device : ""} size={20} />
+              </span>
+              <span className="grow gift-lines">
+                <span className="row-title">
+                  {h.name}
+                  <span className="inh-temp best">HARDWARE</span>
+                </span>
+                <span className="row-sub">Your hardware wallet · {formatSats(held(h))} sats</span>
+              </span>
+              <Icon name="chevron" size={16} />
+            </button>
+          ))}
+          <button className="cell settings-row" disabled={busy} onClick={() => open({ name: "add-account", kind: "hardware", thenSecure: account })}>
+            <Tile icon="device" tint="var(--rail-hardware)" />
+            <span className="grow gift-lines">
+              <span className="row-title">
+                {hardware.length ? "Add another hardware wallet" : "A hardware wallet"}
+                {!hardware.length && <span className="inh-temp best">RECOMMENDED</span>}
+              </span>
+              <span className="row-sub">Add one here, then the move carries on</span>
+            </span>
+            <Icon name="chevron" size={16} />
+          </button>
+          {!hardware.length && (
+            <button className="cell settings-row" onClick={() => (setError(null), setStep("about"))}>
+              <Tile icon="info" tint="var(--label-3)" />
+              <span className="grow gift-lines">
+                <span className="row-title">Don't have one?</span>
+                <span className="row-sub">What it is, and how to get one</span>
+              </span>
+              <Icon name="chevron" size={16} />
+            </button>
+          )}
+        </div>
+        {onPhone.length > 0 && (
           <>
-            <p className="group-label">Move to a hardware wallet</p>
+            <p className="group-label">Your wallets on this phone</p>
             <div className="group">
-              {hardware.map((h) => (
-                <button className="cell settings-row" key={h.id} disabled={busy || ready === 0} onClick={() => prepare({ account: h.id }, h)}>
-                  <span className="settings-icon" style={{ background: "var(--rail-hardware)" }} aria-hidden>
-                    <DeviceIcon device={h.custody.type === "hardware" ? h.custody.device : ""} size={20} />
-                  </span>
+              {onPhone.map((a) => (
+                <button className="cell settings-row" key={a.id} disabled={busy || ready === 0} onClick={() => (setError(null), setTemp(a), setStep("temporary"))}>
+                  <Tile icon={a.rail === "spark" ? "up" : "phone"} tint={a.rail === "spark" ? "var(--accent)" : "var(--rail-onchain)"} />
                   <span className="grow gift-lines">
-                    <span className="row-title">To {h.name}</span>
-                    <span className="row-sub">Hardware account in this wallet · {formatSats(held(h))} sats</span>
+                    <span className="row-title">
+                      {a.name}
+                      <span className="inh-temp">TEMPORARY</span>
+                    </span>
+                    <span className="row-sub">{formatSats(held(a))} sats</span>
                   </span>
                   <Icon name="chevron" size={16} />
                 </button>
@@ -774,37 +942,19 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
             </div>
           </>
         )}
-        <p className="group-label">{hardware.length ? "Or" : "No hardware wallet yet?"}</p>
+        <p className="group-label">Somewhere else</p>
         <div className="group">
-          <button className="cell settings-row" disabled={busy} onClick={() => open({ name: "add-account", kind: "hardware", thenSecure: account })}>
-            <Tile icon="device" tint="var(--rail-hardware)" />
-            <span className="grow gift-lines">
-              <span className="row-title">Add a hardware wallet{hardware.length ? "" : " · recommended"}</span>
-              <span className="row-sub">Set one up here, then the move carries on</span>
-            </span>
-            <Icon name="chevron" size={16} />
-          </button>
           <button className="cell settings-row" disabled={busy || ready === 0} onClick={() => (setError(null), setStep("address"))}>
             <Tile icon="scan" tint="var(--label-3)" />
             <span className="grow gift-lines">
-              <span className="row-title">To another wallet</span>
+              <span className="row-title">Another wallet</span>
               <span className="row-sub">Scan or paste an address you control</span>
             </span>
             <Icon name="chevron" size={16} />
           </button>
-          {hardware.length === 0 && hot && (
-            <button className="cell settings-row" disabled={busy || ready === 0} onClick={() => prepare({ account: hot.id }, hot)}>
-              <Tile icon="phone" tint="var(--rail-onchain)" />
-              <span className="grow gift-lines">
-                <span className="row-title">To {hot.name} on this phone</span>
-                <span className="row-sub">Yours alone, but a hardware wallet is the better home for this much</span>
-              </span>
-              <Icon name="chevron" size={16} />
-            </button>
-          )}
         </div>
         {errorLine}
-        <p className="swap-why">Until you move it, {view.ownerName}'s keys can still spend it too. Once moved, it is in an ordinary account that only you control.</p>
+        <p className="swap-why">Until you move it, {view.ownerName}'s keys can still spend it too. Once moved, it is in a wallet that only you control.</p>
       </div>
     </Sheet>
   );

@@ -1,4 +1,5 @@
 import type { AccountInfo, Method } from "./api/types";
+import { local } from "./clock";
 
 export type Unit = "sats" | "btc" | "fiat";
 
@@ -117,8 +118,8 @@ export function relativeTime(unix: number): string {
   if (diff < 60) return "Just now";
   if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
   if (diff < 86_400) return `${Math.floor(diff / 3600)} h ago`;
-  if (diff < 7 * 86_400) return new Date(unix * 1000).toLocaleDateString(undefined, { weekday: "long" });
-  return new Date(unix * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (diff < 7 * 86_400) return local(new Date(unix * 1000)).toLocaleDateString(undefined, { weekday: "long" });
+  return local(new Date(unix * 1000)).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function errorText(e: unknown): string {

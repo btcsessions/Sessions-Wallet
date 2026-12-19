@@ -272,6 +272,56 @@ pub fn post(notice: &Notice<'_>) -> bool {
     }
 }
 
+/// A reminder the phone shows by itself at `at_unix`, whether or not the app
+/// is running then (Android; elsewhere nothing is scheduled and the app's
+/// own check posts it when it is open). The same key replaces the earlier
+/// one. The time is honoured loosely: Android may be some minutes late.
+pub fn schedule(notice: &Notice<'_>, at_unix: u64) {
+    #[cfg(target_os = "android")]
+    if let Err(e) = android::schedule(notice, at_unix) {
+        eprintln!("alerts: schedule failed: {e}");
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (notice, at_unix);
+}
+
+/// Forget every scheduled reminder whose key starts with `prefix`.
+pub fn cancel_scheduled(prefix: &str) {
+    #[cfg(target_os = "android")]
+    if let Err(e) = android::call_with_string("cancelPrefix", prefix) {
+        eprintln!("alerts: cancel failed: {e}");
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = prefix;
+}
+
+/// The phone itself has already shown the scheduled reminder with this key.
+pub fn was_shown(key: &str) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::was_fired(key).unwrap_or(false)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = key;
+        false
+    }
+}
+
+/// The device's own UTC offset right now, in minutes east of UTC, where the
+/// app can ask the system for it (Android). The web view keeps its own time
+/// zone rules, which can lag behind the phone's.
+pub fn utc_offset_minutes() -> Option<i32> {
+    #[cfg(target_os = "android")]
+    {
+        android::call_int("utcOffsetMinutes").ok()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 /// Start the watch service (no-op if running). Call while the app is on
 /// screen: Android doesn't let a background app start one.
 pub fn start_watch() {
@@ -377,6 +427,59 @@ mod android {
             )?
             .z()
         })
+    }
+
+    pub(super) fn schedule(n: &Notice<'_>, at_unix: u64) -> Result<(), String> {
+        with_env(|env, ctx, class| {
+            let key = env.new_string(n.key)?;
+            let title = env.new_string(n.title)?;
+            let body = env.new_string(n.body)?;
+            let public = env.new_string(n.public_title)?;
+            env.call_static_method(
+                class,
+                "schedule",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+                &[
+                    JValue::Object(ctx),
+                    JValue::Object(&key),
+                    JValue::Object(&title),
+                    JValue::Object(&body),
+                    JValue::Object(&public),
+                    JValue::Long((at_unix as i64).saturating_mul(1000)),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn call_with_string(method: &str, arg: &str) -> Result<(), String> {
+        with_env(|env, ctx, class| {
+            let arg = env.new_string(arg)?;
+            env.call_static_method(
+                class,
+                method,
+                "(Landroid/content/Context;Ljava/lang/String;)V",
+                &[JValue::Object(ctx), JValue::Object(&arg)],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn was_fired(key: &str) -> Result<bool, String> {
+        with_env(|env, ctx, class| {
+            let key = env.new_string(key)?;
+            env.call_static_method(
+                class,
+                "wasFired",
+                "(Landroid/content/Context;Ljava/lang/String;)Z",
+                &[JValue::Object(ctx), JValue::Object(&key)],
+            )?
+            .z()
+        })
+    }
+
+    pub(super) fn call_int(method: &str) -> Result<i32, String> {
+        with_env(|env, _ctx, class| env.call_static_method(class, method, "()I", &[])?.i())
     }
 
     pub(super) fn call_void(method: &str) -> Result<(), String> {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { local } from "../clock";
 import { api } from "../api";
 import type { GiftCard, PastOrder } from "../api/types";
 import { confirmDialog } from "../components/Confirm";
@@ -235,7 +236,7 @@ export function PastOrdersSheet() {
 function shortDate(unix: number): string {
   const d = new Date(unix * 1000);
   const sameYear = d.getFullYear() === new Date().getFullYear();
-  return d.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  return local(d).toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 
 /** A secret shown as text with a copy button; dots while balances are hidden. */

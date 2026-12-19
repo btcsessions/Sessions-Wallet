@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { local } from "../clock";
 import { PASSKEY_BACKUPS } from "../features";
 import { api } from "../api";
 import { isBackupTestError, type BackupStatus, type BackupTest, type BackupTestMethod } from "../api/types";
@@ -12,7 +13,7 @@ function ago(ts: number): string {
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(ts * 1000).toLocaleDateString();
+  return local(new Date(ts * 1000)).toLocaleDateString();
 }
 
 /** Backup status, "back up now", and (Advanced) adding a passkey backup. */

@@ -339,12 +339,55 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
 }
 
 /** Nothing for us to do right now: people are still joining, or keys are still coming in. */
-function Waiting({ view }: { view: GroupView }) {
-  const open = useWallet((s) => s.open);
+function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView) => void }) {
+  const { open, close } = useWallet();
   const s = view.setup;
   const who = people(view);
   const keysIn = s ? s.slots.filter((x) => x.key).length : 0;
   const finishing = !!s && s.slots.every((x) => x.key);
+  const [busy, run] = useBusy();
+  const [setError, errorLine] = useError();
+  // An inheritance vault: this phone's key goes in by itself (and is sent
+  // again if it doesn't show). If it still isn't in after a while, offer
+  // the way out rather than a screen with nothing to tap.
+  const mySlot = s?.proposal.timer ? (view.mySlots.includes(2) ? 2 : view.mySlots.includes(0) ? 0 : null) : null;
+  const myKeyMissing = mySlot !== null && !!s && !s.slots[mySlot]?.key;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!myKeyMissing) return setSlow(false);
+    const t = setTimeout(() => setSlow(true), 20_000);
+    return () => clearTimeout(t);
+  }, [myKeyMissing]);
+  const sendKey = () =>
+    run(async () => {
+      setError(null);
+      try {
+        onChange(await (await api()).groupSendPhoneKey(view.vault.groupId));
+      } catch (e) {
+        setError(errorText(e));
+      }
+    });
+
+  // Every key is in: nothing left for anyone to do but wait a moment.
+  if (finishing) {
+    return (
+      <Sheet title={view.vault.name} left={<span />}>
+        <div className="gv">
+          <div className="gv-hero accent" aria-hidden>
+            <Icon name="clock" size={40} />
+          </div>
+          <h2 className="fr-heading gv-center">Your vault will be ready in a minute</h2>
+          <p className="gv-sub gv-center">All the keys are in. The wallet is finishing the set-up, and you don't need to wait here: the vault's card appears on your home screen when it's done.</p>
+          <div className="gv-fill" />
+          <div className="gv-foot">
+            <button className="btn primary block" onClick={close}>
+              OK
+            </button>
+          </div>
+        </div>
+      </Sheet>
+    );
+  }
   return (
     <Sheet title={view.vault.name} left={<span />} right={<Done />}>
       <div className="gv">
@@ -383,8 +426,15 @@ function Waiting({ view }: { view: GroupView }) {
           })}
         </div>
         {(s?.problems.length ?? 0) > 0 && <p className="gv-foot-note" style={{ marginTop: 14 }}>{s!.problems[s!.problems.length - 1]}</p>}
+        {myKeyMissing && slow && <p className="gv-foot-note" style={{ marginTop: 14 }}>This phone's key hasn't reached the group yet. The wallet keeps trying; you can also send it now.</p>}
+        {errorLine}
         <div className="gv-fill" />
         <div className="gv-foot">
+          {myKeyMissing && slow && (
+            <button className="btn primary block" disabled={busy} onClick={sendKey}>
+              <Icon name="key" size={20} /> {busy ? "Sending…" : "Add this phone's key"}
+            </button>
+          )}
           <button className="btn block" onClick={() => open({ name: "group-chat", groupId: view.vault.groupId })}>
             <Icon name="chat" size={20} /> Message the group
           </button>
@@ -427,7 +477,7 @@ function Ready({ view }: { view: GroupView }) {
         <div className="gv-hero" aria-hidden>
           <Icon name="check" size={40} />
         </div>
-        <h2 className="fr-heading gv-center">Vault ready</h2>
+        <h2 className="fr-heading gv-center">{view.vault.timer && needsIntro ? "One step left" : "Vault ready"}</h2>
         <p className="gv-sub gv-center" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 10 }}>
           <span className="gv-stack">
             {who.map((p) => (
@@ -469,8 +519,9 @@ function Ready({ view }: { view: GroupView }) {
         <div className="gv-foot">
           {needsIntro ? (
             <>
+              {view.vault.timer && <p className="gv-foot-note">Your {device} must be shown this vault before it can sign for it. It takes a minute and is done once.</p>}
               <button className="btn primary block" onClick={() => open({ name: "group-hw", account, device: device! })}>
-                Introduce the vault to my {device}
+                {view.vault.timer ? `Show the vault to my ${device}` : `Introduce the vault to my ${device}`}
               </button>
               <button className="btn block" onClick={() => open({ name: "account", id: account })}>
                 Open vault
@@ -559,7 +610,7 @@ export function GroupSheet({ groupId }: { groupId?: string }) {
   if (s || !view.vault.creator) {
     return (
       <>
-        <Waiting view={view} />
+        <Waiting view={view} onChange={changed} />
       </>
     );
   }

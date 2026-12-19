@@ -451,6 +451,7 @@ pub fn run() {
             group_join::group_join_send,
             group::group_diagnostics,
             group::group_leave,
+            group::group_send_phone_key,
             group::group_summary,
             inherit::inherit_view,
             inherit::inherit_roles,
@@ -459,6 +460,7 @@ pub fn run() {
             inherit::inherit_claim_send,
             inherit::inherit_report_check,
             inherit::inherit_set_heads_up,
+            inherit::inherit_seen,
             group_spend::group_spends,
             group_spend::group_spend_propose,
             group_spend::group_spend_sign,
@@ -478,6 +480,7 @@ pub fn run() {
             nwc::nwc_uri,
             commands::diagnostic_log,
             commands::alerts_status,
+            commands::device_utc_offset,
             commands::alerts_request_notifications,
             commands::alerts_request_unrestricted,
         ])

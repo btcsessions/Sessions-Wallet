@@ -856,6 +856,20 @@ export interface InheritRole {
   role: InheritRoleName;
   unlockedSat: number;
   ownerName: string;
+  heirName: string;
+  totalSat: number;
+  /** The timer's length, what is left on the first coin, and its unlock block. */
+  blocks: number;
+  blocksLeft: number | null;
+  earliestUnlock: number | null;
+  /** Owner: 0 plenty of time, 1 inside the first reminder, 2 inside the last (or unlocked). */
+  level: 0 | 1 | 2;
+  /** Owner: the hardware wallet that hasn't been shown this vault yet. */
+  needsDevice: string | null;
+  /** A reminder that has come due and hasn't been shown: the app shows it, then calls `inheritSeen`. */
+  notice: { key: string; title: string; body: string } | null;
+  /** Heir: the owner has left the vault's group. */
+  ownerLeft: boolean;
 }
 
 export interface ClaimQuote {

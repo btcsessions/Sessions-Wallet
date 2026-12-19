@@ -391,6 +391,12 @@ export interface WalletApi {
   /** Heir: the backup test just passed, so tell the owner. */
   inheritReportCheck(account: string): Promise<InheritView>;
   inheritSetHeadsUp(account: string, on: boolean): Promise<void>;
+  /** A vault reminder or question has been shown here. True the first time. */
+  inheritSeen(key: string): Promise<boolean>;
+  /** An inheritance vault being set up: send this phone's key now (the way out when it hasn't gone). */
+  groupSendPhoneKey(groupId: string): Promise<GroupView>;
+  /** The device's own UTC offset in minutes, where the system can be asked (Android). */
+  deviceUtcOffset(): Promise<number | null>;
   groupView(groupId: string): Promise<GroupView>;
   /** Creator: a fresh join code. */
   groupCode(groupId: string): Promise<GroupView>;

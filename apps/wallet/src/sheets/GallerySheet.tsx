@@ -1,4 +1,5 @@
 import { Icon } from "../components/Icon";
+import { Fragment } from "react";
 import { Sheet } from "../components/ui";
 import { CATALOG, SECTIONS, moduleType } from "../modules/catalog";
 import { useWallet } from "../state/store";
@@ -129,7 +130,8 @@ export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
         const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced) && !(d.type === "ecash" && ecashOff));
         if (!items.length) return null;
         return (
-          <section className="gallery-section" key={section.id}>
+          <Fragment key={section.id}>
+          <section className="gallery-section">
             <h3>{section.title}</h3>
             <p className="lede">{section.lede}</p>
             {items.map((d) => {
@@ -168,6 +170,25 @@ export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
               );
             })}
           </section>
+          {section.id === "accounts" && !inPrivate && (
+            <section className="gallery-section">
+              <h3>Inheritance</h3>
+              <p className="lede">Someone named you as their heir? Their invite brings you in.</p>
+              <div className="gallery-item">
+                <span className="gallery-icon" style={{ background: "var(--rail-vault)" }}>
+                  <Icon name="gift" size={24} />
+                </span>
+                <div>
+                  <h4>Join an inheritance</h4>
+                  <p>Scan the invite on the owner's phone. This phone adds its key and nothing else is needed.</p>
+                </div>
+                <button className="btn small primary" aria-label="Join an inheritance" onClick={() => open({ name: "group-join", heir: true })}>
+                  Join
+                </button>
+              </div>
+            </section>
+          )}
+          </Fragment>
         );
       })}
 
