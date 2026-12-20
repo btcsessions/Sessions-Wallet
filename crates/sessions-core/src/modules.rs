@@ -31,7 +31,9 @@ pub struct Layout {
 }
 
 impl Default for Layout {
-    /// The "dead simple" starting point: balance, pay/receive, activity.
+    /// The "dead simple" starting point: balance, the Spending (Lightning)
+    /// wallet, pay/receive, activity. For new wallets only: an existing
+    /// wallet's layout is whatever it has saved.
     fn default() -> Self {
         let m = |id: &str, size: &str| InstalledModule {
             id: id.into(),
@@ -44,6 +46,7 @@ impl Default for Layout {
             spend_style: crate::SpendStyle::Efficient,
             modules: vec![
                 m("balance", "large"),
+                m("spending", "medium"),
                 m("pay-receive", "medium"),
                 m("activity", "large"),
             ],

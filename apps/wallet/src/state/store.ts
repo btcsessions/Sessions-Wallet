@@ -17,6 +17,10 @@ export type SheetName =
   /** `thenSecure`: adding a hardware wallet from an inheritance vault's "Secure funds", which then carries on to the move. */
   | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string }
   /** Inheritance vaults: set one up, reset its timer, the heir's key check and "Secure funds". */
+  /** Basic mode's hardware suggestion: the short explanation. */
+  | { name: "why-hardware" }
+  /** Right after adding a hardware wallet: offer to move the extra from Spending to it. */
+  | { name: "sweep-offer"; to: string }
   | { name: "inherit-setup" }
   | { name: "inherit-reset"; account: string }
   | { name: "inherit-check"; account: string }

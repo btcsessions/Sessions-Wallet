@@ -1,3 +1,4 @@
+import { sweepOfferFor } from "../components/Sweep";
 import { useRef, useState } from "react";
 import { api } from "../api";
 import type { DescriptorPreview, FoundAccount } from "../api/types";
@@ -31,7 +32,13 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
   const { addModule, refresh, notify, close: closeSheet, open } = useWallet();
   // Added from an inheritance vault's "Secure funds": carry on to the move.
   const added = useRef<string | null>(null);
-  const close = () => (thenSecure && added.current ? open({ name: "inherit-secure", account: thenSecure, to: added.current }) : thenSecure ? open({ name: "inherit-secure", account: thenSecure }) : closeSheet());
+  const close = () => {
+    if (thenSecure) return open(added.current ? { name: "inherit-secure", account: thenSecure, to: added.current } : { name: "inherit-secure", account: thenSecure });
+    // A hardware wallet was just added: offer to move the extra from Spending to it.
+    const { accounts, synced, privateOpen } = useWallet.getState();
+    if (added.current && !privateOpen && accounts.some((a) => a.id === added.current) && sweepOfferFor(accounts, synced.sweep)) return open({ name: "sweep-offer", to: added.current });
+    closeSheet();
+  };
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
   const [device, setDevice] = useState<DeviceDef | null>(null);
   const [preview, setPreview] = useState<DescriptorPreview | null>(null);

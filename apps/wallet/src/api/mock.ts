@@ -421,6 +421,14 @@ function seedDemo() {
     if (!layout.modules.some((m) => m.id === "liquid:liquid")) layout = { ...layout, advanced: true, modules: [...layout.modules, { id: "liquid:liquid", size: "small" }] };
   }
   if (liquidPreview() === "swaps") mockLiquid.swaps = ["spending"];
+  // Preview (?hwsuggest=1): a Basic wallet as a new one starts, with over a
+  // million sats in Spending and no hardware wallet. ?hwsuggest=new: the same, nearly empty.
+  const hw = typeof location !== "undefined" ? /[?&]hwsuggest=(1|new)/.exec(location.search) : null;
+  if (hw) {
+    accounts = accounts.filter((x) => x.id === "spending");
+    accounts[0].balance.confirmed = hw[1] === "new" ? 21_000 : 1_240_000;
+    layout = { ...layout, advanced: false, modules: [{ id: "balance", size: "large" }, { id: "spending", size: "medium" }, { id: "pay-receive", size: "medium" }, { id: "activity", size: "large" }] };
+  }
   // Preview (?inherit=…): an inheritance vault, as its owner or its heir.
   if (inheritPreview()) seedInherit(inheritPreview()!);
   const t = now();

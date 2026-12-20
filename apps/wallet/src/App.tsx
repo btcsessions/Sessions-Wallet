@@ -7,6 +7,9 @@ import { refreshChainStatus } from "./components/NodeConnection";
 import { refreshSpendingHealth, resetSpendingHealth } from "./components/SpendingHealth";
 import { refreshEcashContact } from "./components/EcashContact";
 import { ConfirmHost } from "./components/Confirm";
+import { TransferPopups } from "./components/TransferPopups";
+import { HardwareSuggestPopup, WhyHardwareSheet } from "./components/HardwareSuggest";
+import { SweepSetupSheet } from "./components/Sweep";
 import { PinHost } from "./components/PinPrompt";
 import { api } from "./api";
 import { DesktopShell, useDesktopLayout } from "./Desktop";
@@ -75,6 +78,10 @@ function ActiveSheet() {
       return sheet.kind === "hardware" ? <AddHardwareSheet thenSecure={sheet.thenSecure} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
     case "swap":
       return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
+    case "why-hardware":
+      return <WhyHardwareSheet />;
+    case "sweep-offer":
+      return <SweepSetupSheet key={sheet.to} to={sheet.to} />;
     case "about-liquid":
       return <AboutLiquidSheet back={sheet.back} />;
     case "vault":
@@ -372,9 +379,11 @@ export function App() {
           )}
           {!(posOpen && !privateOpen) && <ActiveSheet />}
           {!posOpen && !privateOpen && <InheritPrompts />}
+          {!posOpen && !privateOpen && <HardwareSuggestPopup />}
         </Fragment>
       )}
       <Toast />
+      <TransferPopups />
       <ConfirmHost />
       <PinHost />
     </>

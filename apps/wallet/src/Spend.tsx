@@ -1,7 +1,9 @@
 import { groupNeedsMe, useGroups } from "./state/groups";
 import { useInheritAttention } from "./sheets/InheritPrompts";
-import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { createPortal } from "react-dom";
+import { noShift, tileCollisions, useLiveSort } from "./liveSort";
+import { SortableContext, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useEffect } from "react";
 import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
@@ -263,11 +265,10 @@ export function Spend() {
       .catch((e) => notify("error", String(e)));
   }, [refresh, notify]);
 
-  const ids = layout.map((m) => m.id);
-  const onDragEnd = (e: DragEndEvent) => {
-    if (!e.over || e.active.id === e.over.id) return;
-    reorder(arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
-  };
+  // The same live reordering as the home screen: saved only on the drop.
+  const sort = useLiveSort(layout.map((m) => m.id), (order) => reorder(order));
+  const ids = sort.order;
+  const tiles = ids.flatMap((id) => layout.find((m) => m.id === id) ?? []);
 
   return (
     <main className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
@@ -291,10 +292,10 @@ export function Spend() {
 
       {!editing && view?.orders.map((o) => <OrderNotice key={o.invoiceId} order={o} />)}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => navigator.vibrate?.(8)} onDragEnd={onDragEnd}>
-        <SortableContext items={ids} strategy={rectSortingStrategy}>
+      <DndContext sensors={sensors} collisionDetection={tileCollisions} {...sort.handlers}>
+        <SortableContext items={ids} strategy={noShift}>
           <div className="grid">
-            {layout.map((m) => (
+            {tiles.map((m) => (
               <Tile key={m.id} module={m} editing={editing} def={tileDef(m.id)} onRemove={removeModule} onResize={(id) => resizeModule(id)} />
             ))}
             {editing && (
@@ -305,6 +306,13 @@ export function Spend() {
             )}
           </div>
         </SortableContext>
+        {/* Drawn at the top of the document: the tab pages slide with a transform, which would pin it to the page, not the screen. */}
+        {createPortal(<div className="editing drag-copy"><DragOverlay dropAnimation={null}>
+          {(() => {
+            const m = sort.active ? layout.find((x) => x.id === sort.active) : undefined;
+            return m ? <Tile overlay module={m} editing def={tileDef(m.id)} onRemove={removeModule} onResize={(id) => resizeModule(id)} /> : null;
+          })()}
+        </DragOverlay></div>, document.body)}
       </DndContext>
       {!editing && layout.length === 0 && (
         <p className="subtitle" style={{ margin: "22px 0 0", textAlign: "center" }}>

@@ -271,7 +271,7 @@ mod tests {
         layout.modules.insert(1, tile("liquid"));
         let mut s = LiquidSettings::default();
         assert!(s.take_over_old_tile(&mut layout, &["spending".into()]));
-        assert_eq!(ids(&layout), ["balance", "pay-receive", "activity"]);
+        assert_eq!(ids(&layout), ["balance", "spending", "pay-receive", "activity"]);
         assert_eq!(s.swaps, vec![AccountId::from("spending")]);
         // Again: nothing to do, and nothing changes.
         let before = (layout.clone(), s.clone());

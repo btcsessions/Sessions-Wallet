@@ -1,10 +1,12 @@
 import { GroupSetupTiles } from "./modules/GroupSetupTiles";
-import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { DndContext, DragOverlay, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors } from "@dnd-kit/core";
+import { createPortal } from "react-dom";
+import { noShift, tileCollisions, useLiveSort } from "./liveSort";
 import { ChainWarning } from "./components/NodeConnection";
 import { SpendingWarning } from "./components/SpendingHealth";
 import { EcashWarning } from "./components/EcashContact";
 import { useHiddenModule } from "./state/ecash";
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
+import { SortableContext, sortableKeyboardCoordinates, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useRef, useState } from "react";
 import type { InstalledModule } from "./api/types";
@@ -16,6 +18,7 @@ import { useWallet } from "./state/store";
 import { pinPrompt } from "./components/PinPrompt";
 import { errorText } from "./format";
 import { SweepOffers } from "./components/Sweep";
+import { HardwareSuggestRow } from "./components/HardwareSuggest";
 import { CheckinReminder } from "./components/Checkins";
 
 /** Set by setup when Basic was chosen; cleared the first time the tip is dismissed. This device only. */
@@ -30,9 +33,12 @@ export function Tile({
   def: given,
   onRemove,
   onResize,
+  overlay = false,
 }: {
   module: InstalledModule;
   editing: boolean;
+  /** The copy that follows the finger while this tile is dragged (in a `DragOverlay`): not a place in the grid. */
+  overlay?: boolean;
   def?: TileDef;
   onRemove?: (id: string) => void;
   onResize?: (id: string, sizes: InstalledModule["size"][]) => void;
@@ -42,7 +48,7 @@ export function Tile({
   const removeModule = onRemove ?? wallet.removeModule;
   const resizeModule = onResize ?? wallet.resizeModule;
   const def: TileDef | undefined = given ?? moduleDef(module.id);
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: module.id, disabled: !editing });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: overlay ? `${module.id}::dragging` : module.id, disabled: overlay || !editing });
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
 
   // Cancel a pending long-press as soon as the page scrolls.
@@ -91,9 +97,11 @@ export function Tile({
   return (
     <div
       ref={setNodeRef}
-      className={`tile ${isDragging ? "dragging" : ""}`}
+      className={`tile ${overlay ? "dragging" : isDragging ? "landing" : ""}`}
       data-size={module.size}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      // Moved, never scaled: a tile keeps its own size while it makes room. The dragged tile's own place
+      // stays put as an outline (the copy in the overlay is what follows the finger).
+      style={overlay ? undefined : { transform: isDragging ? undefined : CSS.Translate.toString(transform), transition }}
       onPointerDown={startPress}
       onPointerUp={cancelPress}
       onPointerLeave={cancelPress}
@@ -235,15 +243,15 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
     };
   }, [editing, cards]);
 
-  if (!layout) return null;
   // Every card, hidden ones included: reordering must not drop them.
-  const ids = layout.modules.map((m) => m.id);
-  const shown = inPrivate ? layout.modules : layout.modules.filter((m) => !hiddenModule(m.id));
-
-  const onDragEnd = (e: DragEndEvent) => {
-    if (!e.over || e.active.id === e.over.id) return;
-    void reorder(arrayMove(ids, ids.indexOf(String(e.active.id)), ids.indexOf(String(e.over.id))));
-  };
+  const ids = (layout?.modules ?? []).map((m) => m.id);
+  // While a tile is dragged the others take the places they would have if
+  // it were dropped there; the layout is saved only on the drop.
+  const sort = useLiveSort(ids, (order) => void reorder(order));
+  if (!layout) return null;
+  const byId = new Map(layout.modules.map((m) => [m.id, m]));
+  const ordered = sort.order.flatMap((id) => byId.get(id) ?? []);
+  const shown = inPrivate ? ordered : ordered.filter((m) => !hiddenModule(m.id));
 
   return (
     <main ref={root} className={`app ${editing ? "editing" : ""} ${sheetOpen ? "sheet-open" : ""}`}>
@@ -345,11 +353,12 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
       <ChainWarning />
       {!editing && !inPrivate && <SpendingWarning />}
       {!editing && !inPrivate && <EcashWarning />}
-      {!editing && !inPrivate && layout.advanced && <SweepOffers />}
+      {!editing && !inPrivate && <HardwareSuggestRow />}
+      {!editing && !inPrivate && <SweepOffers />}
       {!editing && !inPrivate && <CheckinReminder />}
 
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => navigator.vibrate?.(8)} onDragEnd={onDragEnd}>
-        <SortableContext items={shown.map((m) => m.id)} strategy={rectSortingStrategy}>
+      <DndContext sensors={sensors} collisionDetection={tileCollisions} {...sort.handlers}>
+        <SortableContext items={shown.map((m) => m.id)} strategy={noShift}>
           <div className="grid">
             {shown.map((m) => (
               <Tile key={m.id} module={m} editing={editing} />
@@ -363,6 +372,8 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
             )}
           </div>
         </SortableContext>
+        {/* Drawn at the top of the document: the tab pages slide with a transform, which would pin it to the page, not the screen. */}
+        {createPortal(<div className="editing drag-copy"><DragOverlay dropAnimation={null}>{sort.active && byId.get(sort.active) ? <Tile overlay module={byId.get(sort.active)!} editing /> : null}</DragOverlay></div>, document.body)}
       </DndContext>
 
       {!editing && !inPrivate && shown.length <= 3 && (

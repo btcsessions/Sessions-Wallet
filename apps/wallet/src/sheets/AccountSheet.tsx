@@ -193,6 +193,8 @@ function AccountView({ a }: { a: AccountInfo }) {
     });
 
   const grp = useGroupOf(id);
+  // Basic mode too, once it has been turned on from the add-hardware offer: it has to be reachable to change or switch off.
+  const hasSweep = useWallet((s) => s.synced.sweep.some((r) => r.from === id));
   const isInherit = useWallet((s) => s.inherit.some((v) => v.account === id));
   const pill = (() => {
     const no = switchable ? <span className="soft">Account {accountNo}</span> : null;
@@ -282,7 +284,7 @@ function AccountView({ a }: { a: AccountInfo }) {
   const menu = (
     <>
       <OptionGroup>
-        {spark && advanced && <SweepOption account={a} />}
+        {spark && (advanced || hasSweep) && <SweepOption account={a} />}
         {spark && advanced && <OptionRow icon="plug" tone="violet" label="Connected apps" sub="Nostr Wallet Connect" onClick={() => go({ name: "nwc" })} />}
         {a.custody.type === "multisig" && (
           <>

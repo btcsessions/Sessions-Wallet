@@ -8,6 +8,7 @@ import { accountColor, accountKind, errorText, formatSats, held } from "../forma
 import { activeAccounts } from "../modules/AccountModule";
 import { swapHub, useLiquid } from "../state/liquid";
 import { useWallet } from "../state/store";
+import { useTransfers } from "../state/transfers";
 
 /** Kept back when swapping everything out of a Liquid account, for the Liquid network's own fee. */
 const LIQUID_FEE_RESERVE = 100;
@@ -259,12 +260,47 @@ export function SwapSheet({ from: initialFrom, to: initialTo }: { from?: string;
     return deliver;
   };
 
+  /** How long a transfer gets to fail outright before it is called "on its way". */
+  const IN_FLIGHT_MS = 2500;
+
+  /**
+   * The same swap, but the screen moves on as soon as the payment is in flight: a Lightning payment to a
+   * swap only settles once the other side is claimed, which used to hold "Transferring…" for up to 20
+   * seconds. A failure in the first moments still shows here; a later one turns the pop-up into the reason.
+   */
+  const swapInFlight = async (into: string, intoName: string): Promise<void> => {
+    const w = await api();
+    const e = await w.liquidSwapEstimate(from, into, amount);
+    if (!e?.deliverSat || !amount) throw "That amount can't be swapped";
+    let deliver = e.deliverSat;
+    let prepared = await w.prepare(await w.planMove(from, into, deliver), "normal");
+    if (prepared.quote.amountSat > amount) {
+      deliver -= prepared.quote.amountSat - amount;
+      prepared = await w.prepare(await w.planMove(from, into, deliver), "normal");
+      if (prepared.quote.amountSat > amount) throw "The swap's price changed. Try again";
+    }
+    const target = everyAccount.find((x) => x.id === into);
+    const baseline = target ? held(target) : 0;
+    let id: string | null = null;
+    let early: unknown = null;
+    const sent = w.confirm(prepared, "normal").then(
+      () => void refresh().then(() => useTransfers.getState().check()),
+      (err) => {
+        if (id) useTransfers.getState().fail(id, errorText(err));
+        else early = err ?? "The transfer failed";
+      },
+    );
+    await Promise.race([sent, new Promise((r) => setTimeout(r, IN_FLIGHT_MS))]);
+    if (early) throw early;
+    id = useTransfers.getState().begin({ to: into, toName: intoName, baseline, amountSat: deliver });
+  };
+
   const confirmDirect = () =>
     run(async () => {
       setError(null);
       try {
-        const arrives = await swapInto(to);
-        notify("ok", `On its way. ${formatSats(arrives)} sats arrive in ${b.name} in about a minute.`);
+        // The pop-up (a clock, then a check when it lands) takes over from here; its OK returns to home.
+        await swapInFlight(to, b.name);
         close();
       } catch (err) {
         setError(errorText(err));
