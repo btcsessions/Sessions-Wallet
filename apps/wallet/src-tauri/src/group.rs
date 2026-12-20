@@ -182,14 +182,24 @@ pub(crate) fn net(e: String) -> Error {
 /// The last thing that went wrong with group vaults (when, doing what, why),
 /// for "Copy details for support". Kept in memory only.
 static LAST_FAILURE: std::sync::Mutex<Option<(u64, String, String)>> = std::sync::Mutex::new(None);
+/// The first one since the app was opened: later failures are often only
+/// its consequences (0.1.101).
+static FIRST_FAILURE: std::sync::Mutex<Option<(u64, String, String)>> = std::sync::Mutex::new(None);
+/// How group messaging said it was signed in when it last started: whether
+/// the account's worker is running, whether it is marked signed out, and
+/// anything it said about signing back in.
+static SIGN_IN: std::sync::Mutex<Option<SignIn>> = std::sync::Mutex::new(None);
+/// Worker running, marked signed out, and any note about signing back in.
+type SignIn = (Option<bool>, Option<bool>, Option<String>);
 
 /// Remember a failure for the support details, and hand the result back.
 pub(crate) fn noted<T>(doing: &str, r: Result<T>) -> Result<T> {
     if let Err(e) = &r {
         // A locked wallet isn't a fault.
         if !matches!(e, Error::Locked) {
-            *LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some((group_join::now(), doing.to_string(), reason(&e.to_string())));
+            let what = (group_join::now(), doing.to_string(), reason(&e.to_string()));
+            FIRST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| what.clone());
+            *LAST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()) = Some(what);
         }
     }
     r
@@ -303,6 +313,9 @@ pub(crate) async fn ready(app: &AppHandle, state: &AppState) -> Result<String> {
     if status.account != pubkey {
         return Err(Error::Invalid("Group messaging is signed in as another key".into()));
     }
+    if status.worker.is_some() || status.note.is_some() {
+        *SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()) = Some((status.worker, status.signed_out, status.note.as_deref().map(reason)));
+    }
     Ok(pubkey)
 }
 
@@ -329,7 +342,34 @@ pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
         )),
         None => out.push_str("Last failure: none since the app was opened\n"),
     }
+    let now = group_join::now();
+    let first = FIRST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    out.push_str(&support_extra(first.as_ref(), SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), now));
     Ok(out)
+}
+
+/// The lines added to the support details in 0.1.101: the first failure of
+/// this run, and how messaging said it was signed in.
+fn support_extra(first: Option<&(u64, String, String)>, sign_in: Option<&SignIn>, now: u64) -> String {
+    let mut out = String::new();
+    if let Some((at, doing, why)) = first {
+        out.push_str(&format!("First failure: {doing}, {} s ago: {why}\n", now.saturating_sub(*at)));
+    }
+    let say = |b: Option<bool>| match b {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "not said",
+    };
+    match sign_in {
+        Some((worker, signed_out, note)) => {
+            out.push_str(&format!("Messaging account: receiving {}, signed out {}\n", say(*worker), say(*signed_out)));
+            if let Some(note) = note {
+                out.push_str(&format!("Sign-in note: {note}\n"));
+            }
+        }
+        None => out.push_str("Messaging account: not started, or not reported on this device\n"),
+    }
+    out
 }
 
 pub(crate) async fn send(app: &AppHandle, group: &str, m: &WalletMsg) -> Result<()> {
@@ -1573,6 +1613,15 @@ mod tests {
         assert_eq!(said, "signing in: bad key [hidden] for [hidden], relay wss://nos.lol");
         // Ordinary words and short hex stay.
         assert_eq!(scrub("error 0xdeadbeef in nsecurity"), "error 0xdeadbeef in nsecurity");
+    }
+
+    #[test]
+    fn support_details_say_how_messaging_signed_in() {
+        let first = (100, "asking to join".to_string(), "signing in: timed out".to_string());
+        let said = support_extra(Some(&first), Some(&(Some(false), Some(false), Some("not signed out".into()))), 160);
+        assert_eq!(said, "First failure: asking to join, 60 s ago: signing in: timed out\nMessaging account: receiving no, signed out no\nSign-in note: not signed out\n");
+        assert_eq!(support_extra(None, Some(&(Some(true), None, None)), 0), "Messaging account: receiving yes, signed out not said\n");
+        assert_eq!(support_extra(None, None, 0), "Messaging account: not started, or not reported on this device\n");
     }
 
     #[test]

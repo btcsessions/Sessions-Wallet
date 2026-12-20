@@ -439,6 +439,7 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
             <Icon name="chat" size={20} /> Message the group
           </button>
         </div>
+        <CopySupport />
         <DeleteGroup groupId={view.vault.groupId} name={view.vault.name} creator={view.vault.creator} />
       </div>
     </Sheet>
@@ -539,6 +540,26 @@ function Ready({ view }: { view: GroupView }) {
 }
 
 /** Abandon a vault that isn't set up: everyone is taken out and it's gone from here. */
+/** What this phone knows about group messaging, for a support request: no keys, codes or names. */
+function CopySupport() {
+  const notify = useWallet((s) => s.notify);
+  const [busy, run] = useBusy();
+  const copy = () =>
+    run(async () => {
+      try {
+        await navigator.clipboard.writeText(await (await api()).groupDiagnostics());
+        notify("ok", "Copied. It has no keys, codes or names in it.");
+      } catch (e) {
+        notify("error", errorText(e));
+      }
+    });
+  return (
+    <button className="text-button" style={{ alignSelf: "center", minHeight: 40 }} disabled={busy} onClick={copy}>
+      Copy details for support
+    </button>
+  );
+}
+
 function DeleteGroup({ groupId, name, creator }: { groupId: string; name: string; creator: boolean }) {
   const { open, notify } = useWallet();
   const [busy, run] = useBusy();

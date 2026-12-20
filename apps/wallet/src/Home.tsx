@@ -363,7 +363,7 @@ export function Home({ title = "Sessions Wallet" }: { title?: string }) {
             {shown.map((m) => (
               <Tile key={m.id} module={m} editing={editing} />
             ))}
-            {!editing && !inPrivate && <GroupSetupTiles />}
+            {!inPrivate && <GroupSetupTiles editing={editing} />}
             {editing && (
               <button className="add-tile" onClick={() => open({ name: "gallery" })}>
                 <Icon name="plus" size={22} />

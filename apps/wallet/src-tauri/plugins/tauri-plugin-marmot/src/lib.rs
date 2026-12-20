@@ -61,6 +61,16 @@ pub struct Status {
     /// The account (wallet public key, hex) the runtime is signed in as.
     pub account: String,
     pub running: bool,
+    /// The account's own worker is running (it is what receives). Not said
+    /// by every platform.
+    #[serde(default)]
+    pub worker: Option<bool>,
+    /// The messaging library has the account marked as signed out.
+    #[serde(default)]
+    pub signed_out: Option<bool>,
+    /// Why signing back in didn't go cleanly, when it didn't.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

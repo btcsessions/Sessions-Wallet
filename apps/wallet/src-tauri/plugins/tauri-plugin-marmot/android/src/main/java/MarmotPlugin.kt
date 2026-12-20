@@ -195,17 +195,47 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
                     deployment = marmotDeploymentNeutral(),
                 )
                 val m = step("opening") { Marmot.newWithConfiguration(args.root, relays, options) }
-                step("connecting") { m.start() }
-                val known = step("reading accounts") { m.listAccounts() }.any { it.accountIdHex == args.pubkeyHex }
-                if (!known) {
-                    step("signing in") { m.login(nsec(args.secretHex), relays, relays, relays) }
-                } else {
-                    try { m.signInAccount(args.pubkeyHex) } catch (e: Throwable) { Log.i(TAG, "sign in: ${e.message}") }
+                // Why sign-in went the way it did, for the support details.
+                var note: String? = null
+                try {
+                    step("connecting") { m.start() }
+                    val mine = step("reading accounts") { m.listAccounts() }.firstOrNull { it.accountIdHex == args.pubkeyHex }
+                    // `login` makes the identity, and also carries on a sign-in
+                    // that was cut short earlier (an identity left half set up
+                    // sends but never receives). So it is tried whenever the
+                    // identity is new or isn't running. For one that is already
+                    // complete it answers "already exists", and then the
+                    // identity only needs signing back in.
+                    if (mine == null || !mine.running) {
+                        try {
+                            step("signing in") { m.login(nsec(args.secretHex), relays, relays, relays) }
+                        } catch (e: IllegalStateException) {
+                            if (e.cause !is MarmotKitException.DuplicateIdentity) throw e
+                            try {
+                                m.signInAccount(args.pubkeyHex)
+                            } catch (again: Throwable) {
+                                note = message(again)
+                                Log.i(TAG, "sign in: $note")
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    // Never leave a half-started runtime behind: the next try
+                    // would open a second one over the same folder.
+                    try { m.shutdownAndClose() } catch (c: Throwable) { Log.w(TAG, "close", c) }
+                    throw e
                 }
+                val after = try { m.listAccounts().firstOrNull { it.accountIdHex == args.pubkeyHex } } catch (e: Throwable) { null }
                 marmot = m
                 account = args.pubkeyHex
                 root = args.root
-                JSObject().put("account", args.pubkeyHex).put("running", true)
+                val out = JSObject().put("account", args.pubkeyHex).put("running", true)
+                if (after != null) {
+                    out.put("worker", after.running)
+                    out.put("signedOut", after.signedOut)
+                }
+                note?.let { out.put("note", it) }
+                out
             }
         }
     }
