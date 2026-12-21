@@ -1045,7 +1045,7 @@ pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -
             let slots = match (v.vault.timer, people.as_slice()) {
                 (Some(_), [me, heir]) => vec![
                     NewSlot { holder: me.pubkey.clone(), label: format!("{}'s phone", me.name).chars().take(32).collect() },
-                    NewSlot { holder: me.pubkey.clone(), label: format!("{}'s Ledger", me.name).chars().take(32).collect() },
+                    NewSlot { holder: me.pubkey.clone(), label: format!("{}'s hardware wallet", me.name).chars().take(32).collect() },
                     NewSlot { holder: heir.pubkey.clone(), label: heir.name.clone() },
                 ],
                 _ => people
@@ -1173,7 +1173,7 @@ pub async fn group_submit_key(
     // An inheritance vault: the phones' own keys go in by themselves. The
     // only key added by hand is the owner's hardware wallet's, in its slot.
     if setup.proposal.timer.is_some() && (slot != 1 || source.as_deref() != Some("device")) {
-        return Err(Error::Invalid("Add your Ledger as the second key. This phone's key is added by itself".into()));
+        return Err(Error::Invalid("Add your hardware wallet as the second key. This phone's key is added by itself".into()));
     }
     let network = {
         let guard = state.inner.lock().await;

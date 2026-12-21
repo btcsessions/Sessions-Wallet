@@ -18,7 +18,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bitbox_api::btc::{make_script_config_multisig, make_script_config_simple, PsbtError};
+use bitbox_api::btc::{make_script_config_multisig, make_script_config_policy, make_script_config_simple, KeyOriginInfo, PsbtError};
 use bitbox_api::error::{BitBoxError, Error as DeviceError};
 use bitbox_api::pb::{self, btc_script_config::multisig::ScriptType as MultisigType};
 use bitbox_api::pb::{btc_script_config::SimpleType, BtcScriptConfigWithKeypath};
@@ -583,9 +583,13 @@ fn xpub_type(network: Network) -> pb::btc_xpubs_request::XPubType {
 }
 
 /// The BitBox02's script type for a vault, if it can sign for it at all.
+/// An inheritance vault (a wallet policy, since 0.1.102) is native SegWit.
 fn multisig_type(config: &MultisigConfig) -> Result<MultisigType> {
     let Policy::Multi { sorted, .. } = config.policy else {
-        return Err(Error::Invalid("The BitBox02 can't sign for an inheritance vault in this app yet. Use the Ledger it was set up with".into()));
+        return match config.script {
+            ScriptType::P2wsh => Ok(MultisigType::P2wsh),
+            _ => Err(Error::Invalid("The BitBox02 only signs for native SegWit inheritance vaults".into())),
+        };
     };
     if !sorted {
         return Err(Error::Invalid(
@@ -639,6 +643,31 @@ fn multisig_script_config(
                 MultisigType::P2wshP2sh => "m/48'/coin'/account'/1'",
             }
         )));
+    }
+    // An inheritance vault goes to the BitBox02 as a wallet policy (firmware
+    // 9.15.0+): the same text the Ledger and Jade register, with every key's
+    // origin so the device finds its own among them.
+    if let Policy::Decaying { blocks } = config.policy {
+        if config.cosigners.len() != 3 {
+            return Err(Error::Invalid("This vault has a key the BitBox02 can't read".into()));
+        }
+        let keys = config
+            .cosigners
+            .iter()
+            .map(|c| {
+                let bad = |e: String| Error::Crypto(e);
+                let at = DerivationPath::from_str(&c.path).map_err(|e| bad(e.to_string()))?;
+                Ok(KeyOriginInfo {
+                    root_fingerprint: Some(Fingerprint::from_str(&c.fingerprint).map_err(|e| bad(e.to_string()))?),
+                    keypath: Some(keypath(&at.into_iter().map(|n| u32::from(*n)).collect::<Vec<_>>())),
+                    xpub: Xpub::from_str(&c.xpub).map_err(|e| bad(e.to_string()))?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return Ok((
+            make_script_config_policy(&rail_onchain::multisig::decaying_wallet_policy(blocks), &keys),
+            path,
+        ));
     }
     let xpubs = config
         .cosigners
@@ -698,6 +727,10 @@ async fn vault_on_device(
     Err(helpers::not_a_vault_key(&BITBOX02).into())
 }
 
+fn is_policy(config: &pb::BtcScriptConfig) -> bool {
+    matches!(config.config, Some(pb::btc_script_config::Config::Policy(_)))
+}
+
 /// Register the vault on the BitBox02 unless it already is (the person
 /// confirms on the device). Returns whether it registered it now.
 async fn ensure_registered(
@@ -708,7 +741,9 @@ async fn ensure_registered(
     name: &str,
 ) -> std::result::Result<bool, Fail> {
     let account = keypath(&vault.account);
-    if d.btc_is_script_config_registered(coin(network), &vault.script_config, Some(&account))
+    // A wallet policy carries its own key origins: no account keypath goes with it.
+    let account = (!is_policy(&vault.script_config)).then_some(&account);
+    if d.btc_is_script_config_registered(coin(network), &vault.script_config, account)
         .await?
     {
         return Ok(false);
@@ -717,7 +752,7 @@ async fn ensure_registered(
     d.btc_register_script_config(
         coin(network),
         &vault.script_config,
-        Some(&account),
+        account,
         pb::btc_register_script_config_request::XPubType::AutoXpubTpub,
         Some(name),
     )
@@ -1176,6 +1211,29 @@ mod tests {
             sorted,
         };
         config
+    }
+
+    #[test]
+    fn an_inheritance_vault_goes_as_a_wallet_policy() {
+        let mut config = test_vault(ScriptType::P2wsh, true);
+        config.policy = Policy::Decaying { blocks: 144 };
+        let ours = 1;
+        let (script_config, account) = multisig_script_config(&config, Network::Bitcoin, ours).unwrap();
+        let Some(pb::btc_script_config::Config::Policy(p)) = &script_config.config else {
+            panic!("not a policy");
+        };
+        assert_eq!(p.policy, "wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older(144))))");
+        assert_eq!(p.keys.len(), 3);
+        // Every key carries its origin, so the device can find its own.
+        for (k, c) in p.keys.iter().zip(&config.cosigners) {
+            assert_eq!(k.root_fingerprint, Fingerprint::from_str(&c.fingerprint).unwrap().to_bytes().to_vec());
+            assert_eq!(k.keypath, account);
+        }
+        assert!(is_policy(&script_config));
+        assert_eq!(multisig_type(&config).unwrap(), MultisigType::P2wsh);
+        // A plain vault is still a multisig config.
+        let (plain, _) = multisig_script_config(&test_vault(ScriptType::P2wsh, true), Network::Bitcoin, ours).unwrap();
+        assert!(!is_policy(&plain));
     }
 
     #[test]

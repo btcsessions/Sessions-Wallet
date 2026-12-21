@@ -618,7 +618,7 @@ fn vault_policy(name: &str, config: &MultisigConfig) -> Result<WalletPolicy> {
             return Ok(WalletPolicy::new(
                 name.to_string(),
                 Version::V2,
-                format!("wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older({blocks}))))"),
+                rail_onchain::multisig::decaying_wallet_policy(blocks),
                 keys,
             ));
         }

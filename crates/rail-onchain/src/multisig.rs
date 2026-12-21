@@ -196,6 +196,14 @@ pub struct MultisigConfig {
     pub cosigners: Vec<Cosigner>,
 }
 
+/// An inheritance vault as a BIP 388 wallet policy, the form hardware
+/// wallets register (Ledger, BitBox02, Jade): keys `@0` and `@1` are the
+/// owner's, `@2` the heir's, which is named a second time on its own pair
+/// of branches for the path it spends alone once a coin is `blocks` old.
+pub fn decaying_wallet_policy(blocks: u16) -> String {
+    format!("wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older({blocks}))))")
+}
+
 impl MultisigConfig {
     /// A new inheritance vault: `[owner's phone, owner's hardware wallet,
     /// heir]`, the heir alone after `blocks`.

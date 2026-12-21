@@ -257,14 +257,14 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
     });
 
   if (hardware) {
-    return <KeyPicker index={slot} only={heirs ? "ledger" : undefined} phoneUsed taken={s.slots.flatMap((x, i) => (i !== slot && x.fingerprint ? [x.fingerprint] : []))} onCancel={() => setHardware(false)} onPick={submit} />;
+    return <KeyPicker index={slot} only={heirs ? INHERIT_DEVICES : undefined} phoneUsed taken={s.slots.flatMap((x, i) => (i !== slot && x.fingerprint ? [x.fingerprint] : []))} onCancel={() => setHardware(false)} onPick={submit} />;
   }
   if (heirs) {
     return (
       <Sheet title={view.vault.name} left={<span />} right={<Done />}>
         <div className="gv">
           <h2 className="fr-heading">Your two keys</h2>
-          <p className="gv-sub">One on this phone, one on your Ledger.</p>
+          <p className="gv-sub">One on this phone, one on your hardware wallet.</p>
           <div style={{ marginTop: 24 }}>
             <div className="gv-choice" aria-disabled>
               <span className="ic" aria-hidden>
@@ -285,13 +285,13 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
                 <Icon name="device" size={26} />
               </span>
               <span className="tx">
-                <b>Add your Ledger</b>
-                <small>USB or Bluetooth. It signs your everyday spends with this phone.</small>
+                <b>Add your hardware wallet</b>
+                <small>Ledger, BitBox02 or Jade. It signs your everyday spends with this phone.</small>
               </span>
               <Icon name="chevron" size={18} />
             </button>
           </div>
-          <p className="gv-foot-note" style={{ marginTop: 14 }}>Only a Ledger can sign for an inheritance vault in this version.</p>
+          <p className="gv-foot-note" style={{ marginTop: 14 }}>A Ledger, BitBox02 or Jade can sign for an inheritance vault. Jade needs firmware 1.0.30 or newer, BitBox02 9.15.0 or newer.</p>
           {errorLine}
         </div>
       </Sheet>
@@ -339,6 +339,9 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
 }
 
 /** Nothing for us to do right now: people are still joining, or keys are still coming in. */
+/** The hardware wallets that can sign for an inheritance vault (they register its wallet policy). */
+const INHERIT_DEVICES: ("ledger" | "bitbox" | "jade")[] = ["ledger", "bitbox", "jade"];
+
 function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView) => void }) {
   const { open, close } = useWallet();
   const s = view.setup;

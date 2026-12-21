@@ -923,9 +923,81 @@ fn jade_variant(script: ScriptType) -> &'static str {
 }
 
 /// The vault as Jade registers it.
+/// Oldest firmware that registers miniscript wallets.
+const MINISCRIPT_FIRMWARE: (u32, u32, u32) = (1, 0, 30);
+
+fn miniscript_firmware() -> Error {
+    Error::Invalid(format!(
+        "Update your Jade firmware (needs {}.{}.{} or newer for an inheritance vault) in the Blockstream app, then try again",
+        MINISCRIPT_FIRMWARE.0, MINISCRIPT_FIRMWARE.1, MINISCRIPT_FIRMWARE.2
+    ))
+}
+
+/// An inheritance vault as Jade registers it (0.1.102): the same wallet
+/// policy the Ledger is given, with each key as `[fingerprint/path]xpub`.
+/// `None` for a plain multisig, which Jade registers its own way.
+fn jade_descriptor(config: &MultisigConfig) -> Result<Option<rpc::Descriptor>> {
+    let Policy::Decaying { blocks } = config.policy else { return Ok(None) };
+    let bad = || Error::Invalid("This vault has a key Jade can't read".into());
+    if config.cosigners.len() != 3 {
+        return Err(bad());
+    }
+    let mut keys = Vec::with_capacity(3);
+    for (i, c) in config.cosigners.iter().enumerate() {
+        let fp = Fingerprint::from_str(&c.fingerprint).map_err(|_| bad())?;
+        let at = bitcoin::bip32::DerivationPath::from_str(&c.path).map_err(|_| bad())?;
+        let xpub = Xpub::from_str(&c.xpub).map_err(|_| bad())?;
+        keys.push((format!("@{i}"), format!("[{fp}/{at}]{xpub}")));
+    }
+    Ok(Some(rpc::Descriptor { policy: rail_onchain::multisig::decaying_wallet_policy(blocks), keys }))
+}
+
+/// Whether two registrations are the same wallet: the same policy, and the
+/// same fingerprint and xpub behind each placeholder (however the path
+/// between them is spelled).
+fn same_descriptor(a: &rpc::Descriptor, b: &rpc::Descriptor) -> bool {
+    fn key(v: &str) -> Option<(String, String)> {
+        let (origin, xpub) = v.strip_prefix('[')?.split_once(']')?;
+        let fp = origin.split('/').next()?.to_ascii_lowercase();
+        Some((fp, xpub.split('/').next()?.to_owned()))
+    }
+    let tidy = |p: &str| p.replace('h', "'").replace(' ', "");
+    tidy(&a.policy) == tidy(&b.policy)
+        && a.keys.len() == b.keys.len()
+        && a.keys.iter().all(|(k, v)| b.keys.iter().any(|(k2, v2)| k == k2 && key(v).is_some() && key(v) == key(v2)))
+}
+
+/// Registers an inheritance vault on Jade unless it already is. Returns the
+/// registration's name on the device and whether it was registered now.
+async fn ensure_descriptor(
+    client: &rpc::Client,
+    network: Network,
+    vault_name: &str,
+    wanted: &rpc::Descriptor,
+    confirming: impl Fn(),
+) -> std::result::Result<(String, bool), Fail> {
+    // Firmware before 1.0.30 doesn't know the call at all.
+    let existing = match client.registered_descriptors(CALL_WAIT).await {
+        Ok(names) => names,
+        Err(Fail::Rpc { .. }) => return Err(miniscript_firmware().into()),
+        Err(e) => return Err(e),
+    };
+    for name in &existing {
+        match client.registered_descriptor(name, CALL_WAIT).await {
+            Ok(d) if same_descriptor(&d, wanted) => return Ok((name.clone(), false)),
+            Ok(_) | Err(Fail::Rpc { .. } | Fail::App(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let name = helpers::jade_vault_name(vault_name, &existing);
+    confirming();
+    client.register_descriptor(rpc::network_name(network), &name, wanted, USER_WAIT).await?;
+    Ok((name, true))
+}
+
 fn jade_multisig(config: &MultisigConfig) -> Result<rpc::Multisig> {
     let Policy::Multi { threshold, sorted } = config.policy else {
-        return Err(Error::Invalid("Jade can't sign for an inheritance vault in this app yet. Use the Ledger it was set up with".into()));
+        return Err(Error::Invalid("That vault isn't a plain multisig".into()));
     };
     let signers = config
         .cosigners
@@ -1002,6 +1074,9 @@ async fn ensure_multisig(
     }
     if !ours {
         return Err(helpers::not_a_vault_key(&JADE).into());
+    }
+    if let Some(wanted) = jade_descriptor(config)? {
+        return ensure_descriptor(client, network, vault_name, &wanted, confirming).await;
     }
     let wanted = jade_multisig(config)?;
     let own_name = helpers::jade_vault_name(vault_name, &[]);
@@ -1159,11 +1234,16 @@ pub async fn jade_show_multisig_address(
             )
             .await?;
             status(&ui, "confirm");
-            let paths = vec![vec![0, index]; vault.config.cosigners.len()];
-            let shown = s
-                .client
-                .multisig_receive_address(rpc::network_name(network), &name, &paths, USER_WAIT)
-                .await?;
+            let shown = if matches!(vault.config.policy, Policy::Decaying { .. }) {
+                s.client
+                    .descriptor_receive_address(rpc::network_name(network), &name, 0, index, USER_WAIT)
+                    .await?
+            } else {
+                let paths = vec![vec![0, index]; vault.config.cosigners.len()];
+                s.client
+                    .multisig_receive_address(rpc::network_name(network), &name, &paths, USER_WAIT)
+                    .await?
+            };
             if shown != expected {
                 return Err(Error::Invalid(
                     "Jade showed a different address than this wallet. Don't use it".into(),
@@ -1179,6 +1259,43 @@ pub async fn jade_show_multisig_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inheritance_vault_goes_to_jade_as_a_wallet_policy() {
+        use rail_onchain::multisig::Cosigner;
+        let secp = bitcoin::secp256k1::Secp256k1::new();
+        let cosigners: Vec<Cosigner> = (1u8..=3)
+            .map(|i| {
+                let master = bitcoin::bip32::Xpriv::new_master(bitcoin::Network::Bitcoin, &[i; 32]).unwrap();
+                let at = bitcoin::bip32::DerivationPath::from_str("m/48'/0'/0'/2'").unwrap();
+                let xpub = Xpub::from_priv(&secp, &master.derive_priv(&secp, &at).unwrap());
+                Cosigner { fingerprint: master.fingerprint(&secp).to_string(), path: "m/48'/0'/0'/2'".into(), xpub: xpub.to_string(), label: None }
+            })
+            .collect();
+        let config = MultisigConfig::decaying(144, cosigners.clone());
+        let d = jade_descriptor(&config).unwrap().expect("a wallet policy");
+        // The same text the Ledger registers, and Jade's own documented shape.
+        assert_eq!(d.policy, "wsh(or_d(multi(2,@0/<0;1>/*,@1/<0;1>/*,@2/<0;1>/*),and_v(v:pkh(@2/<2;3>/*),older(144))))");
+        assert_eq!(d.keys.len(), 3);
+        for (i, ((name, value), c)) in d.keys.iter().zip(&cosigners).enumerate() {
+            assert_eq!(name, &format!("@{i}"));
+            assert_eq!(value, &format!("[{}/48'/0'/0'/2']{}", c.fingerprint, c.xpub));
+        }
+        // A plain vault is registered Jade's multisig way, not this one.
+        assert!(jade_descriptor(&MultisigConfig::sorted_p2wsh(2, cosigners)).unwrap().is_none());
+
+        // What Jade hands back counts as the same wallet however it spells
+        // the path, and a different timer or key does not.
+        let mut spelled = d.clone();
+        spelled.keys[0].1 = spelled.keys[0].1.replace('\'', "h");
+        assert!(same_descriptor(&spelled, &d));
+        let mut shorter = d.clone();
+        shorter.policy = shorter.policy.replace("older(144)", "older(6)");
+        assert!(!same_descriptor(&shorter, &d));
+        let mut other = d.clone();
+        other.keys[2].1 = d.keys[1].1.clone();
+        assert!(!same_descriptor(&other, &d));
+    }
 
     #[test]
     fn reads_jade_request_and_builds_reply() {

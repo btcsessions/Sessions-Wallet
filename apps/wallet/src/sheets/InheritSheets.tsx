@@ -99,7 +99,7 @@ function Stages({ blocks, heir }: { blocks: number; heir?: string }) {
         <small>Any 2 of these 3 keys can spend</small>
         <span className="inh-keys">
           <Key icon="phone" label="Your phone" />
-          <Key icon="device" label="Your Ledger" />
+          <Key icon="device" label="Your hardware wallet" />
           <Key icon="user" label={`${who}'s key`} />
         </span>
       </div>
@@ -155,7 +155,7 @@ export function InheritSetupSheet() {
         <div className="gv">
           <Hero icon="people" line="Pass it on, without a lawyer or a company holding your keys. Bitcoin itself enforces the handover." />
           <div className="group">
-            <FactRow icon="shield" tint="var(--rail-vault)" title="Three keys, two to spend" sub="Your phone, your Ledger, and your heir's phone." />
+            <FactRow icon="shield" tint="var(--rail-vault)" title="Three keys, two to spend" sub="Your phone, your hardware wallet, and your heir's phone." />
             <FactRow icon="clock" tint="var(--accent)" title="If you go quiet" sub="After the time you pick, your heir's key is enough." />
             <FactRow icon="refresh" tint="var(--green)" title="Stay in charge" sub="Reset the timer and the count starts again." />
           </div>
@@ -164,7 +164,7 @@ export function InheritSetupSheet() {
             <button className="btn primary block" onClick={() => setStep("timer")}>
               Continue
             </button>
-            <p className="gv-foot-note">You need a Ledger for your second key. Your heir only needs Sessions Wallet.</p>
+            <p className="gv-foot-note">You need a Ledger, BitBox02 or Jade for your second key. Your heir only needs Sessions Wallet.</p>
           </div>
         </div>
       </Sheet>
@@ -497,7 +497,7 @@ export function InheritResetSheet({ account }: { account: string }) {
           </div>
           <div className="cell">
             <span className="grow">Signs with</span>
-            <span className="muted">This phone + your Ledger</span>
+            <span className="muted">This phone + your hardware wallet</span>
           </div>
         </div>
         {view.resetCoins > 0 && view.resetCoins < confirmed.length && (

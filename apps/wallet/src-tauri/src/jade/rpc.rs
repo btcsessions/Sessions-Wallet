@@ -221,6 +221,27 @@ pub struct Multisig {
     pub signers: Vec<Signer>,
 }
 
+/// A miniscript wallet as Jade registers it (`register_descriptor`): a
+/// BIP 388 wallet policy and the key behind each `@n` placeholder, written
+/// `[fingerprint/path]xpub`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Descriptor {
+    pub policy: String,
+    pub keys: Vec<(String, String)>,
+}
+
+impl Descriptor {
+    fn from_cbor(v: &Cbor) -> Option<Self> {
+        let mut keys = get(v, "datavalues")?
+            .as_map()?
+            .iter()
+            .map(|(k, x)| Some((k.as_text()?.to_owned(), x.as_text()?.to_owned())))
+            .collect::<Option<Vec<_>>>()?;
+        keys.sort();
+        Some(Self { policy: get(v, "descriptor")?.as_text()?.to_owned(), keys })
+    }
+}
+
 /// A registration as `get_registered_multisigs` sums it up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MultisigSummary {
@@ -632,6 +653,86 @@ impl Client {
             Cbor::Bool(true) => Ok(()),
             _ => Err(unexpected()),
         }
+    }
+
+    /// Names of the miniscript wallets registered on Jade for its current
+    /// wallet (`get_registered_descriptors`, firmware 1.0.30+).
+    pub async fn registered_descriptors(&self, wait: Duration) -> Result<Vec<String>, Fail> {
+        let r = self.call("get_registered_descriptors", None, wait).await?;
+        r.as_map()
+            .ok_or_else(unexpected)?
+            .iter()
+            .map(|(name, _)| name.as_text().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(unexpected)
+    }
+
+    /// The wallet policy and keys of registered miniscript wallet `name`.
+    pub async fn registered_descriptor(&self, name: &str, wait: Duration) -> Result<Descriptor, Fail> {
+        let r = self
+            .call(
+                "get_registered_descriptor",
+                Some(map(vec![("descriptor_name", text(name))])),
+                wait,
+            )
+            .await?;
+        Descriptor::from_cbor(&r).ok_or_else(unexpected)
+    }
+
+    /// Register miniscript wallet `name` (at most 15 characters, no spaces).
+    /// Jade asks the person to confirm, unless the very same registration
+    /// already exists; a different one with the same name is overwritten.
+    pub async fn register_descriptor(
+        &self,
+        network: &str,
+        name: &str,
+        descriptor: &Descriptor,
+        wait: Duration,
+    ) -> Result<(), Fail> {
+        let r = self
+            .call(
+                "register_descriptor",
+                Some(map(vec![
+                    ("network", text(network)),
+                    ("descriptor_name", text(name)),
+                    ("descriptor", text(&descriptor.policy)),
+                    (
+                        "datavalues",
+                        Cbor::Map(descriptor.keys.iter().map(|(k, v)| (text(k), text(v))).collect()),
+                    ),
+                ])),
+                wait,
+            )
+            .await?;
+        match r {
+            Cbor::Bool(true) => Ok(()),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// Show address `pointer` (receive branch 0, change 1) of registered
+    /// miniscript wallet `name` on Jade. Returns it once the person confirms.
+    pub async fn descriptor_receive_address(
+        &self,
+        network: &str,
+        name: &str,
+        branch: u32,
+        pointer: u32,
+        wait: Duration,
+    ) -> Result<String, Fail> {
+        let r = self
+            .call(
+                "get_receive_address",
+                Some(map(vec![
+                    ("network", text(network)),
+                    ("descriptor_name", text(name)),
+                    ("branch", Cbor::Integer(branch.into())),
+                    ("pointer", Cbor::Integer(pointer.into())),
+                ])),
+                wait,
+            )
+            .await?;
+        r.into_text().map_err(|_| unexpected())
     }
 
     /// Show an address of registered multisig wallet `name` on Jade. `paths`

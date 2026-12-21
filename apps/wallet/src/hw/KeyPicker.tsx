@@ -43,8 +43,8 @@ export function KeyPicker({
   only,
 }: {
   index: number;
-  /** Offer just this device (by its `connect` kind): a vault only it can sign for. */
-  only?: DeviceDef["connect"];
+  /** Offer just these devices (by their `connect` kind): a vault only they can sign for, over USB or Bluetooth. */
+  only?: DeviceDef["connect"][];
   phoneUsed: boolean;
   /** Fingerprints already in the vault. */
   taken: string[];
@@ -146,7 +146,7 @@ export function KeyPicker({
               <span>{phoneUsed ? "Already in this vault" : "A key from your recovery phrase"}</span>
             </button>
           )}
-          {DEVICES.filter((d) => !only || d.connect === only).map((d) => (
+          {DEVICES.filter((d) => !only || only.includes(d.connect)).map((d) => (
             <button key={d.id} className="device-card featured" onClick={() => setSource({ kind: "device", def: d })}>
               <DeviceIcon device={d.name} size={40} />
               <strong>{d.name}</strong>
@@ -220,7 +220,7 @@ export function KeyPicker({
       <div className="hw-hero">
         <DeviceIcon device={d.name} size={56} />
       </div>
-      {d.connect === "jade" && <JadeModeSwitch value={jadeMode} onChange={(m) => (setJadeMode(m), setError(null))} />}
+      {d.connect === "jade" && !only && <JadeModeSwitch value={jadeMode} onChange={(m) => (setJadeMode(m), setError(null))} />}
       {direct ? (
         <>
           <p className="notice">
