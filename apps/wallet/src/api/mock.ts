@@ -36,6 +36,9 @@ const now = () => Math.floor(Date.now() / 1000);
 const DEMO_PHRASE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
+/** The preview inheritance vault's hardware wallet: a Ledger, or a Sessions Signer with `?hw=signer`. */
+const DEMO_HW = typeof location !== "undefined" && new URLSearchParams(location.search).get("hw") === "signer" ? "Sessions Signer" : "Ledger";
+
 let status: "empty" | "locked" | "unlocked" = "empty";
 /** Like the real thing: what `unlock` does once the passcode is right. */
 function markUnlocked() {
@@ -157,7 +160,7 @@ function mockAutoPropose(g: MockGroup) {
       Object.assign(st.slots[mine], { key: fakeKey("73c5da0a"), fingerprint: "73c5da0a", device: "This phone" });
       if (owner !== ME) {
         Object.assign(st.slots[0], { key: fakeKey("0f056943"), fingerprint: "0f056943", device: "This phone" });
-        Object.assign(st.slots[1], { key: fakeKey("5c9e228d"), fingerprint: "5c9e228d", device: "Ledger" });
+        Object.assign(st.slots[1], { key: fakeKey("5c9e228d"), fingerprint: "5c9e228d", device: DEMO_HW });
         void mockInheritFinish(g);
       }
       groupChanged();
@@ -182,12 +185,12 @@ async function mockInheritFinish(g: MockGroup) {
     keys: st.slots.map((x, i) => ({
       key: x.key!,
       label: x.label,
-      source: owner ? (i === 0 ? { type: "phone", account: 0 } : i === 1 ? { type: "device", device: "Ledger" } : { type: "external" }) : i === 2 ? { type: "phone", account: 0 } : { type: "external" },
+      source: owner ? (i === 0 ? { type: "phone", account: 0 } : i === 1 ? { type: "device", device: DEMO_HW } : { type: "external" }) : i === 2 ? { type: "phone", account: 0 } : { type: "external" },
     })),
   } as Parameters<typeof mockApi.vaultCreate>[0]);
   a.balance = { confirmed: owner ? 0 : 2_500_000, pendingIn: 0, pendingOut: 0 };
   g.vault.account = a.id;
-  if (owner) g.vault.myDevice = "Ledger";
+  if (owner) g.vault.myDevice = DEMO_HW;
   const names = { owner: g.vault.names[g.members[0]] ?? "The owner", heir: g.vault.names[g.members[1]] ?? "Your heir" };
   mockInherit.set(a.id, { role: owner ? "owner" : "heir", blocks: st.proposal.timer!, left: owner ? null : st.proposal.timer! - 400, lastChecked: now(), headsUp: false, groupId: g.vault.groupId, ...names });
   groupSpends.set(a.id, []);
@@ -263,10 +266,10 @@ function seedInherit(kind: string) {
     timer: blocks,
     keys: heir
       ? [key("0f056943", "Ben's phone", { type: "external" }), key("5c9e228d", "Ben's Ledger", { type: "external" }), key("73c5da0a", "Sam", { type: "phone", account: 0 })]
-      : [key("73c5da0a", "Ben's phone", { type: "phone", account: 0 }), key("5c9e228d", "Ben's Ledger", { type: "device", device: "Ledger" }), key("0f056943", "Sam", { type: "external" })],
+      : [key("73c5da0a", "Ben's phone", { type: "phone", account: 0 }), key("5c9e228d", `Ben's ${DEMO_HW}`, { type: "device", device: DEMO_HW }), key("0f056943", "Sam", { type: "external" })],
   });
   groups.set(groupId, {
-    vault: { groupId, name: "Family vault", threshold: 2, total: 3, creator: !heir, proposal: "p1", account: id, names, created: now(), myDevice: heir ? null : "Ledger", timer: blocks },
+    vault: { groupId, name: "Family vault", threshold: 2, total: 3, creator: !heir, proposal: "p1", account: id, names, created: now(), myDevice: heir ? null : DEMO_HW, timer: blocks },
     members: [first, second],
     code: null,
     setup: null,
@@ -1976,7 +1979,7 @@ export const mockApi: WalletApi = {
         blocksLeft: left,
         earliestUnlock: unlock,
         level: level as 0 | 1 | 2,
-        needsDevice: v.role === "owner" && !mockSeen.has(`registered:${account}`) && new URLSearchParams(location.search).has("unregistered") ? "Ledger" : null,
+        needsDevice: v.role === "owner" && !mockSeen.has(`registered:${account}`) && new URLSearchParams(location.search).has("unregistered") ? DEMO_HW : null,
         notice,
         ownerLeft: new URLSearchParams(location.search).has("ownerleft") && v.role === "heir",
       };
@@ -2028,6 +2031,9 @@ export const mockApi: WalletApi = {
   async inheritSetHeadsUp(account, on) {
     const m = mockInherit.get(account);
     if (m) m.headsUp = on;
+  },
+  async inheritDeviceShown(account) {
+    mockSeen.add(`registered:${account}`);
   },
   async groupCode(groupId) {
     const g = group(groupId);

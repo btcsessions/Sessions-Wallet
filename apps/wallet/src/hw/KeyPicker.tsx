@@ -26,6 +26,8 @@ const QR_HINT: Record<string, string> = {
   "passport-prime": "On Prime: open Bitcoin Wallet, tap your account, then Connect Wallet › Sparrow › Multisig. Scan the animated QR.",
   jade: "On Jade: Options › Wallet › Export Xpub. Choose Multisig and Native SegWit, then scan the QR.",
   seedsigner: "On SeedSigner: load your seed, then Export Xpub › Multisig › Native SegWit › Sparrow. Scan the animated QR.",
+  // "Pair app › Sessions Wallet" shows the single-key account; a vault key is under Other app.
+  "sessions-signer": "On your signer: open the wallet, then Pair app › Other app › Multisig › Native Segwit › Sparrow. Scan the animated QR.",
 };
 
 type Source = { kind: "phone" } | { kind: "device"; def: DeviceDef } | { kind: "other" };
@@ -43,8 +45,8 @@ export function KeyPicker({
   only,
 }: {
   index: number;
-  /** Offer just these devices (by their `connect` kind): a vault only they can sign for, over USB or Bluetooth. */
-  only?: DeviceDef["connect"][];
+  /** Offer just these devices (each by its `connect` kind or its own id): a vault only they can sign for. */
+  only?: string[];
   phoneUsed: boolean;
   /** Fingerprints already in the vault. */
   taken: string[];
@@ -146,7 +148,7 @@ export function KeyPicker({
               <span>{phoneUsed ? "Already in this vault" : "A key from your recovery phrase"}</span>
             </button>
           )}
-          {DEVICES.filter((d) => !only || only.includes(d.connect)).map((d) => (
+          {DEVICES.filter((d) => !only || only.includes(d.connect) || only.includes(d.id)).map((d) => (
             <button key={d.id} className="device-card featured" onClick={() => setSource({ kind: "device", def: d })}>
               <DeviceIcon device={d.name} size={40} />
               <strong>{d.name}</strong>

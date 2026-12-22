@@ -391,6 +391,8 @@ export interface WalletApi {
   /** Heir: the backup test just passed, so tell the owner. */
   inheritReportCheck(account: string): Promise<InheritView>;
   inheritSetHeadsUp(account: string, on: boolean): Promise<void>;
+  /** The vault's hardware wallet has been shown the vault (it registered it or signed for it). Harmless for any other account. */
+  inheritDeviceShown(account: string): Promise<void>;
   /** A vault reminder or question has been shown here. True the first time. */
   inheritSeen(key: string): Promise<boolean>;
   /** An inheritance vault being set up: send this phone's key now (the way out when it hasn't gone). */

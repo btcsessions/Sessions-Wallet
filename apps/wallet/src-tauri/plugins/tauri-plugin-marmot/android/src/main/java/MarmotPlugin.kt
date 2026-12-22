@@ -126,8 +126,16 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** Never blank: a blank message reaches the screen as nothing at all. */
     private fun message(e: Throwable): String {
+        // Several of the library's errors carry nothing but an account's key,
+        // so their text alone ("account=…") doesn't say which one it was:
+        // name those. (Until 0.1.103 two different failures read the same.)
+        if (e is MarmotKitException.DirectoryLookupIncomplete) return "the relays didn't answer in time. Check the connection and try again"
+        if (e is MarmotKitException.DuplicateIdentity) return "the identity already exists"
         val said = when (e) {
-            is MarmotKitException -> (e.message ?: "").removePrefix("details=").removePrefix("message=")
+            is MarmotKitException -> {
+                val text = (e.message ?: "").removePrefix("details=").removePrefix("message=")
+                if (text.startsWith("account=")) "${e.javaClass.simpleName}: $text" else text
+            }
             else -> e.message ?: ""
         }.trim()
         if (said.isNotEmpty()) return said
@@ -200,24 +208,42 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
                 try {
                     step("connecting") { m.start() }
                     val mine = step("reading accounts") { m.listAccounts() }.firstOrNull { it.accountIdHex == args.pubkeyHex }
-                    // `login` makes the identity, and also carries on a sign-in
-                    // that was cut short earlier (an identity left half set up
-                    // sends but never receives). So it is tried whenever the
-                    // identity is new or isn't running. For one that is already
-                    // complete it answers "already exists", and then the
-                    // identity only needs signing back in.
-                    if (mine == null || !mine.running) {
-                        try {
-                            step("signing in") { m.login(nsec(args.secretHex), relays, relays, relays) }
-                        } catch (e: IllegalStateException) {
-                            if (e.cause !is MarmotKitException.DuplicateIdentity) throw e
+                    if (mine == null) {
+                        // A new identity. The relays are asked about it first,
+                        // and a slow answer is worth a second and third try
+                        // before the person is told.
+                        var tries = 0
+                        while (true) {
                             try {
-                                m.signInAccount(args.pubkeyHex)
-                            } catch (again: Throwable) {
-                                note = message(again)
-                                Log.i(TAG, "sign in: $note")
+                                step("signing in") { m.login(nsec(args.secretHex), relays, relays, relays) }
+                                break
+                            } catch (e: IllegalStateException) {
+                                val why = e.cause
+                                if (why is MarmotKitException.DuplicateIdentity) {
+                                    try { m.signInAccount(args.pubkeyHex) } catch (again: Throwable) { note = message(again) }
+                                    break
+                                }
+                                if (why !is MarmotKitException.DirectoryLookupIncomplete || ++tries >= 3) throw e
+                                kotlinx.coroutines.delay(2000)
                             }
                         }
+                    } else if (!mine.running) {
+                        // An identity this phone already has is never a reason
+                        // to stop (0.1.101 let a failed `login` here block a
+                        // phone that had been working). Sign it back in as
+                        // before; if it still isn't running, `login` may carry
+                        // on a set-up that was cut short. Whatever either one
+                        // says is kept for the support details, nothing more.
+                        try { m.signInAccount(args.pubkeyHex) } catch (e: Throwable) { note = message(e) }
+                        val now = try { m.listAccounts().firstOrNull { it.accountIdHex == args.pubkeyHex } } catch (e: Throwable) { null }
+                        if (now?.running != true) {
+                            try {
+                                m.login(nsec(args.secretHex), relays, relays, relays)
+                            } catch (e: Throwable) {
+                                note = listOfNotNull(note, "login: ${message(e)}").joinToString("; ")
+                            }
+                        }
+                        note?.let { Log.i(TAG, "sign in: $it") }
                     }
                 } catch (e: Throwable) {
                     // Never leave a half-started runtime behind: the next try

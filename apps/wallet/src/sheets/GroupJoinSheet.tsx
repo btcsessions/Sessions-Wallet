@@ -117,6 +117,11 @@ export function GroupJoinSheet({ code: initial, heir }: { code?: string; heir?: 
             Back
           </button>
         }
+        right={
+          <button className="text-button" onClick={close}>
+            Cancel
+          </button>
+        }
       >
         <div className="gv">
           <HeirInvite name={found.name} timer={found.timer} />
@@ -146,6 +151,11 @@ export function GroupJoinSheet({ code: initial, heir }: { code?: string; heir?: 
         left={
           <button className="text-button" onClick={() => (setFound(null), setError(null))}>
             Back
+          </button>
+        }
+        right={
+          <button className="text-button" onClick={close}>
+            Cancel
           </button>
         }
       >
@@ -182,6 +192,7 @@ export function GroupJoinSheet({ code: initial, heir }: { code?: string; heir?: 
           Cancel
         </button>
       }
+      right={<span />}
     >
       <div className="gv">
         <h2 className="fr-heading">{asHeir ? "Scan their invite" : "Scan their code"}</h2>

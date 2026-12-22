@@ -106,8 +106,20 @@ export function Scanner({
         return { x: 0, y: 0, width: v.videoWidth, height: v.videoHeight, downScaledWidth: w, downScaledHeight: Math.round((w * v.videoHeight) / Math.max(1, v.videoWidth)) };
       },
     });
-    scanner.start().catch((e: unknown) => {
+    const failed = (e: unknown, again: boolean) => {
       const msg = String(e instanceof Error ? e.message : e);
+      // The web view sometimes reports that starting the picture "was
+      // interrupted" while the camera is in fact coming up (seen on Android:
+      // the camera showed behind the error). Try once more, quietly, and
+      // only speak if the camera really isn't running.
+      if (/interrupted|aborterror/i.test(msg)) {
+        if (again) {
+          setTimeout(() => {
+            if (!stopped) scanner.start().catch((e2: unknown) => failed(e2, false));
+          }, 400);
+        }
+        return;
+      }
       setError(
         /not ?allowed|denied|permission/i.test(msg)
           ? "Camera access is off. Allow it in your device settings, or choose a photo of the QR code."
@@ -115,8 +127,11 @@ export function Scanner({
             ? "No camera found. Choose a photo or screenshot of the QR code instead."
             : `The camera didn't start (${msg}). Choose a photo of the QR code instead.`,
       );
-    });
+    };
+    let stopped = false;
+    scanner.start().catch((e: unknown) => failed(e, true));
     return () => {
+      stopped = true;
       scanner.destroy();
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

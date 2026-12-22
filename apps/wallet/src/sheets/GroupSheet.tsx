@@ -286,12 +286,12 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
               </span>
               <span className="tx">
                 <b>Add your hardware wallet</b>
-                <small>Ledger, BitBox02 or Jade. It signs your everyday spends with this phone.</small>
+                <small>Ledger, BitBox02, Jade or Sessions Signer. It signs your everyday spends with this phone.</small>
               </span>
               <Icon name="chevron" size={18} />
             </button>
           </div>
-          <p className="gv-foot-note" style={{ marginTop: 14 }}>A Ledger, BitBox02 or Jade can sign for an inheritance vault. Jade needs firmware 1.0.30 or newer, BitBox02 9.15.0 or newer.</p>
+          <p className="gv-foot-note" style={{ marginTop: 14 }}>A Ledger, BitBox02, Jade or Sessions Signer can sign for an inheritance vault. Jade needs firmware 1.0.30 or newer, BitBox02 9.15.0 or newer, and a Sessions Signer needs a build that has Shared wallets.</p>
           {errorLine}
         </div>
       </Sheet>
@@ -340,7 +340,7 @@ function AddKey({ view, onChange }: { view: GroupView; onChange: (v: GroupView) 
 
 /** Nothing for us to do right now: people are still joining, or keys are still coming in. */
 /** The hardware wallets that can sign for an inheritance vault (they register its wallet policy). */
-const INHERIT_DEVICES: ("ledger" | "bitbox" | "jade")[] = ["ledger", "bitbox", "jade"];
+const INHERIT_DEVICES = ["ledger", "bitbox", "jade", "sessions-signer"];
 
 function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView) => void }) {
   const { open, close } = useWallet();

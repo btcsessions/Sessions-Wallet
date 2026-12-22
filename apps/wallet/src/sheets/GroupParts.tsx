@@ -207,7 +207,16 @@ export function BackupGate({ title, onOk, onBack }: { title: string; onOk: () =>
     );
   }
   return (
-    <Sheet title={title} left={back}>
+    <Sheet
+      title={title}
+      left={back}
+      right={
+        // "Done" here read as the way forward and threw the step away.
+        <button className="text-button" onClick={() => useWallet.getState().close()}>
+          Cancel
+        </button>
+      }
+    >
       <div className="gv">{body}</div>
     </Sheet>
   );

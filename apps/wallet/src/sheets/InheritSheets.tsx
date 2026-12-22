@@ -164,7 +164,7 @@ export function InheritSetupSheet() {
             <button className="btn primary block" onClick={() => setStep("timer")}>
               Continue
             </button>
-            <p className="gv-foot-note">You need a Ledger, BitBox02 or Jade for your second key. Your heir only needs Sessions Wallet.</p>
+            <p className="gv-foot-note">You need a Ledger, BitBox02, Jade or Sessions Signer for your second key. Your heir only needs Sessions Wallet.</p>
           </div>
         </div>
       </Sheet>
@@ -450,6 +450,7 @@ export function InheritResetSheet({ account }: { account: string }) {
   const [paused, setPaused] = useState<Execution | null>(null);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
+  const inGroup = useGroups((g) => g.summary.vaults.some((v) => v.account === account));
   const fee: FeePriority = "normal";
   const name = accounts.find((a) => a.id === account)?.name ?? "Vault";
   const back = (
@@ -469,8 +470,24 @@ export function InheritResetSheet({ account }: { account: string }) {
     run(async () => {
       setError(null);
       try {
-        const quote: SendQuote = await (await api()).inheritReset(account, everything, fee);
-        setPaused({ payments: [], awaitingSignature: quote, remaining: [], amountSat: quote.amountSat });
+        const a = await api();
+        const quote: SendQuote = await a.inheritReset(account, everything, fee);
+        const waiting: Execution = { payments: [], awaitingSignature: quote, remaining: [], amountSat: quote.amountSat };
+        const psbt = quote.needsSignature?.psbtBase64;
+        // The phone's signature is the tap itself: straight on to the payment,
+        // where the hardware wallet finishes it. Nothing is sent until then.
+        // (A vault with no group on this device, or a group that can't be
+        // reached just now, collects its signatures the longer way.)
+        if (inGroup && psbt) {
+          try {
+            const sp = await a.groupSpendPropose(account, psbt, "Reset the timer");
+            void useGroups.getState().load();
+            return open({ name: "group-spend", account, id: sp.id });
+          } catch {
+            // Fall through to the screen that asks, where the reason shows.
+          }
+        }
+        setPaused(waiting);
       } catch (e) {
         setError(errorText(e));
       }
@@ -513,8 +530,9 @@ export function InheritResetSheet({ account }: { account: string }) {
         <div className="gv-fill" />
         <div className="gv-foot">
           <button className="btn primary block" disabled={busy || confirmed.length === 0} onClick={reset}>
-            {busy ? "Preparing…" : "Reset the timer"}
+            {busy ? "Signing with this phone…" : "Reset the timer"}
           </button>
+          {confirmed.length > 0 && <p className="gv-foot-note">This phone signs when you tap. Your hardware wallet signs next, and only then does anything move.</p>}
           {confirmed.length === 0 && <p className="gv-foot-note">Nothing in the vault has confirmed yet.</p>}
         </div>
       </div>

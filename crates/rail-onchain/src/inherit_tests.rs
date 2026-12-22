@@ -365,6 +365,39 @@ async fn a_reset_moves_coins_to_a_fresh_address_of_the_same_vault() {
     assert_eq!(phone2.timer_status().await.unwrap().earliest_unlock, Some(1_000 + u32::from(TIMER)));
 }
 
+/// What a QR signer (Sessions Signer) needs to check and sign a vault
+/// transaction by itself: on every input the coin, the script and where the
+/// keys sit; on every output of the vault's own, where the keys sit, so the
+/// signer can show it as "back to you" and not as a payment.
+#[tokio::test]
+async fn a_vault_transaction_carries_what_an_air_gapped_signer_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = open(dir.path(), "phone", ABANDON);
+    coin(&phone, 0, 500_000, 100, 1).await;
+    tip(&phone, 150).await;
+    let read = |q: &SendQuote| OnchainAccount::psbt_from_b64(&q.needs_signature.as_ref().unwrap().psbt_base64).unwrap();
+    let inputs_are_complete = |psbt: &bdk_wallet::bitcoin::Psbt| {
+        for input in &psbt.inputs {
+            assert!(input.witness_utxo.is_some() || input.non_witness_utxo.is_some());
+            assert!(input.witness_script.is_some());
+            // All three people's keys, and the heir's second position.
+            assert_eq!(input.bip32_derivation.len(), 4, "{:?}", input.bip32_derivation);
+        }
+    };
+    // A reset: one output, the vault's own.
+    let reset = read(&phone.prepare_reset(None, FeePriority::Custom(3)).await.unwrap());
+    inputs_are_complete(&reset);
+    assert_eq!(reset.outputs.len(), 1);
+    assert_eq!(reset.outputs[0].bip32_derivation.len(), 4);
+    // A payment with change: the change carries them, the payment doesn't.
+    let pay = read(&phone.prepare_send(send(100_000)).await.unwrap());
+    inputs_are_complete(&pay);
+    assert_eq!(pay.outputs.len(), 2);
+    let ours: Vec<_> = pay.outputs.iter().filter(|o| !o.bip32_derivation.is_empty()).collect();
+    assert_eq!(ours.len(), 1, "exactly the change is marked as the vault's own");
+    assert_eq!(ours[0].bip32_derivation.len(), 4);
+}
+
 #[tokio::test]
 async fn ordinary_vaults_and_accounts_have_no_timer_and_no_claim() {
     let dir = tempfile::tempdir().unwrap();

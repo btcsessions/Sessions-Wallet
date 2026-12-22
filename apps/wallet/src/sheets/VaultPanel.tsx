@@ -32,7 +32,12 @@ export function useVault(account: string) {
 
 /** An animated QR of the vault, in the format the scanning wallet reads. */
 export function VaultQR({ details, account, initial = "output" }: { details: VaultDetails; account: string; initial?: "output" | "file" }) {
-  const [kind, setKind] = useState<"output" | "file">(initial);
+  // An inheritance vault is only described by its whole descriptor (the
+  // heir's branch and the timer included): the two multisig formats would
+  // show a plain 2 of 3, which is a different wallet. So it has one code,
+  // the descriptor as text.
+  const timed = !!details.timer;
+  const [kind, setKind] = useState<"output" | "file">(timed ? "file" : initial);
   const [file, setFile] = useState<ExportFile | null>(null);
   const [frame, setFrame] = useState<string>("");
   const [svg, setSvg] = useState("");
@@ -40,10 +45,10 @@ export function VaultQR({ details, account, initial = "output" }: { details: Vau
   useEffect(() => {
     if (kind !== "file" || file) return;
     void api()
-      .then((a) => a.vaultExport(account, "coldcard"))
+      .then((a) => a.vaultExport(account, timed ? "descriptor" : "coldcard"))
       .then(setFile)
       .catch((e) => setQrError(errorText(e)));
-  }, [kind, file, account]);
+  }, [kind, file, account, timed]);
 
   const [qrError, setQrError] = useState<string | null>(null);
   const frames = useMemo(() => {
@@ -96,7 +101,7 @@ export function VaultQR({ details, account, initial = "output" }: { details: Vau
 
   return (
     <>
-      <div className="segmented" role="radiogroup" aria-label="QR format" style={{ marginBottom: 10, display: details.timer ? "none" : undefined }}>
+      <div className="segmented" role="radiogroup" aria-label="QR format" style={{ marginBottom: 10, display: timed ? "none" : undefined }}>
         <button role="radio" aria-checked={kind === "output"} aria-pressed={kind === "output"} onClick={() => setKind("output")}>
           Descriptor
         </button>
@@ -112,9 +117,11 @@ export function VaultQR({ details, account, initial = "output" }: { details: Vau
         </div>
       )}
       <p className="group-note" style={{ textAlign: "center" }}>
-        {kind === "output"
-          ? "For Sparrow, SeedSigner, Nunchuk and Keystone (UR output descriptor)."
-          : "For Jade, Keystone, Passport and BlueWallet (the multisig setup file as UR bytes)."}
+        {timed
+          ? "The vault's whole descriptor, timer included. For Sessions Signer."
+          : kind === "output"
+            ? "For Sparrow, SeedSigner, Nunchuk and Keystone (UR output descriptor)."
+            : "For Jade, Keystone, Passport and BlueWallet (the multisig setup file as UR bytes)."}
       </p>
     </>
   );

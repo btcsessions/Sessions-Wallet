@@ -460,6 +460,7 @@ pub fn run() {
             inherit::inherit_claim_send,
             inherit::inherit_report_check,
             inherit::inherit_set_heads_up,
+            inherit::inherit_device_shown,
             inherit::inherit_seen,
             group_spend::group_spends,
             group_spend::group_spend_propose,

@@ -61,6 +61,10 @@ struct Local {
     /// Heir: the owner is no longer in the vault's group (they left it).
     #[serde(default)]
     owner_left: bool,
+    /// Owner: the vault's hardware wallet has been shown the vault from this
+    /// phone (registered on it, or it has signed for it).
+    #[serde(default)]
+    device_shown: bool,
 }
 
 fn path(state: &AppState) -> std::path::PathBuf {
@@ -184,7 +188,10 @@ async fn find(state: &AppState, account: &AccountId) -> Result<Found> {
 
 fn name_of(key: Option<&VaultKey>, fallback: &str) -> String {
     key.and_then(|k| k.holder.as_ref())
-        .and_then(|h| h.name.clone())
+        .and_then(|h| h.name.as_deref())
+        // A heir who joined before 0.1.103 has the owner saved under his
+        // phone key's label ("Ben's phone").
+        .map(|n| group::person_of(n).to_string())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| fallback.into())
 }
@@ -283,14 +290,27 @@ pub(crate) fn level(left: Option<u32>, reminders: &[u32; 3]) -> u8 {
     }
 }
 
-/// Owner: the vault's hardware wallet, when it is a Ledger this phone has
-/// not yet registered the vault on (the Ledger can't sign for it until then).
-fn needs_device(state: &AppState, f: &Found) -> Option<String> {
+/// The hardware wallets that must be shown an inheritance vault before they
+/// can check or sign its payments.
+pub(crate) fn learns_the_vault(device: &str) -> bool {
+    let d = device.to_lowercase().replace(' ', "");
+    ["ledger", "bitbox", "jade", "sessionssigner"].iter().any(|k| d.contains(k))
+}
+
+/// Owner: the vault's hardware wallet, when it hasn't been shown the vault
+/// from this phone yet. A Ledger can't sign until this phone has registered
+/// the vault on it, and that is on record. For the others we go by our own
+/// note, made when the device registers the vault or signs for it.
+fn needs_device(state: &AppState, f: &Found, shown: bool) -> Option<String> {
     let device = f.keys.iter().find_map(|k| match &k.source {
         KeySource::Device { device } => Some(device.clone()),
         _ => None,
     })?;
-    (device.to_lowercase().contains("ledger") && !crate::ledger::vault_registered(state, &f.external)).then_some(device)
+    if !learns_the_vault(&device) {
+        return None;
+    }
+    let known = if device.to_lowercase().contains("ledger") { crate::ledger::vault_registered(state, &f.external) } else { shown };
+    (!known).then_some(device)
 }
 
 #[tauri::command]
@@ -316,7 +336,7 @@ pub async fn inherit_roles(state: State<'_, AppState>) -> Result<Vec<InheritRole
             blocks_left: v.timer.blocks_left,
             earliest_unlock: v.timer.earliest_unlock,
             level: if role == Role::Owner { level(v.timer.blocks_left, &v.reminders) } else { 0 },
-            needs_device: if role == Role::Owner { needs_device(&state, &f) } else { None },
+            needs_device: if role == Role::Owner { needs_device(&state, &f, local.device_shown) } else { None },
             notice,
             owner_left: role == Role::Heir && local.owner_left,
             owner_name: v.owner_name,
@@ -462,6 +482,21 @@ pub async fn inherit_set_heads_up(state: State<'_, AppState>, account: AccountId
     state.check_screen()?;
     find(&state, &account).await?;
     update(&state, &account.0, |l| l.heads_up = on)
+}
+
+/// Owner: the vault's hardware wallet has now been shown the vault (it
+/// registered it, showed its address, or signed for it). Anything that isn't
+/// an inheritance vault is left alone, so the screens can call this freely.
+#[tauri::command]
+pub async fn inherit_device_shown(state: State<'_, AppState>, account: AccountId) -> Result<()> {
+    state.check_screen()?;
+    if find(&state, &account).await.is_err() {
+        return Ok(());
+    }
+    if load(&state).get(&account.0).is_some_and(|l| l.device_shown) {
+        return Ok(());
+    }
+    update(&state, &account.0, |l| l.device_shown = true)
 }
 
 fn vault_hash(v: &GroupVault, config: &MultisigConfig) -> Result<String> {
@@ -854,6 +889,36 @@ mod tests {
         // The one-day test timer: 12 hours, then about 2 hours.
         let r = owner_reminders(144);
         assert_eq!((level(Some(73), &r), level(Some(72), &r), level(Some(14), &r)), (0, 1, 2));
+    }
+
+    #[test]
+    fn people_are_named_not_their_keys() {
+        let k = |name: &str| VaultKey {
+            fingerprint: "00000000".into(),
+            path: "m/48'/0'/0'/2'".into(),
+            xpub: String::new(),
+            label: String::new(),
+            source: KeySource::External,
+            holder: Some(crate::config::KeyHolder { npub: String::new(), name: Some(name.into()) }),
+        };
+        assert_eq!(name_of(Some(&k("Ben's phone")), "The owner"), "Ben");
+        assert_eq!(name_of(Some(&k("Ben's hardware wallet")), "The owner"), "Ben");
+        assert_eq!(name_of(Some(&k("Ben")), "The owner"), "Ben");
+        assert_eq!(name_of(Some(&k("  ")), "The owner"), "The owner");
+        assert_eq!(name_of(None, "Your heir"), "Your heir");
+        // Only the whole ending counts, and a label that is nothing else stays.
+        assert_eq!(group::person_of("'s phone"), "'s phone");
+        assert_eq!(group::person_of("Smartphone"), "Smartphone");
+    }
+
+    #[test]
+    fn every_hardware_wallet_that_learns_the_vault_is_prompted_for() {
+        for d in ["Ledger", "Ledger Nano Gen5", "BitBox02", "Jade", "Jade Plus", "Sessions Signer"] {
+            assert!(learns_the_vault(d), "{d}");
+        }
+        for d in ["Trezor Safe 7", "SeedSigner", "Passport Prime", "Hardware wallet"] {
+            assert!(!learns_the_vault(d), "{d}");
+        }
     }
 
     #[test]

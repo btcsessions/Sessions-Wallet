@@ -39,11 +39,21 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
   const notify = useWallet((s) => s.notify);
   const direct = def && (def.connect === "bitbox" || def.connect === "trezor" || def.connect === "ledger" || (def.connect === "jade" && mode === "ble"));
 
+  const timed = useWallet((s) => s.inherit.some((r) => r.account === account));
+  /** A hardware wallet that has signed for an inheritance vault has plainly been shown it. */
+  const knowsTheVault = () => {
+    if (signer.source.type !== "device") return;
+    void api()
+      .then((a) => a.inheritDeviceShown(account))
+      .catch(() => {});
+  };
+
   const take = (signed: string) =>
     run(async () => {
       setError(null);
       try {
         await onSigned(signed);
+        knowsTheVault();
       } catch (e) {
         setError(errorText(e));
       }
@@ -64,6 +74,7 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
           signed = await trezorMultisigSign(account, psbt);
         }
         await onSigned(signed);
+        knowsTheVault();
       } catch (e) {
         setError(errorText(e));
       } finally {
@@ -117,7 +128,9 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
               ? `Send this to whoever holds ${signer.label}: show them the QR, or share the PSBT file. Then scan or paste what they send back.`
               : def?.id === "passport-prime"
                 ? `On ${signer.label}, tap the QR icon at the bottom right and scan this. Check the amount and address, slide to sign, then scan the signed transaction it shows.`
-                : `Scan this with ${signer.label}, check the amount and address on its screen, then scan the signed transaction it shows.`}
+                : def?.id === "sessions-signer"
+                  ? `On your signer, open its wallet and choose Sign, then scan this. Check the amount and address, approve, then scan the signed transaction it shows.${timed ? ' If it says "Wallet not known", choose Scan descriptor and show it the QR under Vault options › Export › QR code.' : ""}`
+                  : `Scan this with ${signer.label}, check the amount and address on its screen, then scan the signed transaction it shows.`}
           </p>
           <div className="qr-wrap">
             <AnimatedPsbtQR psbt={psbt} adjustable />

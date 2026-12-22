@@ -208,6 +208,7 @@ export const tauriApi: WalletApi = {
   inheritClaimSend: (account, quote) => invoke("inherit_claim_send", { account, quote }),
   inheritReportCheck: (account) => invoke("inherit_report_check", { account }),
   inheritSetHeadsUp: (account, on) => invoke("inherit_set_heads_up", { account, on }),
+  inheritDeviceShown: (account) => invoke("inherit_device_shown", { account }),
   inheritSeen: (key) => invoke("inherit_seen", { key }),
   groupSendPhoneKey: (groupId) => invoke("group_send_phone_key", { groupId }),
   deviceUtcOffset: () => invoke("device_utc_offset"),

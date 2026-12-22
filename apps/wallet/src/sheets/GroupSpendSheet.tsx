@@ -27,6 +27,19 @@ function Amount({ sats, sub }: { sats: number; sub?: string }) {
 /** Who has signed, declined, or not answered yet. */
 function Tracker({ spend }: { spend: GroupSpend }) {
   const line = spend.txid ? "Sent" : spend.cancelled ? "Cancelled" : spend.ready ? "Enough signatures" : spend.stuck ? `${spend.signed} of ${spend.needed} · too many declined to send` : `${spend.signed} of ${spend.needed} signatures`;
+  // Enough signatures are in (or it has gone): who gave them no longer
+  // matters, and a row still saying "Waiting" would read as a job left to do.
+  if ((spend.ready || spend.txid) && !spend.cancelled) {
+    return (
+      <div className="gv-track done">
+        <span className="tick" aria-hidden>
+          <Icon name="check" size={26} stroke={3} />
+        </span>
+        <b>Signatures collected</b>
+        <p>{spend.txid ? "Sent" : "Ready to send"}</p>
+      </div>
+    );
+  }
   return (
     <div className="gv-track">
       <div className="row">

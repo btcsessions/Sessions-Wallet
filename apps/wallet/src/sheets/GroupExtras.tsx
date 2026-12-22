@@ -30,8 +30,22 @@ function Steps({ at }: { at: 1 | 2 }) {
 }
 
 /** What each hardware wallet needs before it can check this vault's addresses and payments itself. */
-function plan(device: string) {
+function plan(device: string, timed: boolean) {
   const d = deviceFor(device);
+  if (d.id === "sessions-signer" && timed) {
+    return {
+      how: "QR code",
+      steps: [
+        "Turn on your signer and open its wallet: Unlock, or load its words.",
+        "On the signer: Tools › Saved wallet › Shared wallets › Add by scanning.",
+        "Scan the QR this phone shows next.",
+        "Check the rules and keys it shows, then compare the first address with this phone's.",
+      ],
+      button: "Show the vault QR",
+      foot: "At the end, choose Save to device so the signer remembers the vault.",
+      kind: "qr" as const,
+    };
+  }
   if (d.connect === "jade") {
     return {
       how: "Bluetooth or cable",
@@ -96,13 +110,28 @@ function plan(device: string) {
 export function GroupHardwareSheet({ account, device }: { account: string; device: string }) {
   const { open } = useWallet();
   const d = deviceFor(device);
-  const p = plan(device);
+  // An inheritance vault (known at once, from the vaults already loaded).
+  const timed = useWallet((s) => s.inherit.some((r) => r.account === account));
+  const p = plan(device, timed);
+  // A Sessions Signer shows the vault's first address itself, straight after scanning the QR.
+  const comparesOnScan = d.id === "sessions-signer" && timed;
   const [stage, setStage] = useState<"intro" | "qr" | "check">("intro");
   const [details, setDetails] = useState<VaultDetails | null>(null);
   const [shown, setShown] = useState(false);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
   const back = () => open({ name: "account", id: account });
+  /** The device now knows the vault: the "finish set-up" note on an inheritance vault goes. */
+  const known = async () => {
+    try {
+      await (await api()).inheritDeviceShown(account);
+    } catch {
+      // Only a reminder depends on it.
+    }
+    void useWallet.getState().refresh();
+  };
+  const matches = () => run(async () => (await known(), back()));
+  const differs = () => setError("Don't use this vault yet. Ask the others to check theirs, and compare the vault code under Verify in person.");
 
   useEffect(() => {
     void api()
@@ -119,8 +148,7 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
         const a = await api();
         await (d.connect === "bitbox" ? a.bitboxRegisterMultisig(account) : d.connect === "ledger" ? a.ledgerRegisterMultisig(account) : a.jadeRegisterMultisig(account));
         setStage("check");
-        // An inheritance vault's "finish set-up" note goes once this is done.
-        void useWallet.getState().refresh();
+        await known();
       } catch (e) {
         setError(errorText(e));
       }
@@ -182,12 +210,12 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
               {busy ? `Look at your ${device}…` : `Show it on my ${device}`}
             </button>
           ) : (
-            <button className="btn primary block" onClick={back}>
+            <button className="btn primary block" disabled={busy} onClick={matches}>
               <Icon name="check" size={20} /> It matches
             </button>
           )}
           {(shown || !direct) && (
-            <button className="btn block gv-danger" onClick={() => setError("Don't use this vault yet. Ask the others to check theirs, and compare the vault code under Verify in person.")}>
+            <button className="btn block gv-danger" onClick={differs}>
               It's different
             </button>
           )}
@@ -199,13 +227,30 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
       <>
         <Steps at={1} />
         {tags("QR code")}
-        <h2 className="fr-heading">Scan with {device}</h2>
+        <h2 className="fr-heading">{comparesOnScan ? "Show your signer" : `Scan with ${device}`}</h2>
         {details && <VaultQR details={details} account={account} initial={d.id === "seedsigner" ? "output" : "file"} />}
+        {comparesOnScan && (
+          <div className="gv-panel" style={{ marginTop: 12 }}>
+            <span className="cap">First address (the signer's step 4)</span>
+            <span className="addr">{details ? spaced(details.firstAddress) : "…"}</span>
+          </div>
+        )}
         <div className="gv-fill" />
         <div className="gv-foot">
-          <button className="btn primary block" onClick={() => setStage("check")}>
-            It's on my {device}
-          </button>
+          {comparesOnScan ? (
+            <>
+              <button className="btn primary block" disabled={busy || !details} onClick={matches}>
+                <Icon name="check" size={20} /> It matches
+              </button>
+              <button className="btn block gv-danger" onClick={differs}>
+                It's different
+              </button>
+            </>
+          ) : (
+            <button className="btn primary block" onClick={() => setStage("check")}>
+              It's on my {device}
+            </button>
+          )}
         </div>
       </>
     );

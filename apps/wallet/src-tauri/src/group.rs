@@ -470,10 +470,22 @@ pub async fn group_create(app: AppHandle, state: State<'_, AppState>, req: NewGr
     view(&app, &state, &group_id).await
 }
 
+/// The person behind a key's label. An inheritance vault labels the owner's
+/// two keys "Ben's phone" and "Ben's hardware wallet"; the person is "Ben".
+pub(crate) fn person_of(label: &str) -> &str {
+    let label = label.trim();
+    ["'s phone", "'s hardware wallet", "\u{2019}s phone", "\u{2019}s hardware wallet"]
+        .iter()
+        .find_map(|tail| label.strip_suffix(tail))
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(label)
+}
+
 /// Names for members who have none yet, from the vault's key slots.
 fn fill_names<'a>(names: &mut BTreeMap<String, String>, slots: impl Iterator<Item = (&'a str, &'a str)>) {
     for (holder, label) in slots {
-        let label = label.trim();
+        let label = person_of(label);
         if !label.is_empty() && label != "Someone" && !names.contains_key(holder) {
             names.insert(holder.to_string(), label.chars().take(40).collect());
         }
