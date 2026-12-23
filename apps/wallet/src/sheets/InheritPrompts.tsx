@@ -29,6 +29,8 @@ export function inheritState(role: InheritRole | undefined): { tag: string; tone
   if (role.level === 2) {
     return { tag: "RESET NOW", tone: "now", line: left === 0 ? "Your heir can now move what has unlocked" : `Unlocks for your heir in ${aboutBlocks(left ?? 0)}` };
   }
+  // The plan itself is in doubt: that outranks an early reminder.
+  if (role.heirLeft) return { tag: "HEIR HAS LEFT", tone: "now", line: "Their app no longer has this vault" };
   if (role.level === 1) return { tag: "RESET SOON", tone: "soon", line: `Unlocks for your heir in ${aboutBlocks(left ?? 0)}` };
   if (role.needsDevice) return { tag: "FINISH SET-UP", tone: "setup", line: `Show the vault to your ${role.needsDevice}` };
   return null;
@@ -36,7 +38,7 @@ export function inheritState(role: InheritRole | undefined): { tag: string; tone
 
 /** Any vault here wants attention: a dot on the Wallet tab. */
 export function useInheritAttention(): boolean {
-  return useWallet((s) => s.inherit.some((r) => (r.role === "owner" && (r.level > 0 || !!r.needsDevice)) || (r.role === "heir" && r.unlockedSat > 0)));
+  return useWallet((s) => s.inherit.some((r) => (r.role === "owner" && (r.level > 0 || !!r.needsDevice || !!r.heirLeft)) || (r.role === "heir" && r.unlockedSat > 0)));
 }
 
 // Vaults the heir took off the home screen, and claims sent from this phone.
@@ -68,7 +70,8 @@ const moduleId = (account: string) => `vault:${account}`;
 type Prompt =
   | { kind: "notice"; role: InheritRole; name: string; key: string; title: string; body: string }
   | { kind: "hardware"; role: InheritRole; name: string; key: string }
-  | { kind: "tidy"; role: InheritRole; name: string; key: string; left: boolean };
+  | { kind: "tidy"; role: InheritRole; name: string; key: string; left: boolean }
+  | { kind: "heirleft"; role: InheritRole; name: string; key: string };
 
 function candidates(inherit: InheritRole[], accounts: AccountInfo[]): Prompt[] {
   const out: Prompt[] = [];
@@ -79,6 +82,7 @@ function candidates(inherit: InheritRole[], accounts: AccountInfo[]): Prompt[] {
     if (!account) continue;
     const name = account.name;
     if (role.notice) out.push({ kind: "notice", role, name, ...role.notice });
+    if (role.role === "owner" && role.heirLeft) out.push({ kind: "heirleft", role, name, key: `inh:${role.account}:heirleft` });
     if (role.role !== "heir") continue;
     const empty = role.totalSat === 0 && held(account) === 0 && account.balance.pendingIn === 0;
     if (empty && (claimed.includes(role.account) || role.ownerLeft)) {
@@ -187,6 +191,16 @@ export function InheritPrompts() {
       ...(explain ? [] : [{ label: "What is a hardware wallet?", icon: "info" as const, run: () => setExplain(true) }]),
       { label: "Not yet", kind: "quiet", run: done },
     ];
+  } else if (p.kind === "heirleft") {
+    const heir = p.role.heirName || "Your heir";
+    icon = "warn";
+    tone = "danger";
+    title = "Your heir has left this vault";
+    body = `${heir} removed ${p.name} from their app. They won't see the countdown or be told when it unlocks, and they can't sign with you any more. Your phone and your hardware wallet still spend as before.`;
+    actions = [
+      { label: "Move the funds out", kind: "primary", icon: "up", run: () => (done(), open({ name: "move", from: account })) },
+      { label: "Keep the vault as it is", run: done },
+    ];
   } else {
     icon = "check";
     tone = "open";
@@ -224,6 +238,9 @@ export function InheritPrompts() {
             </button>
           ))}
         </div>
+        {p.kind === "heirleft" && (
+          <p className="inh-pop-note">Their key still exists. If they kept their recovery words, it can claim once the timer runs out, so reset the timer or move the funds if you don't want that.</p>
+        )}
         {p.kind === "tidy" && <p className="inh-pop-note">Hidden keeps watching: if bitcoin ever arrives at one of its addresses, the vault comes back. Deleted does not.</p>}
       </div>
     </>

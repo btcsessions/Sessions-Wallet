@@ -136,7 +136,7 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
               : def?.id === "passport-prime"
                 ? `On ${signer.label}, tap the QR icon at the bottom right and scan this. Check the amount and address, slide to sign, then scan the signed transaction it shows.`
                 : def?.id === "sessions-signer"
-                  ? `On your signer, open its wallet and choose Sign, then scan this. Check the amount and address, approve, then scan the signed transaction it shows.`
+                  ? `On your signer, open its wallet and press Scan, then scan this. Check the amount and address, approve, then scan the signed transaction it shows.`
                   : `Scan this with ${signer.label}, check the amount and address on its screen, then scan the signed transaction it shows.`}
           </p>
           <div className="qr-wrap">

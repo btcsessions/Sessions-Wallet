@@ -16,6 +16,19 @@ import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "..
 import { switchMode } from "../state/mode";
 import { useWallet } from "../state/store";
 import { walletHasCard } from "../modules/AccountModule";
+import { rememberVaultKey, vaultKeyIn } from "../hw/signerKeys";
+
+/** The vault key a Sessions Signer's pairing code also carries (its Dec 22, 2026 build onwards), if it does. */
+async function vaultKeyOf(r: ScanResult): Promise<string | null> {
+  if (r.kind === "text") return null;
+  try {
+    const { keysFromUr } = await import("../hw/ur");
+    const { Buffer } = await import("buffer");
+    return vaultKeyIn(keysFromUr(r.type, Buffer.from(r.cbor)));
+  } catch {
+    return null;
+  }
+}
 
 /** Turn whatever the device showed into text the import understands. */
 async function exportText(r: ScanResult): Promise<string> {
@@ -32,6 +45,8 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
   const { addModule, refresh, notify, close: closeSheet, open } = useWallet();
   // Added from an inheritance vault's "Secure funds": carry on to the move.
   const added = useRef<string | null>(null);
+  // A Sessions Signer's pairing code also holds its vault key: kept for later vaults.
+  const vaultKey = useRef<string | null>(null);
   const close = () => {
     if (thenSecure) return open(added.current ? { name: "inherit-secure", account: thenSecure, to: added.current } : { name: "inherit-secure", account: thenSecure });
     // A hardware wallet was just added: offer to move the extra from Spending to it.
@@ -116,6 +131,7 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
         private: useWallet.getState().privateOpen,
       });
       if (isSigner) rememberSigner(account.id, saved ? signer : "none");
+      if (isSigner && vaultKey.current) rememberVaultKey(account.id, vaultKey.current);
       const { accounts: all, layout } = useWallet.getState();
       if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
@@ -467,11 +483,12 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
                 label="Scan wallet QR"
                 title={`Scan from ${device.name}`}
                 hint="Hold steady. Animated codes fill in as you scan."
-                onResult={(r) =>
-                  exportText(r)
+                onResult={(r) => {
+                  if (isSigner) void vaultKeyOf(r).then((k) => (vaultKey.current = k));
+                  return exportText(r)
                     .then(inspect)
-                    .catch((e) => setError(errorText(e)))
-                }
+                    .catch((e) => setError(errorText(e)));
+                }}
               />
               {!showPaste ? (
                 <p style={{ textAlign: "center", margin: "14px 0 0" }}>

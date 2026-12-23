@@ -870,6 +870,8 @@ export interface InheritRole {
   notice: { key: string; title: string; body: string } | null;
   /** Heir: the owner has left the vault's group. */
   ownerLeft: boolean;
+  /** Owner: the heir has left the vault's group, so their app no longer has the vault. */
+  heirLeft?: boolean;
 }
 
 export interface ClaimQuote {

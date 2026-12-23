@@ -393,7 +393,7 @@ function seedDemo() {
       id: "hw-1",
       name: "Cold storage",
       rail: "onchain",
-      custody: { type: "hardware", device: "SeedSigner", fingerprint: "a1b2c3d4" },
+      custody: { type: "hardware", device: DEMO_HW === "Sessions Signer" ? DEMO_HW : "SeedSigner", fingerprint: "a1b2c3d4" },
       balance: { confirmed: 4_250_000, pendingIn: 120_000, pendingOut: 0 },
       receives: ["bitcoinAddress"],
       pays: ["bitcoinAddress"],
@@ -404,7 +404,7 @@ function seedDemo() {
       id: "hw-2",
       name: "Kids' savings",
       rail: "onchain",
-      custody: { type: "hardware", device: "SeedSigner", fingerprint: "a1b2c3d4" },
+      custody: { type: "hardware", device: DEMO_HW === "Sessions Signer" ? DEMO_HW : "SeedSigner", fingerprint: "a1b2c3d4" },
       balance: { confirmed: 610_000, pendingIn: 0, pendingOut: 0 },
       receives: ["bitcoinAddress"],
       pays: ["bitcoinAddress"],
@@ -1982,6 +1982,7 @@ export const mockApi: WalletApi = {
         needsDevice: v.role === "owner" && !mockSeen.has(`registered:${account}`) && new URLSearchParams(location.search).has("unregistered") ? DEMO_HW : null,
         notice,
         ownerLeft: new URLSearchParams(location.search).has("ownerleft") && v.role === "heir",
+        heirLeft: new URLSearchParams(location.search).has("heirleft") && v.role === "owner",
       };
     });
   },

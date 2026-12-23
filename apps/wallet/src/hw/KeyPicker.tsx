@@ -9,6 +9,8 @@ import { BitboxProgress, useBitboxProgress } from "./BitboxProgress";
 import { DEVICES, DeviceIcon, jadeLiveHint, viaFor, type DeviceDef } from "./devices";
 import { LedgerProgress, useLedgerProgress } from "./LedgerProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "./JadeProgress";
+import { useWallet } from "../state/store";
+import { pairedSigners, rememberVaultKey } from "./signerKeys";
 import { SignerUnlockSheet, UnlockSignerButton } from "./SignerUnlock";
 import { isMobile } from "./trezor";
 
@@ -27,7 +29,7 @@ const QR_HINT: Record<string, string> = {
   jade: "On Jade: Options › Wallet › Export Xpub. Choose Multisig and Native SegWit, then scan the QR.",
   seedsigner: "On SeedSigner: load your seed, then Export Xpub › Multisig › Native SegWit › Sparrow. Scan the animated QR.",
   // "Pair app › Sessions Wallet" shows the single-key account; a vault key is under Other app.
-  "sessions-signer": "On your signer: open the wallet, then Pair app › Other app › Multisig › Native Segwit › Animated. Show the QR and scan it here.",
+  "sessions-signer": "On your signer: open the wallet, then Pair app › Sessions Wallet. Scan the QR here. (A signer build from before Dec 22: Pair app › Other app › Multisig › Native Segwit › Animated.)",
 };
 
 type Source = { kind: "phone" } | { kind: "device"; def: DeviceDef } | { kind: "other" };
@@ -64,6 +66,7 @@ export function KeyPicker({
   const [jadeMode, setJadeMode] = useState<JadeMode>("ble");
   const [paste, setPaste] = useState("");
   const [unlocking, setUnlocking] = useState(false);
+  const accounts = useWallet((s) => s.accounts);
   const file = useRef<HTMLInputElement>(null);
 
   const accept = async (k: VaultKey, label: string) => {
@@ -79,6 +82,12 @@ export function KeyPicker({
     try {
       const k = await (await api()).vaultReadKey(text);
       const source = device && k.source.type === "external" ? { type: "device" as const, device } : k.source;
+      // A Sessions Signer already paired here as a hardware wallet: keep its
+      // vault key, so the next vault offers "Use my Sessions Signer".
+      if (device === "Sessions Signer") {
+        const paired = accounts.find((a) => a.custody.type === "hardware" && a.custody.device === device && a.custody.fingerprint.toLowerCase() === k.fingerprint.toLowerCase());
+        if (paired) rememberVaultKey(paired.id, text.trim());
+      }
       await accept({ ...k, source }, label);
     } catch (e) {
       setError(errorText(e));
@@ -133,12 +142,30 @@ export function KeyPicker({
     </p>
   );
 
+  // Sessions Signers paired on this device after their two-key QR: their vault key is already here.
+  const paired = !only || only.includes("sessions-signer") || only.includes("qr") ? pairedSigners(accounts) : [];
+
   if (!source) {
     return (
       <Sheet title={only ? "Your hardware key" : `Key ${index + 1}`} left={back}>
         <p className="group-note" style={{ marginTop: 0 }}>
           {only ? "Your second key lives on a hardware wallet. Only devices that can sign for this kind of vault are listed." : "Where does this key live? Use a different device or person for each key, so losing one never costs you two."}
         </p>
+        {paired.length > 0 && (
+          <div className="paired-signers">
+            {paired.map((s) => (
+              <button key={s.account} className="paired-signer" disabled={busy || taken.includes(s.fingerprint)} onClick={() => void read(s.key, "Sessions Signer", "Sessions Signer")}>
+                <DeviceIcon device="Sessions Signer" size={34} />
+                <span className="paired-signer-text">
+                  <strong>Use my Sessions Signer</strong>
+                  <span>{taken.includes(s.fingerprint) ? "Already in this vault" : `${s.name} · ${s.fingerprint.toUpperCase()} · already paired, nothing to scan`}</span>
+                </span>
+                <Icon name="chevron" size={18} />
+              </button>
+            ))}
+            <p className="paired-signers-or">Or add another device</p>
+          </div>
+        )}
         <div className="device-grid">
           {!only && (
             <button className="device-card featured" disabled={phoneUsed || busy} onClick={() => (setSource({ kind: "phone" }), void fromPhone())}>

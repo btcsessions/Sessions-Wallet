@@ -61,6 +61,9 @@ struct Local {
     /// Heir: the owner is no longer in the vault's group (they left it).
     #[serde(default)]
     owner_left: bool,
+    /// Owner: the heir is no longer in the vault's group (they left it).
+    #[serde(default)]
+    heir_left: bool,
     /// Owner: the vault's hardware wallet has been shown the vault from this
     /// phone (registered on it, or it has signed for it).
     #[serde(default)]
@@ -270,6 +273,9 @@ pub struct InheritRole {
     pub notice: Option<DueNotice>,
     /// Heir: the owner has left the vault's group.
     pub owner_left: bool,
+    /// Owner: the heir has left the vault's group, so their app no longer
+    /// has the vault. Nothing on the chain changes.
+    pub heir_left: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -288,6 +294,12 @@ pub(crate) fn level(left: Option<u32>, reminders: &[u32; 3]) -> u8 {
         Some(l) if l <= reminders[0] => 1,
         Some(_) => 0,
     }
+}
+
+/// The other person is no longer in the group. An empty list is no answer
+/// (the group couldn't be read), so it never counts as having left.
+fn has_left(members: &[String], other: &str) -> bool {
+    !members.is_empty() && !members.iter().any(|m| m == other)
 }
 
 /// The hardware wallets that must be shown an inheritance vault before they
@@ -339,6 +351,7 @@ pub async fn inherit_roles(state: State<'_, AppState>) -> Result<Vec<InheritRole
             needs_device: if role == Role::Owner { needs_device(&state, &f, local.device_shown) } else { None },
             notice,
             owner_left: role == Role::Heir && local.owner_left,
+            heir_left: role == Role::Owner && local.heir_left,
             owner_name: v.owner_name,
             heir_name: v.heir_name,
         });
@@ -718,15 +731,25 @@ pub(crate) async fn tick(app: &AppHandle, state: &AppState) {
         if let Some(at) = asked {
             RESET_ASKED.lock().unwrap_or_else(|e| e.into_inner()).insert(id.0.clone(), at);
         }
-        // Heir: has the owner left the group? (Only a clear answer counts:
-        // a list we couldn't read changes nothing.)
-        if role == Role::Heir && due_every(&OWNER_LOOKED, &id.0, now, 300) {
+        // Has the other person left the group? The heir looks for the
+        // owner (the first key's holder), the owner for the heir (the
+        // last key's). Only a clear answer counts: a list we couldn't read
+        // changes nothing.
+        if due_every(&OWNER_LOOKED, &id.0, now, 300) {
             if let Some(v) = group::vault_for_account(state, &id.0) {
-                let owner = f.keys.first().and_then(|k| k.holder.as_ref()).and_then(|h| crate::nostr_id::parse_pubkey(&h.npub).ok());
-                if let (Some(owner), Ok(m)) = (owner, group::marmot(app).members(&v.group_id).await) {
-                    let left = !m.members.is_empty() && !m.members.contains(&owner);
-                    if load(state).get(&id.0).is_some_and(|l| l.owner_left) != left {
-                        let _ = update(state, &id.0, |l| l.owner_left = left);
+                let theirs = if role == Role::Heir { f.keys.first() } else { f.keys.last() };
+                let other = theirs.and_then(|k| k.holder.as_ref()).and_then(|h| crate::nostr_id::parse_pubkey(&h.npub).ok());
+                if let (Some(other), Ok(m)) = (other, group::marmot(app).members(&v.group_id).await) {
+                    let left = has_left(&m.members, &other);
+                    let was = load(state).get(&id.0).is_some_and(|l| if role == Role::Heir { l.owner_left } else { l.heir_left });
+                    if was != left {
+                        let _ = update(state, &id.0, |l| if role == Role::Heir { l.owner_left = left } else { l.heir_left = left });
+                    }
+                    if left && role == Role::Owner {
+                        // Said once by the phone itself; the wallet's own
+                        // pop-up has a key of its own (`…:heirleft`).
+                        let heir = name_of(f.keys.last(), "Your heir");
+                        notify(state, &format!("inh:{}:heirleft:notice", id.0), &format!("{}: your heir has left this vault", f.name), &format!("{heir} removed it from their app. Open the wallet to see what that means."));
                     }
                 }
             }
@@ -889,6 +912,15 @@ mod tests {
         // The one-day test timer: 12 hours, then about 2 hours.
         let r = owner_reminders(144);
         assert_eq!((level(Some(73), &r), level(Some(72), &r), level(Some(14), &r)), (0, 1, 2));
+    }
+
+    #[test]
+    fn leaving_needs_a_clear_answer() {
+        let list = |m: &[&str]| m.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(has_left(&list(&["me"]), "them"));
+        assert!(!has_left(&list(&["me", "them"]), "them"));
+        // A list that couldn't be read says nothing.
+        assert!(!has_left(&[], "them"));
     }
 
     #[test]

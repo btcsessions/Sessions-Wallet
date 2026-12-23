@@ -1507,6 +1507,48 @@ button {
   margin-bottom: 24px;
 }
 
+/* A paired Sessions Signer offered as a vault key: one tap, above the device list */
+.paired-signers {
+  margin: 14px 0 4px;
+}
+.paired-signer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  text-align: left;
+  border: 1.5px solid var(--accent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--label);
+}
+.paired-signer + .paired-signer {
+  margin-top: 8px;
+}
+.paired-signer:disabled {
+  opacity: 0.5;
+}
+.paired-signer-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.paired-signer-text strong {
+  font-size: 16px;
+}
+.paired-signer-text span {
+  font-size: 13px;
+  color: var(--label-2);
+}
+.paired-signers-or {
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--label-2);
+  text-align: center;
+}
 .device-card {
   display: flex;
   flex-direction: column;

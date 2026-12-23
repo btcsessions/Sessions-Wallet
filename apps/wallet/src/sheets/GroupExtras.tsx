@@ -38,7 +38,7 @@ function plan(device: string, timed: boolean) {
       how: "QR code",
       steps: [
         "Open your signer's wallet. If it's locked, tap Unlock signer below.",
-        "On the signer's home screen, press Sign. That opens its scanner.",
+        "On the signer's home screen, press Scan.",
         "Scan the QR this phone shows next.",
         "Check the rules and keys it shows, then compare the first address with this phone's.",
       ],
