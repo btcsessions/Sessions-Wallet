@@ -9,6 +9,7 @@ import { BitboxProgress, useBitboxProgress } from "./BitboxProgress";
 import { DEVICES, DeviceIcon, jadeLiveHint, viaFor, type DeviceDef } from "./devices";
 import { LedgerProgress, useLedgerProgress } from "./LedgerProgress";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "./JadeProgress";
+import { SignerUnlockSheet, UnlockSignerButton } from "./SignerUnlock";
 import { isMobile } from "./trezor";
 
 /** The multisig (BIP48) key in whatever a device's QR showed. */
@@ -21,13 +22,12 @@ export async function keyTextFromScan(r: ScanResult): Promise<string> {
   if (!multi) throw new Error("That's a single-signature export. On the device, choose the Multisig export");
   return multi;
 }
-
 const QR_HINT: Record<string, string> = {
   "passport-prime": "On Prime: open Bitcoin Wallet, tap your account, then Connect Wallet › Sparrow › Multisig. Scan the animated QR.",
   jade: "On Jade: Options › Wallet › Export Xpub. Choose Multisig and Native SegWit, then scan the QR.",
   seedsigner: "On SeedSigner: load your seed, then Export Xpub › Multisig › Native SegWit › Sparrow. Scan the animated QR.",
   // "Pair app › Sessions Wallet" shows the single-key account; a vault key is under Other app.
-  "sessions-signer": "On your signer: open the wallet, then Pair app › Other app › Multisig › Native Segwit › Sparrow. Scan the animated QR.",
+  "sessions-signer": "On your signer: open the wallet, then Pair app › Other app › Multisig › Native Segwit › Animated. Show the QR and scan it here.",
 };
 
 type Source = { kind: "phone" } | { kind: "device"; def: DeviceDef } | { kind: "other" };
@@ -63,6 +63,7 @@ export function KeyPicker({
   const ledger = useLedgerProgress(talking && def?.connect === "ledger");
   const [jadeMode, setJadeMode] = useState<JadeMode>("ble");
   const [paste, setPaste] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const file = useRef<HTMLInputElement>(null);
 
   const accept = async (k: VaultKey, label: string) => {
@@ -216,6 +217,7 @@ export function KeyPicker({
   }
 
   const d = source.def;
+  if (unlocking) return <SignerUnlockSheet onBack={() => setUnlocking(false)} />;
   const direct = d.connect === "trezor" || d.connect === "bitbox" || d.connect === "ledger" || (d.connect === "jade" && jadeMode === "ble");
   return (
     <Sheet title={d.name} left={back}>
@@ -254,6 +256,7 @@ export function KeyPicker({
             hint="Scan the multisig key QR."
             onResult={(r) => void scanned(r, d.name, d.name)}
           />
+          {d.id === "sessions-signer" && <UnlockSignerButton onClick={() => setUnlocking(true)} />}
         </>
       )}
       {errorLine}

@@ -5,6 +5,7 @@ import { Icon } from "../components/Icon";
 import { QR, Sheet, useBusy } from "../components/ui";
 import { errorText } from "../format";
 import { deviceFor } from "../hw/devices";
+import { SignerUnlockSheet, UnlockSignerButton } from "../hw/SignerUnlock";
 import { useGroups } from "../state/groups";
 import { useWallet } from "../state/store";
 import { Points, useError } from "./GroupParts";
@@ -36,8 +37,8 @@ function plan(device: string, timed: boolean) {
     return {
       how: "QR code",
       steps: [
-        "Turn on your signer and open its wallet: Unlock, or load its words.",
-        "On the signer: Tools › Saved wallet › Shared wallets › Add by scanning.",
+        "Open your signer's wallet. If it's locked, tap Unlock signer below.",
+        "On the signer's home screen, press Sign. That opens its scanner.",
         "Scan the QR this phone shows next.",
         "Check the rules and keys it shows, then compare the first address with this phone's.",
       ],
@@ -118,6 +119,7 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
   const [stage, setStage] = useState<"intro" | "qr" | "check">("intro");
   const [details, setDetails] = useState<VaultDetails | null>(null);
   const [shown, setShown] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
   const [busy, run] = useBusy();
   const [setError, errorLine] = useError();
   const back = () => open({ name: "account", id: account });
@@ -185,6 +187,8 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
     </button>
   );
   const direct = d.connect === "bitbox" || d.connect === "jade" || d.connect === "trezor" || d.connect === "ledger";
+
+  if (unlocking) return <SignerUnlockSheet onBack={() => setUnlocking(false)} />;
 
   let body: ReactNode;
   if (stage === "check") {
@@ -302,6 +306,7 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
           <button className="btn primary block" disabled={busy} onClick={register}>
             {p.kind === "qr" && <Icon name="scan" size={20} />} {busy ? `Confirm on your ${device}…` : p.button}
           </button>
+          {d.id === "sessions-signer" && <UnlockSignerButton onClick={() => setUnlocking(true)} />}
           <p className="gv-foot-note">{p.foot}</p>
         </div>
       </>

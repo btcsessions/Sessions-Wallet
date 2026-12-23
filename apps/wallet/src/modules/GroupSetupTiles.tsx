@@ -29,7 +29,7 @@ export function GroupSetupTiles({ editing = false }: { editing?: boolean }) {
               {g.name}
             </div>
             <div className="balance-line">
-              <button style={{ textAlign: "left" }} disabled={editing} onClick={() => open({ name: "group", groupId: g.groupId })} aria-label={`${g.name}: ${keys ? `${g.keysIn} of ${g.total} keys added` : `${g.people} of ${g.total} people in`}. ${mine ? "Finish setup" : "Being set up"}`}>
+              <button style={{ textAlign: "left" }} data-tile-open disabled={editing} onClick={() => open({ name: "group", groupId: g.groupId })} aria-label={`${g.name}: ${keys ? `${g.keysIn} of ${g.total} keys added` : `${g.people} of ${g.total} people in`}. ${mine ? "Finish setup" : "Being set up"}`}>
                 <div className="big-stat num fit" style={{ ["--len" as string]: 6 }}>
                   {keys ? g.keysIn : g.people} of {g.total}
                 </div>

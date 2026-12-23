@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Icon } from "../components/Icon";
-import { QR, SelectRow, useSecureScreen } from "../components/ui";
+import { QR, SelectRow, Sheet, useSecureScreen } from "../components/ui";
 import { errorText } from "../format";
 import { useWallet } from "../state/store";
-import { deviceFor } from "./devices";
+import { DeviceIcon, deviceFor } from "./devices";
 
 /**
  * Sessions Signer: a SeedSigner-style signer that can keep a wallet on its
@@ -95,5 +95,38 @@ export function SignerUnlockCode({ signer, onSigner, notice }: { signer: number;
         </div>
       )}
     </>
+  );
+}
+
+/** "Unlock signer": the button a vault's screens carry wherever the signer has to be awake. */
+export function UnlockSignerButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button className="btn block" style={{ marginTop: 10 }} onClick={onClick}>
+      <Icon name="lock" size={16} />
+      Unlock signer
+    </button>
+  );
+}
+
+/** The unlock code on a screen of its own, for a signer that holds a vault's key. */
+export function SignerUnlockSheet({ onBack }: { onBack: () => void }) {
+  const [signer, setSigner] = useState(0);
+  return (
+    <Sheet
+      title="Unlock signer"
+      left={
+        <button className="text-button" onClick={onBack}>
+          Back
+        </button>
+      }
+    >
+      <div className="hw-hero" style={{ width: 64, height: 64, borderRadius: 18, marginBottom: 12 }}>
+        <DeviceIcon device="Sessions Signer" size={38} />
+      </div>
+      <SignerUnlockCode signer={signer} onSigner={setSigner} notice="On your signer, press Unlock and scan this code. It stays unlocked until you switch it off. New signer? Choose Save to device and scan it." />
+      <button className="btn primary block" style={{ marginTop: 14 }} onClick={onBack}>
+        Done
+      </button>
+    </Sheet>
   );
 }

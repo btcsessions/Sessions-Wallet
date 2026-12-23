@@ -119,9 +119,14 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
       const { accounts: all, layout } = useWallet.getState();
       if (!walletHasCard([...all, account], layout, account)) await addModule({ id: `hardware:${account.id}`, size: "small" });
       await refresh();
-      notify("ok", `Added ${account.name}`);
       added.current = account.id;
-      if (direct && accountNo === "0" && !thenSecure) void lookForMore(account.name);
+      const staysOpen = direct && accountNo === "0" && !thenSecure;
+      // When "Keep Spending light?" opens straight after, it says the wallet
+      // was added itself; a toast on top of it covered its Turn on button.
+      const now = useWallet.getState();
+      const offerNext = !staysOpen && !thenSecure && !now.privateOpen && !!sweepOfferFor(now.accounts, now.synced.sweep);
+      if (!offerNext) notify("ok", `Added ${account.name}`);
+      if (staysOpen) void lookForMore(account.name);
       else close();
     });
 

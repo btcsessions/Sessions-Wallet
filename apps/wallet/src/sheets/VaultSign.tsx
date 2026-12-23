@@ -8,10 +8,12 @@ import { CopyButton, Sheet, useBusy } from "../components/ui";
 import { errorText, formatSats } from "../format";
 import { BitboxProgress, useBitboxProgress } from "../hw/BitboxProgress";
 import { deviceFor } from "../hw/devices";
+import { SignerUnlockSheet, UnlockSignerButton } from "../hw/SignerUnlock";
 import { JadeModeSwitch, JadeProgress, useJadeProgress, type JadeMode } from "../hw/JadeProgress";
 import { LedgerProgress, useLedgerProgress } from "../hw/LedgerProgress";
 import { isMobile } from "../hw/trezor";
 import { useWallet } from "../state/store";
+import { VaultQR, useVault } from "./VaultPanel";
 import { KeyIcon, sourceText } from "./VaultSheet";
 
 async function psbtFromScan(r: ScanResult): Promise<string> {
@@ -40,6 +42,8 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
   const direct = def && (def.connect === "bitbox" || def.connect === "trezor" || def.connect === "ledger" || (def.connect === "jade" && mode === "ble"));
 
   const timed = useWallet((s) => s.inherit.some((r) => r.account === account));
+  const [unlocking, setUnlocking] = useState(false);
+  const [notKnown, setNotKnown] = useState(false);
   /** A hardware wallet that has signed for an inheritance vault has plainly been shown it. */
   const knowsTheVault = () => {
     if (signer.source.type !== "device") return;
@@ -91,6 +95,9 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
       }
     });
 
+  if (unlocking) return <SignerUnlockSheet onBack={() => setUnlocking(false)} />;
+  if (notKnown) return <WalletNotKnown account={account} onBack={() => setNotKnown(false)} />;
+
   return (
     <Sheet
       title={`Sign with ${signer.label}`}
@@ -129,7 +136,7 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
               : def?.id === "passport-prime"
                 ? `On ${signer.label}, tap the QR icon at the bottom right and scan this. Check the amount and address, slide to sign, then scan the signed transaction it shows.`
                 : def?.id === "sessions-signer"
-                  ? `On your signer, open its wallet and choose Sign, then scan this. Check the amount and address, approve, then scan the signed transaction it shows.${timed ? ' If it says "Wallet not known", choose Scan descriptor and show it the QR under Vault options › Export › QR code.' : ""}`
+                  ? `On your signer, open its wallet and choose Sign, then scan this. Check the amount and address, approve, then scan the signed transaction it shows.`
                   : `Scan this with ${signer.label}, check the amount and address on its screen, then scan the signed transaction it shows.`}
           </p>
           <div className="qr-wrap">
@@ -146,6 +153,14 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
                 .catch((e) => setError(errorText(e)))
             }
           />
+          {def?.id === "sessions-signer" && <UnlockSignerButton onClick={() => setUnlocking(true)} />}
+          {def?.id === "sessions-signer" && timed && (
+            <p style={{ textAlign: "center", margin: "12px 0 0" }}>
+              <button className="text-button" onClick={() => setNotKnown(true)}>
+                Wallet not known?
+              </button>
+            </p>
+          )}
           <div style={{ display: "flex", gap: 10, margin: "12px 0" }}>
             <button className="btn block" disabled={busy} onClick={() => shareFile(true)}>
               Share PSBT
@@ -171,6 +186,36 @@ export function SignWith({ signer, account, psbt, onSigned, onBack }: { signer: 
           <Icon name="warn" size={14} /> {error}
         </p>
       )}
+    </Sheet>
+  );
+}
+
+/** The signer says "Wallet not known": why, and the vault's QR to show it. */
+function WalletNotKnown({ account, onBack }: { account: string; onBack: () => void }) {
+  const { details } = useVault(account);
+  return (
+    <Sheet
+      title="Wallet not known?"
+      left={
+        <button className="text-button" onClick={onBack}>
+          Back
+        </button>
+      }
+    >
+      <p className="notice">
+        Your signer hasn't been shown this vault, or it kept it only until power off. On the signer, choose Scan descriptor and scan this. Check what it shows, choose Save to device, and it carries on to the
+        transaction.
+      </p>
+      {details && <VaultQR details={details} account={account} />}
+      {details && (
+        <div className="gv-panel" style={{ marginTop: 12 }}>
+          <span className="cap">First address (the signer's step 4)</span>
+          <span className="addr">{details.firstAddress.replace(/(.{4})/g, "$1 ").trim()}</span>
+        </div>
+      )}
+      <button className="btn primary block" style={{ marginTop: 14 }} onClick={onBack}>
+        Back to signing
+      </button>
     </Sheet>
   );
 }

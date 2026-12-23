@@ -1505,22 +1505,41 @@ pub async fn group_summary(app: AppHandle, state: State<'_, AppState>) -> Result
     pump(&app, &state).await
 }
 
+/// Seconds between rounds of the group vault loop, and while a vault is
+/// still being set up on this phone.
+const ROUND_SECS: u64 = 12;
+const FAST_ROUND_SECS: u64 = 3;
+
 /// Runs for the life of the app: while the wallet is open and has a group
 /// vault, pump every few seconds and tell the screen when something changed.
 pub async fn run(app: AppHandle) {
     use tauri::Emitter;
     let mut last: Option<Summary> = None;
+    // While a vault is being set up here, look four times as often: each
+    // phone waits on the other's last message, and two slow rounds in a row
+    // made a finished vault take most of a minute to show. A round only
+    // reads what the messaging library has already stored on this phone;
+    // what it sends is paced by `should_send`, not by the round.
+    let mut setting_up = false;
+    let mut waited: u64 = 0;
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        tokio::time::sleep(std::time::Duration::from_secs(if setting_up { FAST_ROUND_SECS } else { ROUND_SECS })).await;
         let state = app.state::<AppState>();
         if state.inner.lock().await.is_none() {
             last = None;
+            setting_up = false;
             continue;
         }
         // Inheritance vaults: key checks, and reminders that have come due.
-        crate::inherit::tick(&app, &state).await;
+        // These keep their own pace, about every twelve seconds.
+        waited += if setting_up { FAST_ROUND_SECS } else { ROUND_SECS };
+        if waited >= ROUND_SECS {
+            waited = 0;
+            crate::inherit::tick(&app, &state).await;
+        }
         match pump(&app, &state).await {
             Ok(now) => {
+                setting_up = !now.setups.is_empty();
                 if last.as_ref() != Some(&now) {
                     let _ = app.emit("group://changed", &now);
                     last = Some(now);
