@@ -434,6 +434,28 @@ function seedDemo() {
   }
   // Preview (?inherit=…): an inheritance vault, as its owner or its heir.
   if (inheritPreview()) seedInherit(inheritPreview()!);
+  // Preview (?slowkey): an inheritance vault mid set-up, where this phone's own key hasn't reached the group yet.
+  if (typeof location !== "undefined" && /[?&]slowkey\b/.test(location.search)) {
+    const slots = [
+      { holder: ME, label: "Ben's phone" },
+      { holder: ME, label: "Ben's Ledger" },
+      { holder: MOM, label: "Sam" },
+    ];
+    const filled = (fp: string, device: string) => ({ key: fakeKey(fp), fingerprint: fp, device, confirmed: false });
+    groups.set("g-slowkey", {
+      vault: { groupId: "g-slowkey", name: "Family vault", threshold: 2, total: 3, creator: true, proposal: "p1", account: null, names: { [ME]: "Ben", [MOM]: "Sam" }, created: now(), myDevice: "Ledger", timer: 52_560 },
+      members: [ME, MOM],
+      code: null,
+      setup: {
+        proposal: { id: "p1", name: "Family vault", threshold: 2, slots, network: "bitcoin", timer: 52_560 },
+        proposer: ME,
+        slots: [{ ...slots[0], key: null, fingerprint: null, device: null, confirmed: false }, { ...slots[1], ...filled("5c9e228d", "Ledger") }, { ...slots[2], ...filled("0f056943", "This phone") }],
+        descriptor: null, hash: null, firstAddress: null, finalized: false, ready: false, problems: [],
+      },
+      waiting: [],
+    });
+    layout = { ...layout, advanced: true };
+  }
   const t = now();
   // Preview (?silent=on|off|scan|error): a hot on-chain account, with
   // silent payments in that state.

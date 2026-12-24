@@ -384,6 +384,39 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** For the support details: how many relays are really connected right now. Counts only. */
+    @Command
+    fun relayHealth(invoke: Invoke) {
+        run(invoke, "relayHealth") {
+            val (m, _) = ready()
+            val h = m.relayHealth()
+            JSObject()
+                .put("total", h.totalRelays.toInt())
+                .put("connected", h.connected.toInt())
+                .put("connecting", h.connecting.toInt())
+                .put("disconnected", h.disconnected.toInt())
+                .put("attempts", h.connectionAttempts.toInt())
+                .put("successes", h.connectionSuccesses.toInt())
+                .put("forwarderRunning", h.notificationForwarderRunning)
+        }
+    }
+
+    /** For the support details: whether this group has fallen out of step on this device. Flags and counts only. */
+    @Command
+    fun recovery(invoke: Invoke) {
+        val args = invoke.parseArgs(GroupArgs::class.java)
+        run(invoke, "recovery") {
+            val (m, a) = ready()
+            val r = m.groupRecoveryStatus(a, args.groupId)
+            JSObject()
+                .put("automaticRecoveryFailed", r.automaticRecoveryFailed)
+                .put("historyMayBeIncomplete", r.historyMayBeIncomplete)
+                .put("rejoinInvitations", r.rejoinInvitations.size)
+                .put("pendingReinvites", r.pendingReinvites.toInt())
+                .put("failedReinvites", r.failedReinvites.toInt())
+        }
+    }
+
     @Command
     fun send(invoke: Invoke) {
         val args = invoke.parseArgs(SendArgs::class.java)

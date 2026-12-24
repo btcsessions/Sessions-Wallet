@@ -232,7 +232,8 @@ export function GroupHardwareSheet({ account, device }: { account: string; devic
         <Steps at={1} />
         {tags("QR code")}
         <h2 className="fr-heading">{comparesOnScan ? "Show your signer" : `Scan with ${device}`}</h2>
-        {details && <VaultQR details={details} account={account} initial={d.id === "seedsigner" ? "output" : "file"} />}
+        {comparesOnScan && <p className="gv-sub">On your Sessions Signer's home screen, choose Scan and scan this.</p>}
+        {details && <VaultQR details={details} account={account} bare={comparesOnScan} initial={d.id === "seedsigner" ? "output" : "file"} />}
         {comparesOnScan && (
           <div className="gv-panel" style={{ marginTop: 12 }}>
             <span className="cap">First address (the signer's step 4)</span>

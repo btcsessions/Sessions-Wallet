@@ -94,6 +94,30 @@ pub struct Members {
     pub admins: Vec<String>,
 }
 
+/// How many of the messaging relays are really connected right now.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RelayHealth {
+    pub total: u32,
+    pub connected: u32,
+    pub connecting: u32,
+    pub disconnected: u32,
+    pub attempts: u32,
+    pub successes: u32,
+    pub forwarder_running: bool,
+}
+
+/// Whether a group has fallen out of step on this device, as the library sees it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Recovery {
+    pub automatic_recovery_failed: bool,
+    pub history_may_be_incomplete: bool,
+    pub rejoin_invitations: u32,
+    pub pending_reinvites: u32,
+    pub failed_reinvites: u32,
+}
+
 /// A message as stored by the runtime (sender authenticated by the group).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -224,6 +248,16 @@ impl<R: Runtime> Marmot<R> {
 
     pub async fn members(&self, group: &str) -> Result<Members> {
         call!(self, "members", serde_json::json!({ "groupId": group }))
+    }
+
+    /// For the support details. Reads the library's own state: nothing is sent.
+    pub async fn relay_health(&self) -> Result<RelayHealth> {
+        call!(self, "relayHealth", serde_json::json!({}))
+    }
+
+    /// For the support details. Reads the library's own state: nothing is sent.
+    pub async fn recovery(&self, group: &str) -> Result<Recovery> {
+        call!(self, "recovery", serde_json::json!({ "groupId": group }))
     }
 
     /// A wallet message (custom kind) to the group.

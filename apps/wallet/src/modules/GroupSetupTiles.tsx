@@ -18,7 +18,17 @@ export function GroupSetupTiles({ editing = false }: { editing?: boolean }) {
         return (
           // While the home screen is being edited the card stays in view,
           // dimmed: it can't be moved or resized until the vault is finished.
-          <div className={`tile${editing ? " setup-waiting" : ""}`} data-size="small" key={g.groupId} aria-disabled={editing || undefined}>
+          <div
+            className={`tile${editing ? " setup-waiting" : ""}`}
+            data-size="small"
+            key={g.groupId}
+            aria-disabled={editing || undefined}
+            // The whole card opens the vault, not only its button (which handles its own tap).
+            onClick={(e) => {
+              if (editing || (e.target as HTMLElement).closest("button")) return;
+              open({ name: "group", groupId: g.groupId });
+            }}
+          >
             <TileArt tint="var(--rail-vault)">
               <span className="art-glyph">
                 <Icon name="groupVault" size={112} stroke={1} />

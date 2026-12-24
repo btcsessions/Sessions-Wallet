@@ -1230,13 +1230,40 @@ button {
   font-size: 17px;
 }
 
+/* Explainer notes, one look everywhere: a quiet outlined card with a round mark
+   at the left ("i"; "!" in red for warnings; a check in green for good news).
+   A note that brings its own icon or spinner keeps it and gets no mark. */
 .notice {
-  background: color-mix(in srgb, var(--accent) 12%, var(--card));
-  border-radius: 12px;
-  padding: 12px 14px;
+  --note: var(--accent);
+  --note-ink: var(--on-accent);
+  position: relative;
+  background: color-mix(in srgb, var(--label) 4%, transparent);
+  border: 1px solid var(--separator);
+  border-radius: 14px;
+  padding: 12px 14px 12px 46px;
   font-size: 15px;
-  line-height: 1.4;
+  line-height: 1.45;
+  color: var(--label);
   margin: 0 0 18px;
+}
+.notice::before {
+  content: "i";
+  position: absolute;
+  left: 13px;
+  top: 12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--note);
+  color: var(--note-ink);
+  font: 700 14px/22px ui-rounded, system-ui, sans-serif;
+  text-align: center;
+}
+.notice:has(> svg, > .spinner) {
+  padding-left: 14px;
+}
+.notice:has(> svg, > .spinner)::before {
+  content: none;
 }
 
 .notice strong {
@@ -1824,13 +1851,6 @@ button {
 [data-skin="sessions"] .segmented button {
   border-radius: 3px;
   font-weight: 700;
-}
-
-/* Callouts: caution is orange-soft with an orange rule. */
-[data-skin="sessions"] .notice {
-  background: var(--accent-soft);
-  border-left: 4px solid var(--accent);
-  border-radius: 4px;
 }
 
 [data-skin="sessions"] .sheet {
@@ -2634,10 +2654,14 @@ button {
   color: var(--accent);
 }
 
-.notice.ok,
-[data-skin="sessions"] .notice.ok {
-  background: color-mix(in srgb, var(--green) 14%, var(--card));
-  border-left-color: var(--green);
+.notice.ok {
+  --note: var(--green);
+  --note-ink: #fff;
+  border-color: color-mix(in srgb, var(--green) 55%, transparent);
+}
+.notice.ok::before {
+  content: "\2713";
+  font-size: 13px;
 }
 .notice.ok svg {
   color: var(--green);
@@ -2895,8 +2919,12 @@ button {
   letter-spacing: 0;
 }
 .notice.danger {
-  border-left-color: var(--red);
-  background: color-mix(in srgb, var(--red) 12%, transparent);
+  --note: var(--red);
+  --note-ink: #fff;
+  border-color: color-mix(in srgb, var(--red) 60%, transparent);
+}
+.notice.danger::before {
+  content: "!";
 }
 .key-row {
   align-items: center;

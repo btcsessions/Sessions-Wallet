@@ -358,7 +358,7 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!myKeyMissing) return setSlow(false);
-    const t = setTimeout(() => setSlow(true), 20_000);
+    const t = setTimeout(() => setSlow(true), 8_000);
     return () => clearTimeout(t);
   }, [myKeyMissing]);
   const sendKey = () =>
@@ -402,7 +402,9 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
           {view.vault.timer && !view.vault.creator
             ? "Nothing for you to do. This phone adds its key by itself, and the vault finishes when the owner's keys are in."
             : s
-              ? "The vault finishes by itself when the last key arrives."
+              ? myKeyMissing
+                ? "This phone is adding its key by itself. Nothing for you to do."
+                : "The vault finishes by itself when the last key arrives."
               : "You'll add your key once everyone is in."}
         </p>
         <div className="group" style={{ marginTop: 24 }}>
@@ -410,17 +412,21 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
             // Someone with two keys (an inheritance vault's owner) is done when both are in.
             const theirs = s?.slots.filter((x) => x.holder === p.pubkey) ?? [];
             const slot = theirs.length && theirs.every((x) => x.key) ? theirs[theirs.length - 1] : theirs.find((x) => !x.key);
+            // This phone's own key is on its way: say so, rather than "Not yet" as if the person had something left to do.
+            const sending = myKeyMissing && s!.slots[mySlot!]?.holder === p.pubkey;
             return (
               <div className="gv-person" key={p.pubkey}>
                 <Av name={p.name} tone={p.tone} />
                 <span className="who">
                   <b>{p.shown}</b>
-                  <small>{slot?.key ? (theirs.length > 1 ? "Both keys added" : (slot.device ?? "Key added")) : s ? (theirs.some((x) => x.key) ? "One key to go" : "Hasn't added a key") : "In"}</small>
+                  <small>{slot?.key ? (theirs.length > 1 ? "Both keys added" : (slot.device ?? "Key added")) : sending ? "Adding this phone's key…" : s ? (theirs.some((x) => x.key) ? "One key to go" : "Hasn't added a key") : "In"}</small>
                 </span>
                 {slot?.key || !s ? (
                   <span className="ok" aria-label="Done">
                     <Icon name="check" size={20} stroke={2.6} />
                   </span>
+                ) : sending ? (
+                  <span className="spinner small" role="status" aria-label="Adding this phone's key" />
                 ) : (
                   <span className="later">Not yet</span>
                 )}
@@ -429,7 +435,7 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
           })}
         </div>
         {(s?.problems.length ?? 0) > 0 && <p className="gv-foot-note" style={{ marginTop: 14 }}>{s!.problems[s!.problems.length - 1]}</p>}
-        {myKeyMissing && slow && <p className="gv-foot-note" style={{ marginTop: 14 }}>This phone's key hasn't reached the group yet. The wallet keeps trying; you can also send it now.</p>}
+        {myKeyMissing && slow && <p className="gv-foot-note" style={{ marginTop: 14 }}>Still sending this phone's key. The wallet keeps trying, or you can send it now.</p>}
         {errorLine}
         <div className="gv-fill" />
         <div className="gv-foot">

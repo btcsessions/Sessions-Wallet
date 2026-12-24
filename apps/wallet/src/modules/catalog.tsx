@@ -211,8 +211,8 @@ const defs: ModuleDef[] = [
 export const CATALOG: Record<string, ModuleDef> = Object.fromEntries(defs.map((d) => [d.type, d]));
 
 export const SECTIONS: { id: ModuleDef["section"]; title: string; lede: string }[] = [
-  { id: "essentials", title: "Essentials", lede: "The basics. Start here." },
   { id: "accounts", title: "Add accounts", lede: "Different account types to use and store bitcoin." },
+  { id: "essentials", title: "Essentials", lede: "The basics. Start here." },
   { id: "move", title: "Transfer", lede: "Get sats where they need to be." },
   { id: "tools", title: "Tools", lede: "Handy readouts and extras." },
 ];

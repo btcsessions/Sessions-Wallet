@@ -333,6 +333,30 @@ fn dispatch(method: &str, a: &Value) -> Result<Value, String> {
                 .unwrap_or_default();
             Ok(json!({ "members": members, "admins": admins }))
         }
+        "relayHealth" => {
+            let (m, _) = current(b)?;
+            let h = b.rt.block_on(m.relay_health());
+            Ok(json!({
+                "total": h.total_relays,
+                "connected": h.connected,
+                "connecting": h.connecting,
+                "disconnected": h.disconnected,
+                "attempts": h.connection_attempts,
+                "successes": h.connection_successes,
+                "forwarderRunning": h.notification_forwarder_running,
+            }))
+        }
+        "recovery" => {
+            let (m, acct) = current(b)?;
+            let r = b.rt.block_on(m.group_recovery_status(acct, str_arg(a, "groupId")?)).map_err(msg)?;
+            Ok(json!({
+                "automaticRecoveryFailed": r.automatic_recovery_failed,
+                "historyMayBeIncomplete": r.history_may_be_incomplete,
+                "rejoinInvitations": r.rejoin_invitations.len(),
+                "pendingReinvites": r.pending_reinvites,
+                "failedReinvites": r.failed_reinvites,
+            }))
+        }
         "send" => {
             let (m, acct) = current(b)?;
             let kind = a.get("kind").and_then(Value::as_u64).ok_or("missing kind")?;

@@ -345,6 +345,14 @@ pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
     let now = group_join::now();
     let first = FIRST_FAILURE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     out.push_str(&support_extra(first.as_ref(), SIGN_IN.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), now));
+    // 0.1.106: "receiving yes" above only says the worker was started. These say
+    // whether anything is really arriving. All read from this device; nothing is sent.
+    out.push_str(&relay_line(marmot(&app).relay_health().await.as_ref().map_err(|e| reason(e))));
+    for (i, v) in s.vaults.iter().enumerate() {
+        let recovery = marmot(&app).recovery(&v.group_id).await;
+        let held = wallet_msgs(&app, &v.group_id).await.map(|l| (l.len(), l.iter().map(|m| m.created_at).max()));
+        out.push_str(&vault_line(i + 1, recovery.as_ref().map_err(|e| reason(e)), held.as_ref().map(|x| *x).map_err(|e| reason(&e.to_string())), now));
+    }
     Ok(out)
 }
 
@@ -370,6 +378,73 @@ fn support_extra(first: Option<&(u64, String, String)>, sign_in: Option<&SignIn>
         None => out.push_str("Messaging account: not started, or not reported on this device\n"),
     }
     out
+}
+
+/// The relays' line of the support details.
+fn relay_line(h: std::result::Result<&tauri_plugin_marmot::RelayHealth, String>) -> String {
+    match h {
+        Ok(h) => format!(
+            "Relays: {} of {} connected, {} connecting, {} disconnected ({} of {} connection tries worked). Listening for new messages: {}\n",
+            h.connected,
+            h.total,
+            h.connecting,
+            h.disconnected,
+            h.successes,
+            h.attempts,
+            if h.forwarder_running { "yes" } else { "NO" },
+        ),
+        Err(why) => format!("Relays: not reported ({why})\n"),
+    }
+}
+
+/// One vault's line of the support details. Vaults are numbered, never named.
+fn vault_line(n: usize, r: std::result::Result<&tauri_plugin_marmot::Recovery, String>, held: std::result::Result<(usize, Option<u64>), String>, now: u64) -> String {
+    let mut out = format!("Vault {n}: ");
+    match held {
+        Ok((count, newest)) => {
+            out.push_str(&format!("{count} vault messages on this device"));
+            match newest {
+                Some(at) if at <= now => out.push_str(&format!(", newest {} ago", ago(now - at))),
+                Some(_) => out.push_str(", newest dated in the future"),
+                None => {}
+            }
+        }
+        Err(why) => out.push_str(&format!("messages not read ({why})")),
+    }
+    match r {
+        Ok(r) => {
+            let mut said = Vec::new();
+            if r.automatic_recovery_failed {
+                said.push("OUT OF STEP with the group and it could not repair itself".to_string());
+            }
+            if r.history_may_be_incomplete {
+                said.push("some messages may be missing".to_string());
+            }
+            if r.rejoin_invitations > 0 {
+                said.push(format!("{} invitation(s) to rejoin waiting", r.rejoin_invitations));
+            }
+            if r.pending_reinvites > 0 || r.failed_reinvites > 0 {
+                said.push(format!("re-invitations to others: {} waiting, {} failed", r.pending_reinvites, r.failed_reinvites));
+            }
+            if said.is_empty() {
+                out.push_str(". In step with the group, as far as this device can tell");
+            } else {
+                out.push_str(&format!(". {}", said.join("; ")));
+            }
+        }
+        Err(why) => out.push_str(&format!(". In step: not reported ({why})")),
+    }
+    out.push('\n');
+    out
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=119 => format!("{secs} s"),
+        120..=7199 => format!("{} min", secs / 60),
+        7200..=172_799 => format!("{} h", secs / 3600),
+        _ => format!("{} days", secs / 86_400),
+    }
 }
 
 pub(crate) async fn send(app: &AppHandle, group: &str, m: &WalletMsg) -> Result<()> {
@@ -991,8 +1066,8 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
     group_join::close_code(state, group_id)
 }
 
-/// A setup message of ours and when it went out, by proposal.
-type SentList = std::sync::Mutex<Vec<(String, u64)>>;
+/// A setup message of ours, when it last went out and when it first did, by proposal.
+type SentList = std::sync::Mutex<Vec<(String, u64, u64)>>;
 /// Finalizes we've sent, so a slow echo doesn't make us send another.
 static FINALIZED: SentList = std::sync::Mutex::new(Vec::new());
 /// The same for this phone's own key in an inheritance vault.
@@ -1000,24 +1075,36 @@ static PHONE_KEYS: SentList = std::sync::Mutex::new(Vec::new());
 /// A message of ours that still hasn't shown in the group after this long is
 /// sent again: relays lose things, and until 0.1.99 a lost key left the
 /// setup waiting until the app was restarted.
-const RESEND_SECS: u64 = 45;
+/// For its first minute a message is tried again quickly, so a set-up someone
+/// is watching doesn't sit on one lost message; after that slowly, so a set-up
+/// left unfinished for hours doesn't keep sending to the relays.
+const RESEND_SECS: u64 = 10;
+const RESEND_QUICK_FOR_SECS: u64 = 60;
+const RESEND_SLOW_SECS: u64 = 45;
 
 /// Whether to send now: it hasn't gone out yet, or it went out long enough
 /// ago that it would have shown by now. Notes the time when it says yes.
 /// (Callers only ask while the group still lacks the message.)
 fn should_send(list: &SentList, id: &str, now: u64) -> bool {
     let mut sent = list.lock().unwrap_or_else(|e| e.into_inner());
-    if sent.iter().any(|(p, at)| p == id && now.saturating_sub(*at) < RESEND_SECS) {
-        return false;
-    }
-    sent.retain(|(p, _)| p != id);
-    sent.push((id.to_string(), now));
+    let first = match sent.iter().find(|(p, ..)| p == id) {
+        Some((_, at, first)) => {
+            let wait = if now.saturating_sub(*first) < RESEND_QUICK_FOR_SECS { RESEND_SECS } else { RESEND_SLOW_SECS };
+            if now.saturating_sub(*at) < wait {
+                return false;
+            }
+            *first
+        }
+        None => now,
+    };
+    sent.retain(|(p, ..)| p != id);
+    sent.push((id.to_string(), now, first));
     true
 }
 
 /// It didn't go out after all: the next round tries again.
 fn not_sent(list: &SentList, id: &str) {
-    list.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, _)| p != id);
+    list.lock().unwrap_or_else(|e| e.into_inner()).retain(|(p, ..)| p != id);
 }
 
 /// Move a vault's setup along without anyone tapping:
@@ -1562,7 +1649,7 @@ mod tests {
         let list: SentList = std::sync::Mutex::new(Vec::new());
         // The first time: send. Straight after: wait for it to show.
         assert!(should_send(&list, "p1", 1_000));
-        assert!(!should_send(&list, "p1", 1_010));
+        assert!(!should_send(&list, "p1", 1_005));
         assert!(!should_send(&list, "p1", 1_000 + RESEND_SECS - 1));
         // Still not in the group after the wait: send again, and wait again.
         assert!(should_send(&list, "p1", 1_000 + RESEND_SECS));
@@ -1573,6 +1660,26 @@ mod tests {
         // Other vaults are their own.
         assert!(should_send(&list, "p2", 1_000));
         assert_eq!(list.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn re_sends_are_quick_for_a_minute_then_slow() {
+        let list: SentList = std::sync::Mutex::new(Vec::new());
+        let mut at = 5_000;
+        assert!(should_send(&list, "p1", at));
+        // Every ten seconds while the set-up is fresh.
+        while at + RESEND_SECS < 5_000 + RESEND_QUICK_FOR_SECS {
+            assert!(!should_send(&list, "p1", at + RESEND_SECS - 1));
+            at += RESEND_SECS;
+            assert!(should_send(&list, "p1", at));
+        }
+        // Past the first minute: the long wait, however long it stays unfinished.
+        assert!(!should_send(&list, "p1", at + RESEND_SECS));
+        assert!(!should_send(&list, "p1", at + RESEND_SLOW_SECS - 1));
+        at += RESEND_SLOW_SECS;
+        assert!(should_send(&list, "p1", at));
+        assert!(!should_send(&list, "p1", at + RESEND_SECS));
+        assert!(should_send(&list, "p1", at + RESEND_SLOW_SECS));
     }
 
     #[test]
@@ -1644,6 +1751,20 @@ mod tests {
         assert_eq!(said, "signing in: bad key [hidden] for [hidden], relay wss://nos.lol");
         // Ordinary words and short hex stay.
         assert_eq!(scrub("error 0xdeadbeef in nsecurity"), "error 0xdeadbeef in nsecurity");
+    }
+
+    #[test]
+    fn support_details_say_whether_messages_arrive() {
+        use tauri_plugin_marmot::{Recovery, RelayHealth};
+        let h = RelayHealth { total: 4, connected: 0, connecting: 1, disconnected: 3, attempts: 9, successes: 2, forwarder_running: false };
+        assert_eq!(relay_line(Ok(&h)), "Relays: 0 of 4 connected, 1 connecting, 3 disconnected (2 of 9 connection tries worked). Listening for new messages: NO\n");
+        assert_eq!(relay_line(Err("no answer".into())), "Relays: not reported (no answer)\n");
+        let fine = Recovery::default();
+        assert_eq!(vault_line(1, Ok(&fine), Ok((7, Some(1_000))), 1_090), "Vault 1: 7 vault messages on this device, newest 90 s ago. In step with the group, as far as this device can tell\n");
+        let stuck = Recovery { automatic_recovery_failed: true, history_may_be_incomplete: true, rejoin_invitations: 1, ..Default::default() };
+        let said = vault_line(2, Ok(&stuck), Ok((3, Some(1_000))), 1_000 + 3 * 3600);
+        assert_eq!(said, "Vault 2: 3 vault messages on this device, newest 3 h ago. OUT OF STEP with the group and it could not repair itself; some messages may be missing; 1 invitation(s) to rejoin waiting\n");
+        assert_eq!(vault_line(1, Err("x".into()), Ok((0, None)), 5), "Vault 1: 0 vault messages on this device. In step: not reported (x)\n");
     }
 
     #[test]

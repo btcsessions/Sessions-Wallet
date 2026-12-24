@@ -29,7 +29,7 @@ const QR_HINT: Record<string, string> = {
   jade: "On Jade: Options › Wallet › Export Xpub. Choose Multisig and Native SegWit, then scan the QR.",
   seedsigner: "On SeedSigner: load your seed, then Export Xpub › Multisig › Native SegWit › Sparrow. Scan the animated QR.",
   // "Pair app › Sessions Wallet" shows the single-key account; a vault key is under Other app.
-  "sessions-signer": "On your signer: open the wallet, then Pair app › Sessions Wallet. Scan the QR here. (A signer build from before Dec 22: Pair app › Other app › Multisig › Native Segwit › Animated.)",
+  "sessions-signer": "On your signer: open the wallet, then Pair app › Sessions Wallet. Scan the QR here.",
 };
 
 type Source = { kind: "phone" } | { kind: "device"; def: DeviceDef } | { kind: "other" };

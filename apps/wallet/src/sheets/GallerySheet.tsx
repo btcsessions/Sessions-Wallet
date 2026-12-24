@@ -74,58 +74,6 @@ export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
     <Sheet title="Add a module">
       {screen === "spend" && <ScreenModules {...SCREENS.spend} has={(id) => spendLayout.some((m) => m.id === id)} add={addSpend} />}
       {screen === "trade" && <ScreenModules {...SCREENS.trade} has={(id) => tradeLayout.some((m) => m.id === id)} add={addTrade} />}
-      {!inPrivate && (
-        <section className="gallery-section">
-          <h3>Tabs</h3>
-          <p className="lede">Whole screens of their own, next to Wallet.</p>
-          <div className="gallery-item">
-            <span className="gallery-icon" style={{ background: "#c2477f" }}>
-              <Icon name="bag" size={24} />
-            </span>
-            <div>
-              <h4>Spend</h4>
-              <p>Buy gift cards with bitcoin and keep them in the wallet.</p>
-            </div>
-            {spendOn ? (
-              <span className="added">Added</span>
-            ) : (
-              <button
-                className="btn small primary"
-                aria-label="Add the Spend tab"
-                onClick={() => {
-                  setSpendOn(true);
-                  notify("ok", "Added the Spend tab");
-                }}
-              >
-                Add
-              </button>
-            )}
-          </div>
-          <div className="gallery-item">
-            <span className="gallery-icon" style={{ background: "#0f9d8a" }}>
-              <Icon name="swap" size={24} />
-            </span>
-            <div>
-              <h4>Buy/Sell</h4>
-              <p>Buy bitcoin from your bank and sell it back, with Bitcoin Well.</p>
-            </div>
-            {tradeOn ? (
-              <span className="added">Added</span>
-            ) : (
-              <button
-                className="btn small primary"
-                aria-label="Add the Buy/Sell tab"
-                onClick={() => {
-                  setTradeOn(true);
-                  notify("ok", "Added the Buy/Sell tab");
-                }}
-              >
-                Add
-              </button>
-            )}
-          </div>
-        </section>
-      )}
       {!screen && SECTIONS.map((section) => {
         const items = Object.values(CATALOG).filter((d) => d.section === section.id && (inPrivate ? PRIVATE_MODULES.has(d.type) : advanced || !d.advanced) && !(d.type === "ecash" && ecashOff));
         if (!items.length) return null;
@@ -192,6 +140,58 @@ export function GallerySheet({ screen }: { screen?: "spend" | "trade" }) {
         );
       })}
 
+      {!inPrivate && (
+        <section className="gallery-section">
+          <h3>Tabs</h3>
+          <p className="lede">Whole screens of their own, next to Wallet.</p>
+          <div className="gallery-item">
+            <span className="gallery-icon" style={{ background: "#c2477f" }}>
+              <Icon name="bag" size={24} />
+            </span>
+            <div>
+              <h4>Spend</h4>
+              <p>Buy gift cards with bitcoin and keep them in the wallet.</p>
+            </div>
+            {spendOn ? (
+              <span className="added">Added</span>
+            ) : (
+              <button
+                className="btn small primary"
+                aria-label="Add the Spend tab"
+                onClick={() => {
+                  setSpendOn(true);
+                  notify("ok", "Added the Spend tab");
+                }}
+              >
+                Add
+              </button>
+            )}
+          </div>
+          <div className="gallery-item">
+            <span className="gallery-icon" style={{ background: "#0f9d8a" }}>
+              <Icon name="swap" size={24} />
+            </span>
+            <div>
+              <h4>Buy/Sell</h4>
+              <p>Buy bitcoin from your bank and sell it back, with Bitcoin Well.</p>
+            </div>
+            {tradeOn ? (
+              <span className="added">Added</span>
+            ) : (
+              <button
+                className="btn small primary"
+                aria-label="Add the Buy/Sell tab"
+                onClick={() => {
+                  setTradeOn(true);
+                  notify("ok", "Added the Buy/Sell tab");
+                }}
+              >
+                Add
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       {!inPrivate && !screen && (
         <>
           <p className="group-label">More modules in Advanced mode</p>

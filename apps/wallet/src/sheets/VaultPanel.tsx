@@ -31,7 +31,8 @@ export function useVault(account: string) {
 }
 
 /** An animated QR of the vault, in the format the scanning wallet reads. */
-export function VaultQR({ details, account, initial = "output" }: { details: VaultDetails; account: string; initial?: "output" | "file" }) {
+/** `bare` leaves out the line under the code, where the screen around it already says what to do with it. */
+export function VaultQR({ details, account, initial = "output", bare = false }: { details: VaultDetails; account: string; initial?: "output" | "file"; bare?: boolean }) {
   // An inheritance vault is only described by its whole descriptor (the
   // heir's branch and the timer included): the two multisig formats would
   // show a plain 2 of 3, which is a different wallet. So it has one code,
@@ -116,13 +117,13 @@ export function VaultQR({ details, account, initial = "output" }: { details: Vau
           <div className="qr" dangerouslySetInnerHTML={{ __html: svg }} />
         </div>
       )}
-      <p className="group-note" style={{ textAlign: "center" }}>
+      {!(bare && timed) && <p className="group-note" style={{ textAlign: "center" }}>
         {timed
           ? "The vault's whole descriptor, timer included. For Sessions Signer."
           : kind === "output"
             ? "For Sparrow, SeedSigner, Nunchuk and Keystone (UR output descriptor)."
             : "For Jade, Keystone, Passport and BlueWallet (the multisig setup file as UR bytes)."}
-      </p>
+      </p>}
     </>
   );
 }
