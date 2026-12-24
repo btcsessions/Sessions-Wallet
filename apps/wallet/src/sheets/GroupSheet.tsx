@@ -387,6 +387,11 @@ function Waiting({ view, onChange }: { view: GroupView; onChange: (v: GroupView)
               OK
             </button>
           </div>
+          {/* Finishing waits on the other person's phone. If that never comes
+              (they deleted the vault), this is the only screen the card opens,
+              so the way out and the support details must be here too. */}
+          <CopySupport />
+          <DeleteGroup groupId={view.vault.groupId} name={view.vault.name} creator={view.vault.creator} finishing />
         </div>
       </Sheet>
     );
@@ -569,12 +574,18 @@ function CopySupport() {
   );
 }
 
-function DeleteGroup({ groupId, name, creator }: { groupId: string; name: string; creator: boolean }) {
+function DeleteGroup({ groupId, name, creator, finishing = false }: { groupId: string; name: string; creator: boolean; finishing?: boolean }) {
   const { open, notify } = useWallet();
   const [busy, run] = useBusy();
   const del = () =>
     run(async () => {
-      const what = creator ? `Delete ${name}? Everyone is taken out of it and its invite stops working. No funds are involved: it isn't set up yet.` : `Leave ${name}? It's removed from this phone. No funds are involved: it isn't set up yet.`;
+      const unfinished = creator ? `Delete ${name}? Everyone is taken out of it and its invite stops working. No funds are involved: it isn't set up yet.` : `Leave ${name}? It's removed from this phone. No funds are involved: it isn't set up yet.`;
+      // All the keys are in: the other phone may already have finished the vault.
+      const what = finishing
+        ? creator
+          ? `Delete ${name}? Everyone is taken out of it. Its set-up hasn't finished on this phone; if another phone has already finished it, that phone keeps its own copy. Only do this if the set-up is stuck.`
+          : `Leave ${name}? Its set-up hasn't finished on this phone. If another phone has already finished it, the vault stays there but is gone from here, and this phone would have to be invited again to see it. Only do this if the set-up is stuck.`
+        : unfinished;
       if (!(await confirmDialog(what, { ok: creator ? "Delete" : "Leave", danger: true }))) return;
       try {
         await (await api()).groupDelete(groupId);

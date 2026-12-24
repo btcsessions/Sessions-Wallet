@@ -449,7 +449,8 @@ function seedDemo() {
       setup: {
         proposal: { id: "p1", name: "Family vault", threshold: 2, slots, network: "bitcoin", timer: 52_560 },
         proposer: ME,
-        slots: [{ ...slots[0], key: null, fingerprint: null, device: null, confirmed: false }, { ...slots[1], ...filled("5c9e228d", "Ledger") }, { ...slots[2], ...filled("0f056943", "This phone") }],
+        // With &stuck: every key is in and the vault never finishes (the other phone deleted it).
+        slots: [/[?&]stuck\b/.test(location.search) ? { ...slots[0], ...filled("a1b2c3d4", "This phone") } : { ...slots[0], key: null, fingerprint: null, device: null, confirmed: false }, { ...slots[1], ...filled("5c9e228d", "Ledger") }, { ...slots[2], ...filled("0f056943", "This phone") }],
         descriptor: null, hash: null, firstAddress: null, finalized: false, ready: false, problems: [],
       },
       waiting: [],
