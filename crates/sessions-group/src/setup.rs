@@ -139,6 +139,61 @@ fn build(
 
 /// The setup state of proposal `id`, from the group's messages in order.
 /// `None` when there's no (valid) proposal with that id.
+/// Which proposal a device follows.
+///
+/// A group should hold one proposal. Until 0.1.108 a creator's app could send
+/// two at the same moment, each with its own id; the creator then followed
+/// one and everyone else the first they happened to hold, so each device
+/// counted only its own keys and the vault never finished.
+///
+/// * The id this device has saved, if any (the creator's own choice).
+/// * Otherwise, among the proposals in the group: the one its proposer's own
+///   keys were submitted to (the latest such key decides), because that is
+///   the one the proposer is following.
+/// * Otherwise the newest by the sender's clock, then by id, so every device
+///   holding the same messages picks the same one.
+pub fn plan_to_follow(msgs: &[Msg], saved: Option<&str>) -> Option<String> {
+    if let Some(id) = saved {
+        return Some(id.to_string());
+    }
+    // (id, proposer, sent at)
+    let mut plans: Vec<(String, &str, u64)> = Vec::new();
+    for m in msgs {
+        if let Ok(WalletMsg::Proposal(p)) = WalletMsg::parse(m.kind, &m.content) {
+            if !plans.iter().any(|(id, ..)| *id == p.id) {
+                plans.push((p.id, m.sender.as_str(), m.created_at));
+            }
+        }
+    }
+    if plans.len() <= 1 {
+        return plans.pop().map(|(id, ..)| id);
+    }
+    let mut by_key: Option<(u64, String)> = None;
+    for m in msgs {
+        if let Ok(WalletMsg::Key(k)) = WalletMsg::parse(m.kind, &m.content) {
+            let from_its_proposer = plans.iter().any(|(id, who, _)| *id == k.proposal && *who == m.sender);
+            if from_its_proposer && by_key.as_ref().is_none_or(|(at, id)| (m.created_at, &k.proposal) > (*at, id)) {
+                by_key = Some((m.created_at, k.proposal));
+            }
+        }
+    }
+    if let Some((_, id)) = by_key {
+        return Some(id);
+    }
+    plans.into_iter().max_by(|a, b| (a.2, &a.0).cmp(&(b.2, &b.0))).map(|(id, ..)| id)
+}
+
+/// How many different proposals a group holds (it should be one).
+pub fn plan_count(msgs: &[Msg]) -> usize {
+    let mut ids = BTreeSet::new();
+    for m in msgs {
+        if let Ok(WalletMsg::Proposal(p)) = WalletMsg::parse(m.kind, &m.content) {
+            ids.insert(p.id);
+        }
+    }
+    ids.len()
+}
+
 pub fn reduce(msgs: &[Msg], id: &str, network: Network) -> Option<SetupState> {
     let mut state: Option<SetupState> = None;
     let mut confirmed: BTreeSet<String> = BTreeSet::new();
@@ -460,6 +515,56 @@ mod inherit_tests {
 
     fn key(slot: usize, k: &str) -> WalletMsg {
         WalletMsg::Key(KeySubmission { proposal: "p1".into(), slot, key: k.into(), device: None })
+    }
+
+    /// What Ben's phones did on 2026-12-23: the owner's app sent two
+    /// proposals at once and followed the second; the heir's followed the
+    /// first it held, so each counted only its own keys, for good.
+    #[test]
+    fn two_proposals_still_end_in_one_vault() {
+        let k = keys();
+        let plan = |id: &str| {
+            let mut p = proposal([OWNER, OWNER, HEIR], 52_560);
+            p.id = id.into();
+            WalletMsg::Proposal(p)
+        };
+        let key_for = |id: &str, slot: usize, k: &str| {
+            WalletMsg::Key(KeySubmission { proposal: id.into(), slot, key: k.into(), device: None })
+        };
+        // One proposal: that one, whatever is saved or not.
+        let one = vec![msg(0, OWNER, plan("pA"))];
+        assert_eq!(plan_to_follow(&one, None).as_deref(), Some("pA"));
+        assert_eq!(plan_count(&one), 1);
+        assert_eq!(plan_to_follow(&[], None), None);
+
+        let mut msgs = vec![
+            msg(0, OWNER, plan("pA")),
+            msg(1, OWNER, plan("pB")),
+            // The heir's app, following the first it saw, as before 0.1.108.
+            msg(2, HEIR, key_for("pA", 2, &k[2])),
+            msg(3, OWNER, key_for("pB", 0, &k[0])),
+            msg(4, OWNER, key_for("pB", 1, &k[1])),
+        ];
+        assert_eq!(plan_count(&msgs), 2);
+        // The stuck state: neither proposal has all three keys.
+        assert!(!reduce(&msgs, "pA", Network::Bitcoin).unwrap().all_keys_in());
+        assert!(!reduce(&msgs, "pB", Network::Bitcoin).unwrap().all_keys_in());
+        // The owner follows what it saved; the heir now follows the one the
+        // owner's keys went to, in whatever order its phone holds the messages.
+        assert_eq!(plan_to_follow(&msgs, Some("pB")).as_deref(), Some("pB"));
+        assert_eq!(plan_to_follow(&msgs, None).as_deref(), Some("pB"));
+        let mut shuffled = msgs.clone();
+        shuffled.reverse();
+        assert_eq!(plan_to_follow(&shuffled, None).as_deref(), Some("pB"));
+        // Its own key is missing there, so its app sends it again, and the vault can finish.
+        let s = reduce(&msgs, "pB", Network::Bitcoin).unwrap();
+        assert!(s.slots[2].key.is_none());
+        msgs.push(msg(5, HEIR, key_for("pB", 2, &k[2])));
+        assert!(reduce(&msgs, "pB", Network::Bitcoin).unwrap().all_keys_in());
+        // A key someone else sent to a proposal doesn't choose it: only its proposer's does.
+        let early = vec![msg(0, OWNER, plan("pA")), msg(1, OWNER, plan("pB")), msg(2, HEIR, key_for("pA", 2, &k[2]))];
+        // No key of the owner's yet: the newest proposal, the same on every device.
+        assert_eq!(plan_to_follow(&early, None).as_deref(), Some("pB"));
     }
 
     #[test]

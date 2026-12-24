@@ -369,6 +369,9 @@ pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
         let recovery = marmot(&app).recovery(&v.group_id).await;
         let held = wallet_msgs(&app, &v.group_id).await.map(|l| (l.len(), l.iter().map(|m| m.created_at).max()));
         out.push_str(&vault_line(i + 1, recovery.as_ref().map_err(|e| reason(e)), held.as_ref().map(|x| *x).map_err(|e| reason(&e.to_string())), now));
+        if let Ok(msgs) = wallet_msgs(&app, &v.group_id).await {
+            out.push_str(&plans_line(i + 1, setup::plan_count(&msgs), v.proposal.is_some()));
+        }
         let all = marmot(&app).messages(&v.group_id, &[], 2000).await;
         let all = all.as_ref().map(|l| l.iter().map(|m| (m.sender.as_str(), m.kind, m.created_at)).collect::<Vec<_>>());
         out.push_str(&whose_line(i + 1, all.as_ref().map(|l| l.as_slice()).map_err(|e| reason(e)), me.as_deref(), now));
@@ -466,6 +469,16 @@ fn stops_line((count, last): (u32, u64), now: u64) -> String {
     match count {
         0 => "Messaging shut down and started again: not since the app was opened\n".into(),
         n => format!("Messaging shut down and started again: {n} time(s) since the app was opened, last {} ago\n", ago(now.saturating_sub(last))),
+    }
+}
+
+/// How many proposals a vault's group holds. More than one is the fault of 2026-12-23.
+fn plans_line(n: usize, plans: usize, saved: bool) -> String {
+    let mine = if saved { "this device has one saved" } else { "none saved on this device" };
+    match plans {
+        1 => format!("Vault {n} plans: 1, {mine}\n"),
+        p if p > 1 => format!("Vault {n} plans: {p}, MORE THAN ONE (each phone follows the one the proposer's keys went to), {mine}\n"),
+        _ => format!("Vault {n} plans: none yet, {mine}\n"),
     }
 }
 
@@ -728,12 +741,10 @@ pub(crate) async fn view(app: &AppHandle, state: &AppState, group: &str) -> Resu
         let u = guard.as_ref().ok_or(Error::Locked)?;
         network(state, u)
     };
-    let proposal_id = vault.proposal.clone().or_else(|| {
-        msgs.iter().find_map(|m| match WalletMsg::parse(m.kind, &m.content) {
-            Ok(WalletMsg::Proposal(p)) => Some(p.id),
-            _ => None,
-        })
-    });
+    // One proposal per group is the rule, but two have been seen (see
+    // `plan_to_follow`): every phone must then follow the same one.
+    let saved = vault.proposal.clone().or_else(|| PROPOSED.lock().unwrap_or_else(|e| e.into_inner()).get(group).cloned());
+    let proposal_id = setup::plan_to_follow(&msgs, saved.as_deref());
     let setup = proposal_id
         .as_deref()
         .and_then(|id| setup::reduce(&msgs, id, network));
@@ -1126,7 +1137,10 @@ pub async fn group_propose(
 ) -> Result<GroupView> {
     state.check_screen()?;
     ready(&app, &state).await?;
-    propose(&app, &state, &group_id, slots).await?;
+    {
+        let _one = SETUP_STEP.lock().await;
+        propose(&app, &state, &group_id, slots).await?;
+    }
     view(&app, &state, &group_id).await
 }
 
@@ -1141,7 +1155,7 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
         .iter_mut()
         .find(|v| v.group_id == group_id && v.creator)
         .ok_or_else(|| Error::Invalid("Only the vault's creator can set it up".into()))?;
-    if v.proposal.is_some() {
+    if v.proposal.is_some() || PROPOSED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(group_id) {
         return Err(Error::Invalid("This vault is already set up".into()));
     }
     let members = marmot(app).members(group_id).await.map_err(net)?;
@@ -1172,10 +1186,21 @@ async fn propose(app: &AppHandle, state: &AppState, group_id: &str, slots: Vec<N
     };
     setup::check_proposal(&p).map_err(Error::Invalid)?;
     v.proposal = Some(p.id.clone());
+    PROPOSED.lock().unwrap_or_else(|e| e.into_inner()).insert(group_id.to_string(), p.id.clone());
     save(state, &s)?;
     send(app, group_id, &WalletMsg::Proposal(p)).await?;
     group_join::close_code(state, group_id)
 }
+
+/// Proposals this app has sent since it was opened, by group. The saved
+/// vault record says the same, but it is one file rewritten whole by several
+/// tasks, and a proposal forgotten there must never be sent a second time.
+static PROPOSED: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(BTreeMap::new());
+/// One set-up step at a time. Until 0.1.108 the background round and a
+/// screen's own call could both find "no proposal yet" and each send one,
+/// with different ids; the two phones then followed different proposals and
+/// the vault never finished. (The 3-second round of 0.1.104 made it likely.)
+static SETUP_STEP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A setup message of ours, when it last went out and when it first did, by proposal.
 type SentList = std::sync::Mutex<Vec<(String, u64, u64)>>;
@@ -1225,6 +1250,7 @@ fn not_sent(list: &SentList, id: &str) {
 ///
 /// Returns whether it did something.
 pub(crate) async fn advance(app: &AppHandle, state: &AppState, group_id: &str) -> Result<bool> {
+    let _one = SETUP_STEP.lock().await;
     let mut v = view(app, state, group_id).await?;
     if v.vault.account.is_some() {
         return Ok(false);
@@ -1881,6 +1907,9 @@ mod tests {
     #[test]
     fn support_details_say_whose_messages_and_which_key_version() {
         use tauri_plugin_marmot::GroupState;
+        assert_eq!(plans_line(1, 1, true), "Vault 1 plans: 1, this device has one saved\n");
+        assert_eq!(plans_line(2, 2, false), "Vault 2 plans: 2, MORE THAN ONE (each phone follows the one the proposer's keys went to), none saved on this device\n");
+        assert_eq!(plans_line(1, 0, false), "Vault 1 plans: none yet, none saved on this device\n");
         assert_eq!(stops_line((0, 0), 500), "Messaging shut down and started again: not since the app was opened\n");
         assert_eq!(stops_line((2, 400), 500), "Messaging shut down and started again: 2 time(s) since the app was opened, last 100 s ago\n");
         // The owner's phone on 2026-12-23: its own plan and two keys, nothing of the heir's.
