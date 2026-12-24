@@ -14,7 +14,7 @@
 //! messages through `sessions_group::setup::reduce`, never from one member's
 //! say-so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sessions_core::{AccountInfo, Error, Result};
@@ -213,6 +213,16 @@ pub(crate) fn marmot(app: &AppHandle) -> tauri::State<'_, Marmot<Wry>> {
 /// inside is direct, a port is through Tor on that port. The messaging
 /// library reads its route once, when it first starts, and keeps it until
 /// the app closes.
+/// How often group messaging was shut down while the app stayed open (the
+/// wallet locking does it), and when last. For the support details.
+static STOPS: std::sync::Mutex<(u32, u64)> = std::sync::Mutex::new((0, 0));
+
+/// Group messaging was just shut down (it starts again when next needed).
+pub(crate) fn messaging_stopped() {
+    let mut s = STOPS.lock().unwrap_or_else(|e| e.into_inner());
+    *s = (s.0 + 1, group_join::now());
+}
+
 static GROUP_ROUTE: std::sync::Mutex<Option<Option<u16>>> = std::sync::Mutex::new(None);
 
 const TOR_RESTART: &str =
@@ -272,6 +282,7 @@ pub(crate) async fn tor_changed(app: &AppHandle) {
         let m = marmot(app);
         if m.available() {
             let _ = m.stop().await;
+            messaging_stopped();
         }
     }
 }
@@ -348,10 +359,22 @@ pub async fn group_diagnostics(app: AppHandle, state: State<'_, AppState>) -> Re
     // 0.1.106: "receiving yes" above only says the worker was started. These say
     // whether anything is really arriving. All read from this device; nothing is sent.
     out.push_str(&relay_line(marmot(&app).relay_health().await.as_ref().map_err(|e| reason(e))));
+    // 0.1.107: two phones each reported themselves connected and in step while
+    // neither could read the other's keys. These say whose messages a phone
+    // holds, which version of the group's key it is on, and whether a group
+    // change it made is still owed to a relay. Compare the two phones' lines.
+    out.push_str(&stops_line(*STOPS.lock().unwrap_or_else(|e| e.into_inner()), now));
+    let me = group_join::wallet_key(&state).await.ok().map(|k| k.public_hex());
     for (i, v) in s.vaults.iter().enumerate() {
         let recovery = marmot(&app).recovery(&v.group_id).await;
         let held = wallet_msgs(&app, &v.group_id).await.map(|l| (l.len(), l.iter().map(|m| m.created_at).max()));
         out.push_str(&vault_line(i + 1, recovery.as_ref().map_err(|e| reason(e)), held.as_ref().map(|x| *x).map_err(|e| reason(&e.to_string())), now));
+        let all = marmot(&app).messages(&v.group_id, &[], 2000).await;
+        let all = all.as_ref().map(|l| l.iter().map(|m| (m.sender.as_str(), m.kind, m.created_at)).collect::<Vec<_>>());
+        out.push_str(&whose_line(i + 1, all.as_ref().map(|l| l.as_slice()).map_err(|e| reason(e)), me.as_deref(), now));
+        let st = marmot(&app).group_state(&v.group_id).await;
+        let members = marmot(&app).members(&v.group_id).await.ok().map(|m| m.members.len());
+        out.push_str(&state_line(i + 1, st.as_ref().map_err(|e| reason(e)), members, now));
     }
     Ok(out)
 }
@@ -433,6 +456,94 @@ fn vault_line(n: usize, r: std::result::Result<&tauri_plugin_marmot::Recovery, S
             }
         }
         Err(why) => out.push_str(&format!(". In step: not reported ({why})")),
+    }
+    out.push('\n');
+    out
+}
+
+/// How often messaging was shut down and started again while the app stayed open.
+fn stops_line((count, last): (u32, u64), now: u64) -> String {
+    match count {
+        0 => "Messaging shut down and started again: not since the app was opened\n".into(),
+        n => format!("Messaging shut down and started again: {n} time(s) since the app was opened, last {} ago\n", ago(now.saturating_sub(last))),
+    }
+}
+
+/// A short name for a kind of group message.
+fn kind_name(kind: u16) -> String {
+    match kind {
+        msg::KIND_VAULT_PROPOSAL | msg::KIND_INHERIT_PROPOSAL => "plan".into(),
+        msg::KIND_KEY => "key".into(),
+        msg::KIND_FINALIZE => "finish".into(),
+        msg::KIND_CONFIRM => "confirm".into(),
+        msg::KIND_HELLO => "hello".into(),
+        msg::KIND_KEY_CHECK => "key check".into(),
+        msg::KIND_SPEND | msg::KIND_SIGNATURE | msg::KIND_CANCEL | msg::KIND_BROADCAST | msg::KIND_DECLINE => "spend".into(),
+        9 => "chat".into(),
+        k => format!("kind {k}"),
+    }
+}
+
+/// Whose messages this device holds for a vault, by kind: `(sender, kind, when)`.
+/// A phone that holds only its own has stopped hearing the others.
+fn whose_line(n: usize, all: std::result::Result<&[(&str, u16, u64)], String>, me: Option<&str>, now: u64) -> String {
+    let all = match all {
+        Ok(all) => all,
+        Err(why) => return format!("Vault {n} messages by sender: not read ({why})\n"),
+    };
+    let Some(me) = me else {
+        return format!("Vault {n} messages by sender: {} in all (this device's own key not known while locked)\n", all.len());
+    };
+    let side = |mine: bool| {
+        let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+        let mut newest = None;
+        for (sender, kind, at) in all.iter().filter(|(s, _, _)| (*s == me) == mine) {
+            let _ = sender;
+            *kinds.entry(kind_name(*kind)).or_default() += 1;
+            newest = newest.max(Some(*at));
+        }
+        if kinds.is_empty() {
+            return "NONE".to_string();
+        }
+        let list = kinds.iter().map(|(k, c)| format!("{c} {k}")).collect::<Vec<_>>().join(", ");
+        match newest {
+            Some(at) if at <= now => format!("{list} (newest {} ago)", ago(now - at)),
+            _ => list,
+        }
+    };
+    let senders = all.iter().map(|(s, _, _)| *s).filter(|s| *s != me).collect::<BTreeSet<_>>().len();
+    format!("Vault {n} messages by sender: this device: {}. Others ({senders} sender(s)): {}\n", side(true), side(false))
+}
+
+/// Where the group stands on this device: its key version, who is in it, and
+/// whether a change this device made is still owed to a relay.
+fn state_line(n: usize, st: std::result::Result<&tauri_plugin_marmot::GroupState, String>, members: Option<usize>, now: u64) -> String {
+    let st = match st {
+        Ok(st) => st,
+        Err(why) => return format!("Vault {n} group: not reported ({why})\n"),
+    };
+    let mut out = format!("Vault {n} group: key version {}, {} member(s)", st.epoch, st.member_count);
+    if let Some(m) = members {
+        if m as u32 != st.member_count {
+            out.push_str(&format!(" ({m} listed)"));
+        }
+    }
+    out.push_str(&format!(", {} group relay(s)", st.group_relays));
+    if st.pending_confirmation {
+        out.push_str(", INVITE NOT ACCEPTED YET");
+    }
+    if st.unrecoverable {
+        out.push_str(", FROZEN: this copy of the group can't be repaired");
+    }
+    if st.change_owed {
+        out.push_str(&format!(
+            ". A GROUP CHANGE BY THIS DEVICE IS NOT ON EVERY RELAY: owed to {} of {}, first accepted {} ago",
+            st.owed_relays,
+            st.owed_of,
+            ago(now.saturating_sub(st.owed_since))
+        ));
+    } else {
+        out.push_str(". No group change waiting on a relay");
     }
     out.push('\n');
     out
@@ -1765,6 +1876,34 @@ mod tests {
         let said = vault_line(2, Ok(&stuck), Ok((3, Some(1_000))), 1_000 + 3 * 3600);
         assert_eq!(said, "Vault 2: 3 vault messages on this device, newest 3 h ago. OUT OF STEP with the group and it could not repair itself; some messages may be missing; 1 invitation(s) to rejoin waiting\n");
         assert_eq!(vault_line(1, Err("x".into()), Ok((0, None)), 5), "Vault 1: 0 vault messages on this device. In step: not reported (x)\n");
+    }
+
+    #[test]
+    fn support_details_say_whose_messages_and_which_key_version() {
+        use tauri_plugin_marmot::GroupState;
+        assert_eq!(stops_line((0, 0), 500), "Messaging shut down and started again: not since the app was opened\n");
+        assert_eq!(stops_line((2, 400), 500), "Messaging shut down and started again: 2 time(s) since the app was opened, last 100 s ago\n");
+        // The owner's phone on 2026-12-23: its own plan and two keys, nothing of the heir's.
+        let own = [("me", msg::KIND_INHERIT_PROPOSAL, 900), ("me", msg::KIND_KEY, 950), ("me", msg::KIND_KEY, 990), ("me", msg::KIND_HELLO, 800)];
+        assert_eq!(
+            whose_line(1, Ok(&own), Some("me"), 1_000),
+            "Vault 1 messages by sender: this device: 1 hello, 2 key, 1 plan (newest 10 s ago). Others (0 sender(s)): NONE\n"
+        );
+        let both = [("me", msg::KIND_KEY, 950), ("them", msg::KIND_INHERIT_PROPOSAL, 900), ("them", 9, 700), ("them", 4700, 700)];
+        assert_eq!(
+            whose_line(2, Ok(&both), Some("me"), 1_000),
+            "Vault 2 messages by sender: this device: 1 key (newest 50 s ago). Others (1 sender(s)): 1 chat, 1 kind 4700, 1 plan (newest 100 s ago)\n"
+        );
+        assert_eq!(whose_line(1, Ok(&both), None, 1_000), "Vault 1 messages by sender: 4 in all (this device's own key not known while locked)\n");
+        assert_eq!(whose_line(1, Err("x".into()), Some("me"), 1_000), "Vault 1 messages by sender: not read (x)\n");
+        let fine = GroupState { epoch: 3, member_count: 2, group_relays: 3, ..Default::default() };
+        assert_eq!(state_line(1, Ok(&fine), Some(2), 1_000), "Vault 1 group: key version 3, 2 member(s), 3 group relay(s). No group change waiting on a relay\n");
+        let owed = GroupState { epoch: 4, member_count: 2, group_relays: 3, pending_confirmation: true, unrecoverable: true, change_owed: true, owed_relays: 2, owed_of: 3, owed_since: 700 };
+        assert_eq!(
+            state_line(1, Ok(&owed), Some(1), 1_000),
+            "Vault 1 group: key version 4, 2 member(s) (1 listed), 3 group relay(s), INVITE NOT ACCEPTED YET, FROZEN: this copy of the group can't be repaired. A GROUP CHANGE BY THIS DEVICE IS NOT ON EVERY RELAY: owed to 2 of 3, first accepted 5 min ago\n"
+        );
+        assert_eq!(state_line(1, Err("x".into()), None, 0), "Vault 1 group: not reported (x)\n");
     }
 
     #[test]

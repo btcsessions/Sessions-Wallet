@@ -131,6 +131,7 @@ pub async fn lock(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(
         let m = app.state::<tauri_plugin_marmot::Marmot<tauri::Wry>>();
         if m.available() {
             let _ = m.stop().await;
+            crate::group::messaging_stopped();
         }
     }
     Ok(())

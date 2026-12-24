@@ -357,6 +357,25 @@ fn dispatch(method: &str, a: &Value) -> Result<Value, String> {
                 "failedReinvites": r.failed_reinvites,
             }))
         }
+        "groupState" => {
+            let (m, acct) = current(b)?;
+            let g = str_arg(a, "groupId")?;
+            let d = b.rt.block_on(m.group_details(acct.clone(), g.clone())).map_err(msg)?;
+            let mut o = json!({
+                "epoch": d.mls_state.epoch,
+                "memberCount": d.mls_state.member_count,
+                "groupRelays": d.group.relays.len(),
+                "pendingConfirmation": d.group.pending_confirmation,
+                "unrecoverable": d.group.unrecoverable || d.mls_state.unrecoverable,
+            });
+            if let Some(owed) = b.rt.block_on(m.group_commit_delivery(acct, g)).map_err(msg)? {
+                o["changeOwed"] = json!(true);
+                o["owedRelays"] = json!(owed.owed_relay_urls.len());
+                o["owedOf"] = json!(owed.relay_count);
+                o["owedSince"] = json!(owed.since);
+            }
+            Ok(o)
+        }
         "send" => {
             let (m, acct) = current(b)?;
             let kind = a.get("kind").and_then(Value::as_u64).ok_or("missing kind")?;

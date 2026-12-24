@@ -118,6 +118,25 @@ pub struct Recovery {
     pub failed_reinvites: u32,
 }
 
+/// Where a group stands on this device, for the support details: the version
+/// of its key, who it thinks is in it, and whether a change it made is still
+/// owed to a relay. Numbers and flags only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GroupState {
+    pub epoch: u64,
+    pub member_count: u32,
+    pub group_relays: u32,
+    pub pending_confirmation: bool,
+    pub unrecoverable: bool,
+    /// A group change by this device that not every relay has accepted yet.
+    pub change_owed: bool,
+    pub owed_relays: u32,
+    pub owed_of: u32,
+    /// When the first relay accepted that change (Unix seconds).
+    pub owed_since: u64,
+}
+
 /// A message as stored by the runtime (sender authenticated by the group).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -261,6 +280,11 @@ impl<R: Runtime> Marmot<R> {
     }
 
     /// A wallet message (custom kind) to the group.
+    /// For the support details. Reads the library's own state: nothing is sent.
+    pub async fn group_state(&self, group: &str) -> Result<GroupState> {
+        call!(self, "groupState", serde_json::json!({ "groupId": group }))
+    }
+
     pub async fn send(&self, group: &str, kind: u16, content: &str) -> Result<()> {
         let _: Empty = call!(self, "send", serde_json::json!({ "groupId": group, "kind": kind, "content": content }))?;
         Ok(())

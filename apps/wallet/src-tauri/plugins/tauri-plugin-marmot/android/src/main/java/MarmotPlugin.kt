@@ -417,6 +417,30 @@ class MarmotPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** For the support details: the group's key version, member count, and whether a change by this device is still owed to a relay. Numbers and flags only. */
+    @Command
+    fun groupState(invoke: Invoke) {
+        val args = invoke.parseArgs(GroupArgs::class.java)
+        run(invoke, "groupState") {
+            val (m, a) = ready()
+            val d = m.groupDetails(a, args.groupId)
+            val o = JSObject()
+                .put("epoch", d.mlsState.epoch.toLong())
+                .put("memberCount", d.mlsState.memberCount.toInt())
+                .put("groupRelays", d.group.relays.size)
+                .put("pendingConfirmation", d.group.pendingConfirmation)
+                .put("unrecoverable", d.group.unrecoverable || d.mlsState.unrecoverable)
+            val owed = m.groupCommitDelivery(a, args.groupId)
+            if (owed != null) {
+                o.put("changeOwed", true)
+                    .put("owedRelays", owed.owedRelayUrls.size)
+                    .put("owedOf", owed.relayCount.toInt())
+                    .put("owedSince", owed.since.toLong())
+            }
+            o
+        }
+    }
+
     @Command
     fun send(invoke: Invoke) {
         val args = invoke.parseArgs(SendArgs::class.java)
