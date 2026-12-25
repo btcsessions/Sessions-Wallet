@@ -54,6 +54,8 @@ let nwc: { c: NwcConnection; uri: string }[] = [];
 const ME = "a".repeat(64);
 const MOM = "b".repeat(64);
 const DAN = "c".repeat(64);
+const GONE_VAULT = typeof location !== "undefined" && /[?&]gonevault\b/.test(location.search);
+
 interface MockGroup {
   vault: import("./types").GroupVault;
   members: string[];
@@ -74,7 +76,7 @@ function groupSummaryNow(): import("./types").GroupSummary {
         groupId: g.vault.groupId,
         name: g.vault.name,
         creator: g.vault.creator,
-        stage: g.setup ? ("keys" as const) : ("inviting" as const),
+        stage: GONE_VAULT && !g.vault.creator ? ("abandoned" as const) : g.setup ? ("keys" as const) : ("inviting" as const),
         people: g.members.length,
         keysIn: g.setup ? g.setup.slots.filter((x) => x.key).length : 0,
         total: g.vault.timer && !g.setup ? 2 : g.vault.total,
@@ -304,6 +306,7 @@ function groupView(g: MockGroup): import("./types").GroupView {
     setup: g.setup ? JSON.parse(JSON.stringify(g.setup)) : null,
     mySlots: g.setup ? g.setup.slots.flatMap((x, i) => (x.holder === ME ? [i] : [])) : [],
     shortCode: g.setup?.hash ? "4821 0937 5560 1284" : null,
+    abandoned: GONE_VAULT && !g.vault.account && !g.vault.creator,
   };
 }
 let nostrId: import("./types").NostrIdentity = {
@@ -434,6 +437,22 @@ function seedDemo() {
   }
   // Preview (?inherit=…): an inheritance vault, as its owner or its heir.
   if (inheritPreview()) seedInherit(inheritPreview()!);
+  // Preview (?gonevault): an heir's phone, all keys in, whose organizer has deleted the vault.
+  if (GONE_VAULT) {
+    const slots = [
+      { holder: MOM, label: "Sam's phone" },
+      { holder: MOM, label: "Sam's Ledger" },
+      { holder: ME, label: "Ben" },
+    ];
+    const filled = (fp: string, device: string) => ({ key: fakeKey(fp), fingerprint: fp, device, confirmed: false });
+    groups.set("g-gone", {
+      vault: { groupId: "g-gone", name: "Sam's vault", threshold: 2, total: 3, creator: false, proposal: "p1", account: null, names: { [ME]: "Ben", [MOM]: "Sam" }, created: now(), myDevice: null, timer: 52_560 },
+      members: [ME],
+      code: null,
+      setup: { proposal: { id: "p1", name: "Sam's vault", threshold: 2, slots, network: "bitcoin", timer: 52_560 }, proposer: MOM, slots: [{ ...slots[0], ...filled("5c9e228d", "This phone") }, { ...slots[1], ...filled("a1b2c3d4", "Ledger") }, { ...slots[2], ...filled("0f056943", "This phone") }], descriptor: null, hash: null, firstAddress: null, finalized: false, ready: false, problems: [] },
+      waiting: [],
+    });
+  }
   // Preview (?slowkey): an inheritance vault mid set-up, where this phone's own key hasn't reached the group yet.
   if (typeof location !== "undefined" && /[?&]slowkey\b/.test(location.search)) {
     const slots = [

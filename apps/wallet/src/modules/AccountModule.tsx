@@ -7,7 +7,7 @@ import { TileArt } from "../components/TileArt";
 import { DeviceIcon } from "../hw/devices";
 import { KindBadge } from "../components/KindBadge";
 import { useWallet } from "../state/store";
-import { accountColor, amountParts, held, mintCountOf } from "../format";
+import { accountColor, amountParts, shortParts, held, mintCountOf } from "../format";
 import { PendingClock } from "../components/PendingClock";
 import type { AccountInfo } from "../api/types";
 import { moduleAccount, moduleDef, moduleType, type ModuleProps } from "./catalog";
@@ -94,7 +94,10 @@ export function AccountModule({ module }: ModuleProps) {
   const total = siblings.reduce((s, a) => s + held(a), 0);
   const pending = siblings.reduce((s, a) => s + a.balance.pendingIn, 0);
   const title = multi ? (account.custody.type === "hardware" ? account.custody.device : "Hot wallet") : account.name;
-  const { value, suffix } = amountParts(total, unit, price, currency);
+  const small = module.size === "small";
+  // A small tile has room for a short number only (the full one is a tap away).
+  const { value, suffix } = small ? shortParts(total, unit, price, currency) : amountParts(total, unit, price, currency);
+  const full = amountParts(total, unit, price, currency);
   return (
     <>
       {multi && <span className="stack-edge" aria-hidden />}
@@ -118,8 +121,8 @@ export function AccountModule({ module }: ModuleProps) {
         {title}
       </div>
       <div className="balance-line">
-        <button style={{ textAlign: "left" }} data-tile-open onClick={() => open({ name: "account", id: account.id })} aria-label={`${title}: ${value} ${suffix}${multi ? `, ${siblings.length} accounts` : ""}`}>
-        <div className="big-stat num fit" style={{ ["--len" as string]: value.length }}>
+        <button style={{ textAlign: "left" }} data-tile-open onClick={() => open({ name: "account", id: account.id })} aria-label={`${title}: ${full.value} ${full.suffix}${multi ? `, ${siblings.length} accounts` : ""}`}>
+        <div className={`big-stat num fit${small && value !== full.value ? " short" : ""}`} style={{ ["--len" as string]: value.length }}>
           {value}
           {suffix && <span className="balance-unit">{suffix}</span>}
         </div>
@@ -128,9 +131,9 @@ export function AccountModule({ module }: ModuleProps) {
       </div>
       <div className="tile-foot" style={{ marginTop: 4, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {multi && (
-          <button className="accounts-chip" onClick={() => open({ name: "account", id: account.id })}>
+          <button className="accounts-chip" aria-label={`${siblings.length} accounts`} onClick={() => open({ name: "account", id: account.id })}>
             <Icon name="stack" size={13} stroke={2.2} />
-            {siblings.length} accounts
+            {small ? siblings.length : `${siblings.length} accounts`}
           </button>
         )}
         {state && <span className={`inh-state ${state.tone}`} aria-hidden />}

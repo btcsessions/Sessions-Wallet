@@ -513,8 +513,10 @@ export function InheritResetSheet({ account }: { account: string }) {
             <span className="muted">Around {dateText(Date.now() / 1000 + view.blocks * 600)}</span>
           </div>
           <div className="cell">
-            <span className="grow">Signs with</span>
-            <span className="muted">This phone + your hardware wallet</span>
+            <span style={{ flex: "none", whiteSpace: "nowrap" }}>Signs with</span>
+            <span className="muted" style={{ flex: 1, minWidth: 0, textAlign: "right" }}>
+              This phone + your hardware wallet
+            </span>
           </div>
         </div>
         {view.resetCoins > 0 && view.resetCoins < confirmed.length && (
@@ -879,13 +881,16 @@ export function InheritSecureSheet({ account, to: preset }: { account: string; t
           <div className="group">
             <FactRow icon="shield" tint="var(--green)" title="Why it is safer" sub="A lost, stolen or hacked phone can't move your bitcoin: every payment is approved on the device." />
             <FactRow icon="key" tint="var(--rail-vault)" title="You hold it" sub="It comes with its own recovery words. Keep them on paper, somewhere safe." />
-            <FactRow icon="device" tint="var(--rail-hardware)" title="Works with this wallet" sub="Trezor, BitBox02, Ledger, Jade, Passport Prime, SeedSigner." />
+            <FactRow icon="device" tint="var(--rail-hardware)" title="Works with this wallet" sub="Trezor, BitBox02, Ledger, Jade, Passport Prime, SeedSigner, Sessions Signer." />
           </div>
           <p className="swap-why">Buy one from its maker's own website, never second-hand. Your inheritance can wait in the vault, or in a wallet on this phone, until it arrives.</p>
           <div className="gv-fill" />
           <div className="gv-foot">
             <button className="btn primary block" onClick={() => open({ name: "add-account", kind: "hardware", thenSecure: account })}>
               I have one: add it
+            </button>
+            <button className="btn block" onClick={() => open({ name: "hw-compare", thenSecure: account })}>
+              <Icon name="list" size={18} /> Compare them and get one
             </button>
             <button className="btn block" onClick={() => setStep("choose")}>
               Back to the choices

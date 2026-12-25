@@ -574,6 +574,43 @@ function CopySupport() {
   );
 }
 
+/** Everyone else has left the vault before it was finished: say so, and offer the way out. */
+function Abandoned({ view }: { view: GroupView }) {
+  const { open, notify } = useWallet();
+  const [busy, run] = useBusy();
+  const { groupId, name } = view.vault;
+  const remove = () =>
+    run(async () => {
+      try {
+        await (await api()).groupDelete(groupId);
+        void useGroups.getState().load();
+        notify("ok", `Removed ${name}`);
+        open({ name: "vault" });
+      } catch (e) {
+        notify("error", errorText(e));
+      }
+    });
+  return (
+    <Sheet title={name} left={<span />}>
+      <div className="gv">
+        <div className="gv-hero danger" aria-hidden>
+          <Icon name="warn" size={40} />
+        </div>
+        <h2 className="fr-heading gv-center">This vault can't be finished</h2>
+        <p className="gv-sub gv-center">The other person left or deleted it.</p>
+        <p className="gv-sub gv-center">Remove it from this phone. To share a vault with them, set up a new one together.</p>
+        <div className="gv-fill" />
+        <div className="gv-foot">
+          <button className="btn primary block" disabled={busy} onClick={remove}>
+            Remove vault
+          </button>
+          <CopySupport />
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
 function DeleteGroup({ groupId, name, creator, finishing = false }: { groupId: string; name: string; creator: boolean; finishing?: boolean }) {
   const { open, notify } = useWallet();
   const [busy, run] = useBusy();
@@ -643,6 +680,7 @@ export function GroupSheet({ groupId }: { groupId?: string }) {
     );
   }
   if (view.vault.account) return <Ready view={view} />;
+  if (view.abandoned) return <Abandoned view={view} />;
 
   const s = view.setup;
   // An inheritance vault: the phone's key adds itself; only the owner's hardware key (the second slot) is added by hand.

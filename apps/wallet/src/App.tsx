@@ -20,6 +20,7 @@ import { Toast } from "./components/ui";
 import { AccountSheet } from "./sheets/AccountSheet";
 import { AddAccountSheet } from "./sheets/AddAccountSheet";
 import { AddHardwareSheet } from "./sheets/AddHardwareSheet";
+import { HardwareCompareSheet } from "./sheets/HardwareCompareSheet";
 import { EcashTokenSheet } from "./sheets/EcashTokenSheet";
 import { GallerySheet } from "./sheets/GallerySheet";
 import { MoveSheet } from "./sheets/MoveSheet";
@@ -76,9 +77,11 @@ function ActiveSheet() {
     case "gallery":
       return <GallerySheet key={sheet.screen ?? "home"} screen={sheet.screen} />;
     case "add-account":
-      return sheet.kind === "hardware" ? <AddHardwareSheet thenSecure={sheet.thenSecure} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
+      return sheet.kind === "hardware" ? <AddHardwareSheet key={sheet.device ?? "pick"} thenSecure={sheet.thenSecure} start={sheet.device} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
     case "swap":
       return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
+    case "hw-compare":
+      return <HardwareCompareSheet key={`${sheet.device ?? "list"}-${sheet.from ?? ""}`} device={sheet.device} from={sheet.from} thenSecure={sheet.thenSecure} />;
     case "why-hardware":
       return <WhyHardwareSheet />;
     case "sweep-offer":

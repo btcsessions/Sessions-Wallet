@@ -15,7 +15,8 @@ export type SheetName =
   | { name: "move"; from?: string; to?: string; amount?: number }
   | { name: "gallery"; screen?: "spend" | "trade" }
   /** `thenSecure`: adding a hardware wallet from an inheritance vault's "Secure funds", which then carries on to the move. */
-  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string }
+  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string; device?: string }
+  | { name: "hw-compare"; device?: string; from?: "add"; thenSecure?: string }
   /** Inheritance vaults: set one up, reset its timer, the heir's key check and "Secure funds". */
   /** Basic mode's hardware suggestion: the short explanation. */
   | { name: "why-hardware" }

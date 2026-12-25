@@ -1005,6 +1005,8 @@ export interface GroupView {
   setup: GroupSetupState | null;
   mySlots: number[];
   shortCode: string | null;
+  /** Still being set up, and everyone else has left: it can't be finished (0.1.111). */
+  abandoned?: boolean;
 }
 
 export interface GroupJoiner {
@@ -1025,7 +1027,7 @@ export interface GroupSetupTile {
   groupId: string;
   name: string;
   creator: boolean;
-  stage: "inviting" | "keys";
+  stage: "inviting" | "keys" | "abandoned";
   people: number;
   keysIn: number;
   total: number;

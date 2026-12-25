@@ -18,7 +18,9 @@ export function PosModule({ module }: ModuleProps) {
     <div className={`pos-tile ${small ? "small" : ""}`}>
       {small && (
         <TileArt>
-          <Icon name="bag" size={56} stroke={1.2} />
+          <span className="art-glyph">
+            <Icon name="bag" size={56} stroke={1.2} />
+          </span>
         </TileArt>
       )}
       <div className="tile-title">

@@ -40,11 +40,6 @@ export function BtcMapModule({ module }: ModuleProps) {
         )}
         {title}
         <div className="big-stat">Spend nearby</div>
-        {small && (
-          <div className="tile-foot" style={{ marginTop: 6 }}>
-            Places that take bitcoin
-          </div>
-        )}
         {!small && (
           <div className="tile-foot" style={{ marginTop: 6 }}>
             Places that take bitcoin

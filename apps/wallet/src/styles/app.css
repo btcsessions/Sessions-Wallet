@@ -685,10 +685,23 @@ button {
   margin: 0 16px 6px;
 }
 
+/* A note under a group tucks up to 8px below it (a group leaves 22px). After
+   anything else (a button, a field, a QR, a list of choices) it keeps at least
+   8px clear, so it can never be drawn over what it follows. */
 .group-note {
   font-size: 13px;
   color: var(--label-2);
-  margin: -14px 16px 22px;
+  margin: 8px 16px 22px;
+}
+.group + .group-note,
+.group-note + .group-note,
+.group + .field-error {
+  margin-top: -14px;
+}
+/* A section label straight after a button or a row of buttons needs air above it. */
+.btn + .group-label,
+div:not(.group):not(.notice):not(.segmented):not(.liquid-hero) + .group-label {
+  margin-top: 20px;
 }
 
 .cell {
@@ -744,7 +757,7 @@ button {
 .field-error {
   color: var(--red);
   font-size: 13px;
-  margin: -14px 16px 18px;
+  margin: 8px 16px 18px;
 }
 
 .segmented {
@@ -2064,6 +2077,7 @@ button {
 
 .dropdown-label {
   color: var(--label);
+  white-space: nowrap;
 }
 
 .bubble {
@@ -2935,9 +2949,6 @@ button {
 }
 /* Set-up: a note under a plain stack of buttons (0.1.110). The note's
    pull-up is meant for after a .group, which has a bottom margin. */
-.center-screen > .stack + .group-note {
-  margin-top: 12px;
-}
 /* The renew-passkey pop-up's one line of reassurance (0.1.110). */
 .inh-pop .gv-sub.renew-same {
   color: var(--label);
@@ -10291,4 +10302,436 @@ input.pos-field {
   opacity: 0.45;
   pointer-events: none;
   border-style: dashed;
+}
+
+/* Hardware comparison (0.1.111): the list, the side-by-side table, a page per device. */
+.hwc-lede {
+  margin: -4px 2px 12px;
+  color: var(--label-2);
+  font-size: 15px;
+}
+.hwc-chips {
+  padding-bottom: 12px;
+}
+.hwc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hwc-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  color: var(--label);
+  text-align: left;
+}
+.hwc-item:active,
+.hwc-tr:active,
+.hwc-entry:active {
+  opacity: 0.8;
+}
+.hwc-item > svg {
+  flex: none;
+  color: var(--label-2);
+}
+.hwc-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.hwc-item-text b {
+  font-size: 17px;
+  font-weight: 800;
+}
+.hwc-item-text > span:not(.hwc-tags) {
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.35;
+}
+.hwc-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hwc-tags i {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--label);
+  white-space: nowrap;
+}
+.hwc-tags i.warn {
+  background: color-mix(in srgb, var(--orange, #f5b942) 22%, transparent);
+  color: var(--label);
+}
+.hwc-photo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The same soft backdrop in both themes, so dark devices and cut-outs stay visible. */
+  background: color-mix(in srgb, var(--label) 9%, var(--card-2));
+}
+.hwc-photo img {
+  display: block;
+  object-fit: contain;
+}
+.hwc-photo.card {
+  width: 92px;
+  height: 92px;
+  border-radius: 14px;
+}
+.hwc-photo.card img {
+  max-width: 72px;
+  max-height: 76px;
+}
+.hwc-photo.card.wide img {
+  max-width: 82px;
+}
+.hwc-photo.row {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.hwc-photo.row img {
+  max-width: 26px;
+  max-height: 26px;
+}
+.hwc-photo.hero {
+  width: 100%;
+  height: 190px;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.hwc-photo.hero img {
+  max-width: 170px;
+  max-height: 158px;
+}
+.hwc-photo.hero.wide img {
+  max-width: min(290px, 84%);
+}
+.hwc-page {
+  gap: 14px;
+}
+.hwc-page .gv-foot {
+  margin-top: 6px;
+}
+.hwc-tagline {
+  margin: -2px 2px 0;
+  color: var(--label-2);
+  font-size: 15px;
+  line-height: 1.35;
+}
+.notice.hwc-experimental {
+  margin: 0;
+  border-color: color-mix(in srgb, var(--orange, #f5b942) 60%, transparent);
+  --note: var(--orange, #f5b942);
+  --note-ink: #1a1205;
+}
+.hwc-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.hwc-fact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+  text-align: center;
+}
+.hwc-fact span,
+.hwc-card h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--label-2);
+}
+.hwc-fact b {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.hwc-card {
+  padding: 14px 16px 16px;
+  border-radius: 14px;
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.hwc-card h3 {
+  margin-bottom: 10px;
+}
+.hwc-card.good h3,
+.hwc-card.good li svg,
+.hwc-yes {
+  color: var(--green);
+}
+.hwc-card.heed h3,
+.hwc-card.heed li svg {
+  color: var(--orange, #f5b942);
+}
+.hwc-no {
+  color: var(--label-3);
+}
+.hwc-yes,
+.hwc-no {
+  display: inline-flex;
+}
+.hwc-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hwc-card li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.hwc-card li svg {
+  flex: none;
+  margin-top: 2px;
+}
+.hwc-card li span {
+  flex: 1;
+  min-width: 0;
+}
+.hwc-support {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.hwc-support > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.hwc-how {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.hwc-links {
+  margin: 0;
+  background: var(--fill);
+}
+.hwc-links .cell small {
+  display: block;
+  color: var(--label-2);
+  font-size: 13px;
+}
+.hwc-table {
+  padding: 6px 10px 6px 12px;
+  border-radius: 14px;
+  background: var(--card-2);
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.hwc-tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 52px 32px 32px 32px 32px;
+  align-items: center;
+  column-gap: 2px;
+  width: 100%;
+  min-height: 52px;
+  color: var(--label);
+  text-align: left;
+  border-top: 1px solid var(--separator);
+}
+.hwc-tr > span {
+  display: flex;
+  justify-content: center;
+}
+.hwc-tr.head {
+  min-height: 0;
+  padding-bottom: 8px;
+  border-top: 0;
+}
+.hwc-th {
+  align-items: flex-end;
+  height: 108px;
+}
+.hwc-th span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hwc-tr > .hwc-td-name {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.hwc-td-name b {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.hwc-band {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.hwc-foot-note {
+  margin: 12px 4px 0;
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.hwc-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 0 0 22px;
+  padding: 14px;
+  border-radius: 14px;
+  color: var(--label);
+  text-align: left;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.hwc-entry b {
+  display: block;
+  font-size: 16px;
+  font-weight: 800;
+}
+.hwc-entry small {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--label-2);
+}
+.hwc-entry > svg {
+  flex: none;
+  color: var(--label-2);
+}
+.hwc-entry-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+.hwc-chips {
+  gap: 6px;
+}
+.hwc-chips .chip {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.hwc-td-name .hwc-photo.row {
+  height: 32px;
+  align-self: center;
+}
+
+/* Small tiles (0.1.111). A shortened balance keeps its unit on the same line,
+   the pending clock is a little smaller beside it, the badges share one row,
+   and a long name is cut with dots instead of taking three lines. */
+@container (max-width: 200px) {
+  .big-stat.short .balance-unit {
+    display: inline;
+    margin-left: 5px;
+  }
+}
+.tile[data-size="small"] .tile-title {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile[data-size="small"] .tile-title > svg {
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: 6px;
+}
+.tile[data-size="small"] .pending-clock > button {
+  width: 24px;
+  height: 24px;
+}
+.tile[data-size="small"] .pending-clock > button svg {
+  width: 14px;
+  height: 14px;
+}
+.tile[data-size="small"] .tile-foot .accounts-chip {
+  padding: 2px 6px 2px 5px;
+}
+/* The row sets its gap inline (6px); a small tile needs a few pixels back for the two badges to share it. */
+.tile[data-size="small"] .tile-foot {
+  column-gap: 3px !important;
+}
+.tile[data-size="small"] .tile-foot .hw-badge {
+  padding-right: 6px;
+  min-width: 0;
+}
+
+/* Settings and fact rows: a long title wraps onto a second line rather than being cut with dots. */
+.settings-row .row-title,
+.switch-cell .row-title {
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.25;
+}
+
+/* Narrow phones (0.1.111): labels that used to break onto two lines. */
+.sheet-header .left .text-button,
+.sheet-header .right .text-button,
+.page-header .left .text-button,
+.pos-back {
+  white-space: nowrap;
+}
+.pos-bar-title {
+  white-space: nowrap;
+}
+@media (max-width: 380px) {
+  .pos-bar-charge {
+    min-width: 112px;
+  }
+}
+/* Two buttons under a note: each keeps its words on one line, and the second
+   drops to its own row when both don't fit. */
+.notice-actions {
+  flex-wrap: wrap;
+}
+.notice-actions .btn {
+  white-space: nowrap;
+}
+/* The vault's key list: the box for a new name sits on its own line's height, not over the line below. */
+.key-row .grow > input {
+  display: block;
+  width: 100%;
+  margin: -3px 0 3px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--separator);
 }

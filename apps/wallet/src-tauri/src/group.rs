@@ -704,6 +704,9 @@ pub struct GroupView {
     /// The slots that are ours to fill.
     pub my_slots: Vec<usize>,
     pub short_code: Option<String>,
+    /// Still being set up, and everyone else has left the group (or the
+    /// organizer deleted it): it can never be finished from here.
+    pub abandoned: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -713,6 +716,47 @@ pub struct MemberView {
     pub npub: String,
     pub name: String,
     pub admin: bool,
+}
+
+/// How long a vault being set up must have had no member but this device
+/// before it is called abandoned. A member list read in the moment after
+/// joining can be short; a list that stays that way is the answer.
+const ALONE_GRACE_SECS: u64 = 20;
+
+/// When each vault being set up was first seen with nobody else in it.
+static ALONE_SINCE: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Whether anyone else should be in this group by now. The organizer of a
+/// vault that is still inviting is alone by design; once the plan has gone
+/// out, or on a phone that joined someone else's vault, others must be there.
+fn others_expected(vault: &GroupVault, planned: bool) -> bool {
+    !vault.creator || planned || vault.proposal.is_some()
+}
+
+/// The group has members, and every one of them is this device. An empty
+/// list is no answer (the group couldn't be read), so it never counts.
+fn only_me(members: &[String], me: &str) -> bool {
+    !members.is_empty() && members.iter().all(|m| m == me)
+}
+
+/// A vault being set up has been left by everyone else, and has stayed that
+/// way for `ALONE_GRACE_SECS`. Forgets the moment as soon as someone is back.
+fn left_alone(group: &str, expected: bool, members: &[String], me: &str, now: u64) -> bool {
+    alone_for(&ALONE_SINCE, group, expected && only_me(members, me), now)
+}
+
+fn alone_for(since: &std::sync::Mutex<BTreeMap<String, u64>>, group: &str, alone: bool, now: u64) -> bool {
+    let mut since = since.lock().unwrap_or_else(|e| e.into_inner());
+    if !alone {
+        since.remove(group);
+        return false;
+    }
+    let first = *since.entry(group.to_string()).or_insert(now);
+    now.saturating_sub(first) >= ALONE_GRACE_SECS
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 pub(crate) async fn view(app: &AppHandle, state: &AppState, group: &str) -> Result<GroupView> {
@@ -779,7 +823,9 @@ pub(crate) async fn view(app: &AppHandle, state: &AppState, group: &str) -> Resu
         None
     };
     let short_code = setup.as_ref().and_then(|s| s.short_code());
+    let abandoned = vault.account.is_none() && left_alone(group, others_expected(&vault, setup.is_some()), &members.members, &me, now_secs());
     Ok(GroupView {
+        abandoned,
         members: members
             .members
             .iter()
@@ -1615,7 +1661,8 @@ pub struct SetupTile {
     pub group_id: String,
     pub name: String,
     pub creator: bool,
-    /// "inviting" (people still joining), "keys" (keys being added).
+    /// "inviting" (people still joining), "keys" (keys being added),
+    /// "abandoned" (everyone else has left: it can't be finished).
     pub stage: String,
     pub people: u8,
     pub keys_in: u8,
@@ -1668,6 +1715,24 @@ pub(crate) async fn pump(app: &AppHandle, state: &AppState) -> Result<Summary> {
             let (needs_me, unread, sent) = crate::group_spend::badges(app, state, v, account).await.unwrap_or((0, 0, 0));
             out.vaults.push(VaultBadge { account: account.clone(), group_id: v.group_id.clone(), needs_me, unread, sent });
             continue;
+        }
+        // Everyone else has left this vault (or its organizer deleted it):
+        // it can't be finished, so nothing is tried or sent for it, and it
+        // doesn't keep the round fast. The screen says so and offers Remove.
+        if let Ok(seen) = view(app, state, &v.group_id).await {
+            if seen.abandoned {
+                out.setups.push(SetupTile {
+                    group_id: v.group_id.clone(),
+                    name: seen.vault.name.clone(),
+                    creator: seen.vault.creator,
+                    stage: "abandoned".into(),
+                    people: seen.members.len() as u8,
+                    keys_in: seen.setup.as_ref().map(|s| s.slots.iter().filter(|x| x.key.is_some()).count() as u8).unwrap_or(0),
+                    total: seen.vault.total.max(seen.setup.as_ref().map(|s| s.slots.len() as u8).unwrap_or(0)),
+                    needs_me: false,
+                });
+                continue;
+            }
         }
         // A setup has up to three moves to make in a row (this phone's key,
         // locking the vault in, adding it here). One a round made the
@@ -1763,7 +1828,8 @@ pub async fn run(app: AppHandle) {
         }
         match pump(&app, &state).await {
             Ok(now) => {
-                setting_up = !now.setups.is_empty();
+                // A vault nobody else is in any more has nothing to wait for.
+                setting_up = now.setups.iter().any(|s| s.stage != "abandoned");
                 if last.as_ref() != Some(&now) {
                     let _ = app.emit("group://changed", &now);
                     last = Some(now);
@@ -1797,6 +1863,41 @@ mod tests {
         // Other vaults are their own.
         assert!(should_send(&list, "p2", 1_000));
         assert_eq!(list.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_vault_everyone_else_left_is_called_abandoned_only_once_it_stays_that_way() {
+        let since = std::sync::Mutex::new(BTreeMap::new());
+        let me = "me".to_string();
+        let both = vec![me.clone(), "them".to_string()];
+        let mine = vec![me.clone()];
+        // An unread group (no members at all) is no answer.
+        assert!(!only_me(&[], &me));
+        assert!(!only_me(&both, &me));
+        assert!(only_me(&mine, &me));
+        // Alone, but only just: not yet.
+        assert!(!alone_for(&since, "g", true, 1_000));
+        assert!(!alone_for(&since, "g", true, 1_000 + ALONE_GRACE_SECS - 1));
+        assert!(alone_for(&since, "g", true, 1_000 + ALONE_GRACE_SECS));
+        // Someone is back: forgotten, and the wait starts over next time.
+        assert!(!alone_for(&since, "g", false, 1_100));
+        assert!(!alone_for(&since, "g", true, 1_101));
+        assert!(alone_for(&since, "g", true, 1_101 + ALONE_GRACE_SECS));
+        // Other vaults are their own.
+        assert!(!alone_for(&since, "h", true, 2_000));
+    }
+
+    fn test_vault() -> GroupVault {
+        GroupVault { group_id: "g".into(), name: "Family vault".into(), threshold: 2, total: 3, creator: false, proposal: None, account: None, names: BTreeMap::new(), created: 0, hash: None, my_device: None, timer: Some(144) }
+    }
+
+    #[test]
+    fn an_organizer_still_inviting_is_alone_by_design() {
+        let vault = |creator: bool, proposal: Option<&str>| GroupVault { creator, proposal: proposal.map(str::to_string), ..test_vault() };
+        assert!(!others_expected(&vault(true, None), false));
+        assert!(others_expected(&vault(true, Some("p")), false));
+        assert!(others_expected(&vault(true, None), true));
+        assert!(others_expected(&vault(false, None), false));
     }
 
     #[test]

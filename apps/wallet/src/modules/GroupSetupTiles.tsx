@@ -13,8 +13,9 @@ export function GroupSetupTiles({ editing = false }: { editing?: boolean }) {
   return (
     <>
       {setups.map((g) => {
-        const keys = g.stage === "keys";
-        const mine = g.needsMe || (g.creator && !keys);
+        const gone = g.stage === "abandoned";
+        const keys = g.stage === "keys" || gone;
+        const mine = !gone && (g.needsMe || (g.creator && !keys));
         return (
           // While the home screen is being edited the card stays in view,
           // dimmed: it can't be moved or resized until the vault is finished.
@@ -39,7 +40,7 @@ export function GroupSetupTiles({ editing = false }: { editing?: boolean }) {
               {g.name}
             </div>
             <div className="balance-line">
-              <button style={{ textAlign: "left" }} data-tile-open disabled={editing} onClick={() => open({ name: "group", groupId: g.groupId })} aria-label={`${g.name}: ${keys ? `${g.keysIn} of ${g.total} keys added` : `${g.people} of ${g.total} people in`}. ${mine ? "Finish setup" : "Being set up"}`}>
+              <button style={{ textAlign: "left" }} data-tile-open disabled={editing} onClick={() => open({ name: "group", groupId: g.groupId })} aria-label={`${g.name}: ${keys ? `${g.keysIn} of ${g.total} keys added` : `${g.people} of ${g.total} people in`}. ${gone ? "Can't be finished" : mine ? "Finish setup" : "Being set up"}`}>
                 <div className="big-stat num fit" style={{ ["--len" as string]: 6 }}>
                   {keys ? g.keysIn : g.people} of {g.total}
                 </div>
@@ -48,7 +49,7 @@ export function GroupSetupTiles({ editing = false }: { editing?: boolean }) {
             <div className="tile-foot" style={{ marginTop: 4 }}>
               {keys ? "keys added" : "people in"}
             </div>
-            <span className={`gv-tag gv-tile-badge${mine && !editing ? " accent" : ""}`}>{editing ? "Finishing set-up" : mine ? "Finish setup" : "Setting up"}</span>
+            <span className={`gv-tag gv-tile-badge${gone ? " alert" : mine && !editing ? " accent" : ""}`}>{gone ? "Can't be finished" : editing ? "Finishing set-up" : mine ? "Finish setup" : "Setting up"}</span>
           </div>
         );
       })}

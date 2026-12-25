@@ -82,6 +82,9 @@ export function HardwareSuggestPopup() {
           <button className="btn block" onClick={() => (later(), open({ name: "why-hardware" }))}>
             <Icon name="info" size={18} /> Why?
           </button>
+          <button className="btn block" onClick={() => (later(), open({ name: "hw-compare" }))}>
+            <Icon name="list" size={18} /> Compare hardware wallets
+          </button>
           <button className="text-button inh-pop-quiet" onClick={later}>
             Not now
           </button>
@@ -130,6 +133,9 @@ export function WhyHardwareSheet() {
         <div className="gv-foot">
           <button className="btn primary block" onClick={() => open({ name: "add-account", kind: "hardware" })}>
             Add a hardware wallet
+          </button>
+          <button className="btn block" onClick={() => open({ name: "hw-compare" })}>
+            <Icon name="list" size={18} /> Don't have one? Compare them
           </button>
           <button className="btn block" onClick={close}>
             Not now

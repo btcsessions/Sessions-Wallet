@@ -189,6 +189,7 @@ export function InheritPrompts() {
     actions = [
       { label: "Yes, add it now", kind: "primary", run: () => (done(), open({ name: "add-account", kind: "hardware" })) },
       ...(explain ? [] : [{ label: "What is a hardware wallet?", icon: "info" as const, run: () => setExplain(true) }]),
+      { label: "Compare them and get one", icon: "list" as const, run: () => (done(), open({ name: "hw-compare" })) },
       { label: "Not yet", kind: "quiet", run: done },
     ];
   } else if (p.kind === "heirleft") {

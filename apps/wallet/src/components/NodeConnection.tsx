@@ -526,7 +526,7 @@ export function NodeConnection({ view, go }: { view: NodeView; go: (v: NodeView)
                 <Icon name="warn" size={14} /> Not encrypted: anyone between you and this server can see your addresses. Use ssl:// unless it's on a network you trust.
               </p>
             )}
-            <div className="button-pair">
+            <div className="button-pair" style={{ gridTemplateColumns: "auto 1fr" }}>
               <button className="btn" disabled={testing || busy} onClick={closeForm}>
                 Cancel
               </button>

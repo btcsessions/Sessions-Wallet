@@ -159,9 +159,11 @@ function CardsModule({ module }: ModuleProps) {
           My cards
         </div>
         <div className="big-stat">{active.length ? count : "No cards"}</div>
-        <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
-          {active[0]?.name ?? "Add one you have"}
-        </div>
+        {active.length === 0 && (
+          <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
+            Add one you have
+          </div>
+        )}
         <div className="tile-actions">
           <button className="round-action" data-tile-open aria-label="Open My cards" onClick={() => open({ name: "cards" })}>
             <Icon name="chevron" size={18} stroke={2.2} />

@@ -5,6 +5,7 @@ import type { DescriptorPreview, FoundAccount } from "../api/types";
 import { Icon } from "../components/Icon";
 import { ScanButton, type ScanResult } from "../components/Scanner";
 import { SelectRow, Sheet, useBusy } from "../components/ui";
+import { CompareRow } from "./HardwareCompareSheet";
 import { DEVICES, DeviceIcon, jadeLiveHint, viaFor, type DeviceDef } from "../hw/devices";
 import { LedgerProgress, useLedgerProgress } from "../hw/LedgerProgress";
 import { isMobile, trezorDescriptor, trezorDescriptors, type TrezorScript } from "../hw/trezor";
@@ -41,7 +42,7 @@ async function exportText(r: ScanResult): Promise<string> {
 }
 
 /** Pick a device → connect or scan → name it and check the first address. */
-export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
+export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; start?: string } = {}) {
   const { addModule, refresh, notify, close: closeSheet, open } = useWallet();
   // Added from an inheritance vault's "Secure funds": carry on to the move.
   const added = useRef<string | null>(null);
@@ -55,9 +56,10 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
     closeSheet();
   };
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
-  const [device, setDevice] = useState<DeviceDef | null>(null);
+  // Arriving from a device's comparison page ("I have one: add it") starts on that device.
+  const [device, setDevice] = useState<DeviceDef | null>(() => DEVICES.find((d) => d.id === start) ?? null);
   const [preview, setPreview] = useState<DescriptorPreview | null>(null);
-  const [label, setLabel] = useState("");
+  const [label, setLabel] = useState(() => DEVICES.find((d) => d.id === start)?.name ?? "");
   const [paste, setPaste] = useState("");
   const [showPaste, setShowPaste] = useState(false);
   const [script, setScript] = useState<TrezorScript>("wpkh");
@@ -279,6 +281,7 @@ export function AddHardwareSheet({ thenSecure }: { thenSecure?: string } = {}) {
             </button>
           ))}
         </div>
+        <CompareRow from="add" thenSecure={thenSecure} />
       </Sheet>
     );
   }

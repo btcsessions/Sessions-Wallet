@@ -1,5 +1,6 @@
 import type { AccountInfo, Method } from "./api/types";
 import { local } from "./clock";
+import { shortValue } from "./compact";
 
 export type Unit = "sats" | "btc" | "fiat";
 
@@ -47,6 +48,15 @@ export function amountParts(sats: number, unit: Unit, price: number | null, curr
     case "fiat":
       return { value: formatFiat(sats, price, currency), suffix: "" };
   }
+}
+
+/**
+ * An amount for a small tile, where a long number doesn't fit (see `compact.ts`).
+ * The full figure is always on the account's own screen and on larger tiles.
+ */
+export function shortParts(sats: number, unit: Unit, price: number | null, currency: string): { value: string; suffix: string } {
+  if (hidden) return amountParts(sats, unit, price, currency);
+  return shortValue(sats, unit, price, currency) ?? amountParts(sats, unit, price, currency);
 }
 
 export function signed(sats: number, dir: "incoming" | "outgoing" | "internal"): string {
