@@ -1,0 +1,245 @@
+name: Release
+
+# Publishes a GitHub release from files CI has already built, and signs their
+# SHA-256 hashes with Ben's Nostr key. The key never comes here: each signature
+# is a request sent to his signer app (Amber), which he approves on his phone.
+#
+# Run by hand from the Actions tab. Nothing runs on a push.
+#
+#   test      (default) nothing public. Checks the files, makes a DRAFT release
+#             only if "draft" is ticked, and asks Amber to sign ONE test event
+#             that is verified here and never sent to any relay.
+#   release   the real thing: release v<version>, then the signed events.
+#   sign-only signs and publishes for a release that already exists (use it if
+#             the phone didn't answer in time during "release").
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   NOSTR_BUNKER_URL   the bunker:// address Amber shows for this connection
+#   NOSTR_CLIENT_KEY   64 random hex characters; this workflow's own identity
+#                      towards Amber, so Amber sees the same app every time
+# Optional repository variable:
+#   NOSTR_RELEASE_NPUB the npub the signatures must come from; a signature from
+#                      any other key fails the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test (nothing public), release, or sign-only"
+        type: choice
+        options: [test, release, sign-only]
+        default: test
+      run_id:
+        description: "CI run to take the files from (blank: newest successful build of main)"
+        required: false
+      draft:
+        description: "test mode only: also make a draft release (visible to you alone)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: release
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  # The Android signing certificate every APK must carry (see docs: building and releasing).
+  APK_CERT_SHA256: ad41ecb1a0c915f34e73c8f1e910af19787792d26b03b9c910f0a594a7e37ff1
+  NAK_VERSION: v0.22.2
+  RELAYS: wss://relay.damus.io wss://nos.lol wss://relay.primal.net
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Find the build
+        id: build
+        run: |
+          run="${{ inputs.run_id }}"
+          if [ -z "$run" ]; then
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+                    --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          [ -n "$run" ] || { echo "::error::No successful CI run found"; exit 1; }
+          info=$(gh run view "$run" -R "$GITHUB_REPOSITORY" --json headSha,conclusion,workflowName)
+          [ "$(jq -r .conclusion <<<"$info")" = success ] || { echo "::error::Run $run did not succeed"; exit 1; }
+          [ "$(jq -r .workflowName <<<"$info")" = CI ] || { echo "::error::Run $run is not a CI run"; exit 1; }
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$(jq -r .headSha <<<"$info")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.build.outputs.sha }}
+
+      - name: Version
+        id: v
+        run: |
+          v=$(jq -r .version apps/wallet/src-tauri/tauri.conf.json)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Odd version '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the files CI built
+        if: inputs.mode != 'sign-only'
+        run: |
+          gh run download "${{ steps.build.outputs.run }}" -R "$GITHUB_REPOSITORY" -n sessions-wallet-android -D dl/android
+          gh run download "${{ steps.build.outputs.run }}" -R "$GITHUB_REPOSITORY" -n sessions-wallet-macos-arm64 -D dl/mac
+          mapfile -t apks < <(find dl/android -name '*.apk' ! -name '*unsigned*' | grep -i release)
+          mapfile -t dmgs < <(find dl/mac -name '*.dmg')
+          [ "${#apks[@]}" = 1 ] || { echo "::error::Expected one signed release APK, found ${#apks[@]}"; find dl/android; exit 1; }
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::Expected one dmg, found ${#dmgs[@]}"; find dl/mac; exit 1; }
+          mkdir out
+          cp "${apks[0]}" "out/Sessions-Wallet-${{ steps.v.outputs.version }}.apk"
+          cp "${dmgs[0]}" "out/Sessions-Wallet-${{ steps.v.outputs.version }}-mac.dmg"
+
+      - name: Fetch the files of the existing release
+        if: inputs.mode == 'sign-only'
+        run: |
+          mkdir out
+          gh release download "${{ steps.v.outputs.tag }}" -R "$GITHUB_REPOSITORY" -D out -p '*.apk' -p '*.dmg'
+
+      - name: Check the APK is signed with the wallet's key
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$apksigner" verify --print-certs out/*.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          echo "APK certificate: $got"
+          [ "$got" = "$APK_CERT_SHA256" ] || { echo "::error::APK is not signed with the wallet's key"; exit 1; }
+
+      - name: Hashes
+        run: |
+          cd out
+          sha256sum *.apk *.dmg | tee SHA256SUMS.txt
+          {
+            echo "### Sessions Wallet ${{ steps.v.outputs.version }}"
+            echo "Built from \`${{ steps.build.outputs.sha }}\` (CI run ${{ steps.build.outputs.run }})."
+            echo '```'; cat SHA256SUMS.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release notes
+        run: |
+          {
+            echo "> **Very early and experimental. Do not use any funds you cannot afford to lose.** Not audited."
+            echo
+            echo "**Android:** \`Sessions-Wallet-${{ steps.v.outputs.version }}.apk\`. Installs over an earlier version."
+            echo "**Mac (Apple silicon):** \`Sessions-Wallet-${{ steps.v.outputs.version }}-mac.dmg\`. macOS blocks it the first time: System Settings › Privacy & Security › Open Anyway."
+            echo
+            echo "SHA-256:"
+            echo '```'; cat out/SHA256SUMS.txt; echo '```'
+          } > notes.md
+
+      - name: Draft release (test mode, if asked)
+        if: inputs.mode == 'test' && inputs.draft
+        run: |
+          gh release create "${{ steps.v.outputs.tag }}-test" out/*.apk out/*.dmg out/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+            --draft --target "${{ steps.build.outputs.sha }}" \
+            --title "TEST (draft): Sessions Wallet ${{ steps.v.outputs.version }}" --notes-file notes.md
+          echo "A draft release was made. Only you can see it; delete it from the Releases page." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the release
+        if: inputs.mode == 'release'
+        run: |
+          if gh release view "${{ steps.v.outputs.tag }}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release ${{ steps.v.outputs.tag }} already exists. Use sign-only to sign it."; exit 1
+          fi
+          gh release create "${{ steps.v.outputs.tag }}" out/*.apk out/*.dmg out/SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+            --target "${{ steps.build.outputs.sha }}" --latest \
+            --title "Sessions Wallet ${{ steps.v.outputs.version }}" --notes-file notes.md
+
+      # ---- Nostr signature, approved in Amber -------------------------------
+
+      - name: Is signing set up?
+        id: nostr
+        env:
+          BUNKER: ${{ secrets.NOSTR_BUNKER_URL }}
+          CLIENT: ${{ secrets.NOSTR_CLIENT_KEY }}
+        run: |
+          if [ -n "$BUNKER" ] && [ -n "$CLIENT" ]; then echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=no" >> "$GITHUB_OUTPUT"
+            echo "::warning::Nostr signing skipped: NOSTR_BUNKER_URL and NOSTR_CLIENT_KEY are not both set."
+            echo "**Not signed:** the Nostr secrets are not set." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-go@v5
+        if: steps.nostr.outputs.ready == 'yes'
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Signing tool (nak, built from source)
+        if: steps.nostr.outputs.ready == 'yes'
+        run: |
+          go install "github.com/fiatjaf/nak@$NAK_VERSION"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/nak" --version || true
+
+      - name: Sign (approve each request in Amber)
+        if: steps.nostr.outputs.ready == 'yes'
+        env:
+          BUNKER: ${{ secrets.NOSTR_BUNKER_URL }}
+          CLIENT: ${{ secrets.NOSTR_CLIENT_KEY }}
+          WANT_NPUB: ${{ vars.NOSTR_RELEASE_NPUB }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -o pipefail
+          mkdir signed
+          # One event; $1 file to write, the rest are nak's arguments. Up to 10 minutes for the phone to answer.
+          sign() {
+            local to="$1"; shift
+            if ! timeout 600 nak event --sec "$BUNKER" --connect-as "$CLIENT" "$@" > "$to"; then
+              echo "::error::No signature came back (was the request approved in Amber within 10 minutes?)"; return 1
+            fi
+            nak verify < "$to" || { echo "::error::The signed event does not verify"; return 1; }
+            local npub; npub=$(nak encode npub "$(jq -r .pubkey "$to")")
+            echo "Signed by $npub"
+            if [ -n "$WANT_NPUB" ] && [ "$npub" != "$WANT_NPUB" ]; then
+              echo "::error::Signed by $npub, expected $WANT_NPUB"; return 1
+            fi
+            echo "$npub" > signed/npub
+          }
+
+          if [ "$MODE" = test ]; then
+            # Signed and checked here; no relay is given, so it is never published.
+            sign signed/test.json -k 1063 \
+              -c "TEST, not a release: Sessions Wallet release signing check" \
+              -t "x=$(sha256sum out/*.apk | cut -d' ' -f1)" -t m=application/vnd.android.package-archive
+            {
+              echo "### Nostr signing test passed"
+              echo "Signed by \`$(cat signed/npub)\`. The test event was verified and **not** published."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          for f in out/*.apk out/*.dmg; do
+            name=$(basename "$f")
+            case "$name" in
+              *.apk) what="Android (APK)"; mime=application/vnd.android.package-archive ;;
+              *)     what="Mac, Apple silicon (dmg)"; mime=application/x-apple-diskimage ;;
+            esac
+            # NIP-94 file metadata: the download address and its SHA-256, published to the relays.
+            # shellcheck disable=SC2086
+            sign "signed/$name.json" -k 1063 \
+              -c "Sessions Wallet $VERSION for $what" \
+              -t "url=$base/$name" -t "x=$(sha256sum "$f" | cut -d' ' -f1)" -t "m=$mime" \
+              -t "size=$(stat -c %s "$f")" -t "alt=Sessions Wallet $VERSION release file: $name" \
+              $RELAYS
+          done
+
+          {
+            echo
+            echo "**Signed on Nostr** by \`$(cat signed/npub)\`:"
+            for j in signed/*.json; do
+              echo "- \`$(basename "$j" .json)\`: event \`$(nak encode nevent "$(jq -r .id "$j")")\`"
+            done
+            echo
+            echo "To check: the event's \`x\` tag is the file's SHA-256, and the event is signed by the npub above."
+          } >> notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          gh release upload "$TAG" signed/*.json -R "$GITHUB_REPOSITORY" --clobber
+          echo "### Signed on Nostr by \`$(cat signed/npub)\`" >> "$GITHUB_STEP_SUMMARY"
