@@ -30,6 +30,26 @@ const within = (ms, what, p) => Promise.race([
   new Promise((_, no) => setTimeout(() => no(new Error(`no answer within ${Math.round(ms / 1000)} s: ${what}`)), ms)),
 ])
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// Signer messages are not stored by relays: one sent while the phone is reconnecting is simply lost.
+// So a request that gets no answer is asked again every `every` ms until `total` has passed.
+// An answer to any of the attempts counts; a refusal from the signer ends it at once.
+async function ask(what, make, every, total) {
+  const started = Date.now(); const attempts = []
+  while (Date.now() - started < total) {
+    const p = make(); p.catch(() => {}); attempts.push(p)
+    const left = total - (Date.now() - started)
+    const r = await Promise.race([
+      Promise.any(attempts).then((v) => ({ v }), (e) => ({ e })),
+      sleep(Math.min(every, left)).then(() => null),
+    ])
+    if (r && 'v' in r) return r.v
+    if (r && r.e) throw (r.e.errors?.[0] ?? r.e)
+    if (Date.now() - started < total) log(`  no answer yet for ${what}; asking again`)
+  }
+  throw new Error(`no answer within ${Math.round(total / 1000)} s: ${what}`)
+}
+
 if (!templatesPath || !outDir) fail('usage: nostr-sign.mjs <templates.json> <out dir>')
 if (!/^[0-9a-f]{64}$/.test(CLIENT)) fail('NOSTR_CLIENT_KEY must be exactly 64 hex characters (0-9, a-f), with no spaces or line break')
 const bp = await parseBunkerInput(BUNKER.trim())
@@ -76,7 +96,8 @@ try {
 
 let signerPub
 try {
-  signerPub = await within(WAIT, 'which key signs', signer.getPublicKey())
+  await sleep(3000)
+  signerPub = await ask('which key signs', () => signer.getPublicKey(), 15000, WAIT)
 } catch (e) {
   fail(`The signer did not answer: ${String(e?.message || e).slice(0, 200)}`)
 }
@@ -91,9 +112,9 @@ for (const t of templates) {
   log(`Asking for a signature: ${t.name}. Approve it on the phone.`)
   let ev
   try {
-    ev = await within(WAIT, `signature for ${t.name}`, signer.signEvent({
-      kind: t.kind, content: t.content, tags: t.tags, created_at: Math.floor(Date.now() / 1000),
-    }))
+    // The same event each time it is asked, so a second prompt on the phone is the same request, not a new one.
+    const template = { kind: t.kind, content: t.content, tags: t.tags, created_at: Math.floor(Date.now() / 1000) }
+    ev = await ask(`signature for ${t.name}`, () => signer.signEvent(template), 45000, WAIT)
   } catch (e) {
     fail(`No signature for ${t.name}: ${String(e?.message || e).slice(0, 200)}`)
   }
