@@ -212,11 +212,16 @@ jobs:
             for r in $(grep -o 'relay=[^&]*' <<<"$BUNKER" | sed 's/^relay=//; s/%3A/:/gI; s/%2F/\//gI'); do
               host=$(sed -E 's#^wss?://##; s#/.*##' <<<"$r")
               code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-                       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==' "https://$host" || true)
-              echo "Relay $host: websocket answer $code"
+                       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$host" || true)
+              echo "Relay $host: websocket answer $code (101 means it accepted the connection)"
+              # Does this relay take a signer message from here? A throwaway event of the kind signers use,
+              # signed by this workflow's own key and addressed to the signer. Its text means nothing.
+              signer=$(sed -E 's#^bunker://([0-9a-f]{64}).*#\1#' <<<"$BUNKER")
+              timeout 25 nak event --sec "$CLIENT" -k 24133 -p "$signer" -c "connection check" "$r" >/dev/null 2>probe.txt || true
+              sed 's/^/    /' probe.txt | grep -v '^    $' | head -6
             done
             echo "Has a secret: $(grep -q 'secret=' <<<"$BUNKER" && echo yes || echo no)"
-            nak event --help 2>&1 | grep -iE -- '--(sec|connect|connect-as|prompt-sec|verbose|quiet)' || true
+            nak event --help 2>&1 | grep -iE 'sec|connect|verbose' | head -12 || true
             # Signed and checked here; no relay is given, so it is never published.
             WAIT=180 sign signed/test.json -k 1063 \
               -c "TEST, not a release: Sessions Wallet release signing check" \
