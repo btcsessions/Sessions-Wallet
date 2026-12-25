@@ -1,0 +1,9 @@
+{
+  "name": "sessions-wallet-release-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Tools the Release workflow runs. Not part of the app.",
+  "dependencies": {
+    "nostr-tools": "2.23.12"
+  }
+}

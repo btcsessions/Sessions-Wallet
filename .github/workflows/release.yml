@@ -47,7 +47,6 @@ env:
   GH_TOKEN: ${{ github.token }}
   # The Android signing certificate every APK must carry (see docs: building and releasing).
   APK_CERT_SHA256: ad41ecb1a0c915f34e73c8f1e910af19787792d26b03b9c910f0a594a7e37ff1
-  NAK_VERSION: v0.22.2
   RELAYS: wss://relay.damus.io wss://nos.lol wss://relay.primal.net
 
 jobs:
@@ -73,6 +72,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.build.outputs.sha }}
+
+      # The checkout above is the commit that was built, which can be older than the release tools.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: _release
+          sparse-checkout: .github/scripts
 
       - name: Version
         id: v
@@ -165,18 +171,15 @@ jobs:
             echo "**Not signed:** the Nostr secrets are not set." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-node@v4
         if: steps.nostr.outputs.ready == 'yes'
         with:
-          go-version: stable
-          cache: false
+          node-version: 22
 
-      - name: Signing tool (nak, built from source)
+      - name: Signing tool (nostr-tools, pinned by lockfile)
         if: steps.nostr.outputs.ready == 'yes'
-        run: |
-          go install "github.com/fiatjaf/nak@$NAK_VERSION"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          "$(go env GOPATH)/bin/nak" --version || true
+        working-directory: _release/.github/scripts
+        run: npm ci --no-audit --no-fund
 
       - name: Sign (approve each request in Amber)
         if: steps.nostr.outputs.ready == 'yes'
@@ -188,45 +191,14 @@ jobs:
           VERSION: ${{ steps.v.outputs.version }}
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          set -o pipefail
-          mkdir signed
-          # One event; $1 file to write, the rest are nak's arguments. Up to 10 minutes for the phone to answer.
-          sign() {
-            local to="$1"; shift
-            if ! timeout "${WAIT:-600}" nak event --sec "$BUNKER" --connect-as "$CLIENT" "$@" > "$to"; then
-              echo "::error::No signature came back (was the request approved in Amber within 10 minutes?)"; return 1
-            fi
-            nak verify < "$to" || { echo "::error::The signed event does not verify"; return 1; }
-            local npub; npub=$(nak encode npub "$(jq -r .pubkey "$to")")
-            echo "Signed by $npub"
-            if [ -n "$WANT_NPUB" ] && [ "$npub" != "$WANT_NPUB" ]; then
-              echo "::error::Signed by $npub, expected $WANT_NPUB"; return 1
-            fi
-            echo "$npub" > signed/npub
-          }
+          sign="_release/.github/scripts/nostr-sign.mjs"
 
           if [ "$MODE" = test ]; then
-            # What the connection points at (relay names only; the secret is never printed) and whether
-            # this machine can reach each one. A relay that answers 101 accepted a websocket.
-            echo "Signer key in the bunker address: $(nak encode npub "$(sed -E 's#^bunker://([0-9a-f]{64}).*#\1#' <<<"$BUNKER")" 2>/dev/null || echo unreadable)"
-            for r in $(grep -o 'relay=[^&]*' <<<"$BUNKER" | sed 's/^relay=//; s/%3A/:/gI; s/%2F/\//gI'); do
-              host=$(sed -E 's#^wss?://##; s#/.*##' <<<"$r")
-              code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-                       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$host" || true)
-              echo "Relay $host: websocket answer $code (101 means it accepted the connection)"
-              # Does this relay take a signer message from here? A throwaway event of the kind signers use,
-              # signed by this workflow's own key and addressed to the signer. Its text means nothing.
-              signer=$(sed -E 's#^bunker://([0-9a-f]{64}).*#\1#' <<<"$BUNKER")
-              timeout 25 nak event --sec "$CLIENT" -k 24133 -p "$signer" -c "connection check" "$r" >probe.txt 2>&1 \
-                && echo "    sent (exit 0)" || echo "    not sent (exit $?)"
-              { grep -v '^{' probe.txt | sed 's/^/    /' | head -6; } || true
-            done
-            echo "Has a secret: $(grep -q 'secret=' <<<"$BUNKER" && echo yes || echo no)"
-            nak event --help 2>&1 | grep -iE 'sec|connect|verbose' | head -12 || true
-            # Signed and checked here; no relay is given, so it is never published.
-            WAIT=180 sign signed/test.json -k 1063 \
-              -c "TEST, not a release: Sessions Wallet release signing check" \
-              -t "x=$(sha256sum out/*.apk | cut -d' ' -f1)" -t m=application/vnd.android.package-archive
+            # One test event, signed and checked; no relay is given, so it is never published.
+            jq -n --arg x "$(sha256sum out/*.apk | cut -d' ' -f1)" \
+              '[{name:"test", kind:1063, content:"TEST, not a release: Sessions Wallet release signing check",
+                 tags:[["x",$x],["m","application/vnd.android.package-archive"]]}]' > templates.json
+            WAIT=180 PUBLISH_RELAYS="" node "$sign" templates.json signed
             {
               echo "### Nostr signing test passed"
               echo "Signed by \`$(cat signed/npub)\`. The test event was verified and **not** published."
@@ -234,28 +206,28 @@ jobs:
             exit 0
           fi
 
+          # NIP-94 file metadata (kind 1063) per file: its download address and SHA-256.
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          echo '[]' > templates.json
           for f in out/*.apk out/*.dmg; do
             name=$(basename "$f")
             case "$name" in
               *.apk) what="Android (APK)"; mime=application/vnd.android.package-archive ;;
               *)     what="Mac, Apple silicon (dmg)"; mime=application/x-apple-diskimage ;;
             esac
-            # NIP-94 file metadata: the download address and its SHA-256, published to the relays.
-            # shellcheck disable=SC2086
-            sign "signed/$name.json" -k 1063 \
-              -c "Sessions Wallet $VERSION for $what" \
-              -t "url=$base/$name" -t "x=$(sha256sum "$f" | cut -d' ' -f1)" -t "m=$mime" \
-              -t "size=$(stat -c %s "$f")" -t "alt=Sessions Wallet $VERSION release file: $name" \
-              $RELAYS
+            jq --arg name "$name" --arg c "Sessions Wallet $VERSION for $what" --arg url "$base/$name" \
+               --arg x "$(sha256sum "$f" | cut -d' ' -f1)" --arg m "$mime" --arg size "$(stat -c %s "$f")" \
+               --arg alt "Sessions Wallet $VERSION release file: $name" \
+               '. + [{name:$name, kind:1063, content:$c,
+                      tags:[["url",$url],["x",$x],["m",$m],["size",$size],["alt",$alt]]}]' templates.json > t.json
+            mv t.json templates.json
           done
+          WAIT=600 PUBLISH_RELAYS="$RELAYS" node "$sign" templates.json signed
 
           {
             echo
             echo "**Signed on Nostr** by \`$(cat signed/npub)\`:"
-            for j in signed/*.json; do
-              echo "- \`$(basename "$j" .json)\`: event \`$(nak encode nevent "$(jq -r .id "$j")")\`"
-            done
+            cat signed/events.md
             echo
             echo "To check: the event's \`x\` tag is the file's SHA-256, and the event is signed by the npub above."
           } >> notes.md
