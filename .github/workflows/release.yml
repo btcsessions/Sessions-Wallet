@@ -193,7 +193,7 @@ jobs:
           # One event; $1 file to write, the rest are nak's arguments. Up to 10 minutes for the phone to answer.
           sign() {
             local to="$1"; shift
-            if ! timeout 600 nak event --sec "$BUNKER" --connect-as "$CLIENT" "$@" > "$to"; then
+            if ! timeout "${WAIT:-600}" nak event --sec "$BUNKER" --connect-as "$CLIENT" "$@" > "$to"; then
               echo "::error::No signature came back (was the request approved in Amber within 10 minutes?)"; return 1
             fi
             nak verify < "$to" || { echo "::error::The signed event does not verify"; return 1; }
@@ -206,8 +206,19 @@ jobs:
           }
 
           if [ "$MODE" = test ]; then
+            # What the connection points at (relay names only; the secret is never printed) and whether
+            # this machine can reach each one. A relay that answers 101 accepted a websocket.
+            echo "Signer key in the bunker address: $(nak encode npub "$(sed -E 's#^bunker://([0-9a-f]{64}).*#\1#' <<<"$BUNKER")" 2>/dev/null || echo unreadable)"
+            for r in $(grep -o 'relay=[^&]*' <<<"$BUNKER" | sed 's/^relay=//; s/%3A/:/gI; s/%2F/\//gI'); do
+              host=$(sed -E 's#^wss?://##; s#/.*##' <<<"$r")
+              code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+                       -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==' "https://$host" || true)
+              echo "Relay $host: websocket answer $code"
+            done
+            echo "Has a secret: $(grep -q 'secret=' <<<"$BUNKER" && echo yes || echo no)"
+            nak event --help 2>&1 | grep -iE -- '--(sec|connect|connect-as|prompt-sec|verbose|quiet)' || true
             # Signed and checked here; no relay is given, so it is never published.
-            sign signed/test.json -k 1063 \
+            WAIT=180 sign signed/test.json -k 1063 \
               -c "TEST, not a release: Sessions Wallet release signing check" \
               -t "x=$(sha256sum out/*.apk | cut -d' ' -f1)" -t m=application/vnd.android.package-archive
             {
