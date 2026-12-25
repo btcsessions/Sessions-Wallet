@@ -40,7 +40,11 @@ export interface CompareDef {
   experimental?: boolean;
 }
 
-export const SEEDSIGNER_SITE = "https://seedsigner.com";
+// Every address here must match an entry under `opener:allow-open-url` in
+// `src-tauri/capabilities/default.json`, or the app refuses to open it
+// (0.1.111 shipped without them). `scripts/check-links.mjs` checks this. The
+// list matches whole text, so a bare site needs its closing slash.
+export const SEEDSIGNER_SITE = "https://seedsigner.com/";
 export const SESSIONS_SIGNER_SOURCE = "https://github.com/btcsessions/session-signer";
 
 export const COMPARE: CompareDef[] = [

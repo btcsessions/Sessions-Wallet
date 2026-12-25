@@ -24,6 +24,27 @@
         },
         {
           "url": "nostr+walletconnect://*"
+        },
+        {
+          "url": "https://affil.trezor.io/*"
+        },
+        {
+          "url": "https://bitbox.swiss/*"
+        },
+        {
+          "url": "https://shop.ledger.com/*"
+        },
+        {
+          "url": "https://rewards.blockstream.com/*"
+        },
+        {
+          "url": "https://foundation.xyz/*"
+        },
+        {
+          "url": "https://seedsigner.com/*"
+        },
+        {
+          "url": "https://github.com/btcsessions/*"
         }
       ]
     }

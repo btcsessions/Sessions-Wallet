@@ -5,12 +5,17 @@ import { COMPARE, FILTERS, SEEDSIGNER_SITE, SESSIONS_SIGNER_SOURCE, type Compare
 import { DEVICES } from "../hw/devices";
 import { useWallet } from "../state/store";
 
+/** Opens a site in the phone's browser. If it can't, says so and names the site, so the person can go there themselves. */
 async function openExternal(url: string) {
-  if ("__TAURI_INTERNALS__" in window) {
-    const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
-  } else {
-    window.open(url, "_blank", "noopener");
+  try {
+    if ("__TAURI_INTERNALS__" in window) {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
+    } else {
+      window.open(url, "_blank", "noopener");
+    }
+  } catch {
+    useWallet.getState().notify("error", `Couldn't open your browser. Go to ${new URL(url).hostname.replace(/^www\./, "")} to get one.`);
   }
 }
 
