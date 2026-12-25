@@ -150,6 +150,11 @@ export interface WalletApi {
   restoreState(): Promise<RestoreResult>;
   /** Back up this phrase wallet's recovery phrase with a new passkey too (Advanced "both", or later in Settings). */
   enablePasskeyBackup(): Promise<BackupStatus>;
+  /**
+   * 0.1.110 only: make a new passkey, at the app's current passkey address, for the wallet as it is (any wallet
+   * whose `BackupStatus.passkeyRenew` is true, passkey wallets included). Nothing else about the wallet changes.
+   */
+  renewPasskeyBackup(): Promise<BackupStatus>;
   /** Stop backing up the phrase with a passkey (phrase wallets only). Replace = this, then enablePasskeyBackup. */
   disablePasskeyBackup(): Promise<BackupStatus>;
   backupStatus(): Promise<BackupStatus>;

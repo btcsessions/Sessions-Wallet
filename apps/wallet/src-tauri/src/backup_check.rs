@@ -86,6 +86,10 @@ pub struct TestFailure {
     pub message: String,
 }
 
+/// Testing a passkey made for the address used before 0.1.110.
+const RENEW_FIRST: &str =
+    "This passkey needs renewing before it can be tested. Tap Renew passkey backup in Settings, under Backup & devices";
+
 fn failure(code: TestCode, message: impl Into<String>) -> TestFailure {
     TestFailure {
         code,
@@ -161,7 +165,9 @@ enum Found {
 
 /// Judge a passkey: `matches` (the seed it restores is this wallet's),
 /// `origin` of this wallet, and whether the passkey picked is the one made
-/// on this wallet (`None`: none recorded).
+/// on this wallet (`None`: none recorded). A wallet made from a passkey
+/// that was since renewed (0.1.110) restores through a sealed phrase like a
+/// phrase wallet does: pass `SeedOrigin::Phrase` for it.
 fn passkey_outcome(
     found: Found,
     matches: bool,
@@ -392,16 +398,23 @@ pub async fn test_backup(
     if !b.is_online() {
         return Err(failure(TestCode::Failed, "offline"));
     }
-    let (keys, network, origin, credential) = {
+    let (keys, network, origin, credential, stale) = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
         (
             StateKeys::from_master(&u.seed.master_xpriv(u.config.network)?)?,
             u.config.network,
-            u.config.backup.seed_origin,
+            // Sealed under a passkey: judged as a phrase wallet's backup.
+            if b.has_envelope() { SeedOrigin::Phrase } else { u.config.backup.seed_origin },
             u.config.backup.credential_id.clone(),
+            u.config.backup.passkey_stale(),
         )
     };
+    if method == Method::Passkey && stale {
+        // The app no longer signs in to the old address, so the prompt
+        // would only say that no passkey was found.
+        return Err(failure(TestCode::NoPasskey, RENEW_FIRST));
+    }
     let me = keys.nostr.public_hex();
 
     let seed = match method {

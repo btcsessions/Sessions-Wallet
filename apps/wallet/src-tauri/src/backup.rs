@@ -58,6 +58,30 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// A device's backup flags after it takes in a backup: what this device
+/// knows adds to what the backup says. One exception: when another device
+/// has renewed the passkey for the current address and this one still has
+/// the old passkey (or none), the backup's passkey is the one to name.
+fn merge_flags(local: &BackupFlags, saved: &BackupFlags) -> BackupFlags {
+    let renewed_elsewhere = saved.passkey && !saved.passkey_stale() && (!local.passkey || local.passkey_stale());
+    let (credential_id, passkey_rp) = if renewed_elsewhere {
+        (saved.credential_id.clone(), saved.passkey_rp.clone())
+    } else {
+        (
+            local.credential_id.clone().or(saved.credential_id.clone()),
+            local.passkey_rp.clone().or(saved.passkey_rp.clone()),
+        )
+    };
+    BackupFlags {
+        passkey: local.passkey || saved.passkey,
+        phrase: local.phrase || saved.phrase,
+        seed_origin: saved.seed_origin,
+        credential_id,
+        passkey_rp,
+        last_tested_at: local.last_tested_at,
+    }
+}
+
 /// `backup_status` and the `backup://status` event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,6 +89,9 @@ pub struct BackupStatus {
     pub passkey: bool,
     pub phrase: bool,
     pub seed_origin: SeedOrigin,
+    /// The passkey was made for the address used before 0.1.110 and can't
+    /// restore this wallet until it is renewed.
+    pub passkey_renew: bool,
     /// Unix seconds of the last backup that reached a relay.
     pub last_backup_at: Option<u64>,
     /// Why the last attempt failed (or a note, e.g. labels left out).
@@ -221,6 +248,7 @@ impl Backup {
             passkey: i.flags.passkey,
             phrase: i.flags.phrase,
             seed_origin: i.flags.seed_origin,
+            passkey_renew: i.flags.passkey_stale(),
             last_backup_at: i.saved.last_backup_at,
             last_error: i.saved.last_error.clone(),
             pending: i.sched.pending() || i.saved.restore_pending,
@@ -320,6 +348,12 @@ impl Backup {
 
     pub fn is_online(&self) -> bool {
         self.online
+    }
+
+    /// This wallet's phrase is sealed under a passkey (a phrase wallet's
+    /// passkey backup, or a passkey wallet whose passkey was renewed).
+    pub fn has_envelope(&self) -> bool {
+        self.lock().saved.envelope.is_some()
     }
 
     pub fn set_envelope(&self, envelope: Event) {
@@ -882,13 +916,7 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
         .unwrap_or_else(|| u.config.silent.clone());
     // What this device knows adds to what the backup says.
     let (local, saved) = (&u.config.backup, &restored.backup);
-    restored.backup = BackupFlags {
-        passkey: local.passkey || saved.passkey,
-        phrase: local.phrase || saved.phrase,
-        seed_origin: saved.seed_origin,
-        credential_id: local.credential_id.clone().or(saved.credential_id.clone()),
-        last_tested_at: local.last_tested_at,
-    };
+    restored.backup = merge_flags(local, saved);
     if restored.backup_relays.is_empty() {
         restored.backup_relays = sessions_backup::default_relays();
     }
@@ -1568,6 +1596,51 @@ pub async fn sync_now(state: &AppState, direction: SyncDirection) -> Result<Sync
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.1.110: which passkey a device names after taking in a backup.
+    #[test]
+    fn passkey_flags_merge_across_devices() {
+        let rp = || Some(crate::passkey::PASSKEY_RP_ID.to_string());
+        let flags = |passkey: bool, cred: Option<&str>, rp: Option<String>| BackupFlags {
+            passkey,
+            phrase: false,
+            seed_origin: SeedOrigin::Passkey,
+            credential_id: cred.map(str::to_string),
+            passkey_rp: rp,
+            last_tested_at: None,
+        };
+        // A wallet from before 0.1.110 has no address recorded: stale.
+        let old: BackupFlags = serde_json::from_str(
+            r#"{"passkey":true,"phrase":false,"seedOrigin":"passkey","credentialId":"old"}"#,
+        )
+        .unwrap();
+        assert!(old.passkey_stale());
+        assert!(!flags(false, None, None).passkey_stale(), "no passkey, nothing to renew");
+        assert!(!flags(true, Some("new"), rp()).passkey_stale());
+        // ... and writes its config back without the new field.
+        assert!(!serde_json::to_string(&old).unwrap().contains("passkeyRp"));
+
+        // Not renewed anywhere: still stale, own passkey kept.
+        let m = merge_flags(&old, &old);
+        assert!(m.passkey_stale());
+        assert_eq!(m.credential_id.as_deref(), Some("old"));
+        // Renewed on another device: this one names the new passkey.
+        let m = merge_flags(&old, &flags(true, Some("new"), rp()));
+        assert!(!m.passkey_stale());
+        assert_eq!(m.credential_id.as_deref(), Some("new"));
+        // A linked device that never had a passkey follows the backup.
+        let m = merge_flags(&flags(false, None, None), &flags(true, Some("new"), rp()));
+        assert!(m.passkey && !m.passkey_stale());
+        assert_eq!(m.credential_id.as_deref(), Some("new"));
+        // Renewed here; a backup written by an older version (or a device
+        // not yet renewed) doesn't undo it.
+        let m = merge_flags(&flags(true, Some("new"), rp()), &old);
+        assert!(!m.passkey_stale());
+        assert_eq!(m.credential_id.as_deref(), Some("new"));
+        // Both on the new address: this device keeps its own.
+        let m = merge_flags(&flags(true, Some("mine"), rp()), &flags(true, Some("theirs"), rp()));
+        assert_eq!(m.credential_id.as_deref(), Some("mine"));
+    }
     use crate::config::AccountSpec;
     use rail_onchain::descriptors;
     use sessions_core::keystore::Seed;
@@ -1660,6 +1733,7 @@ mod tests {
                 phrase: true,
                 seed_origin: SeedOrigin::Phrase,
                 credential_id: None,
+                passkey_rp: None,
                 last_tested_at: None,
             },
             true,

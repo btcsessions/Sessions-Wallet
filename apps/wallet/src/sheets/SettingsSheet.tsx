@@ -134,6 +134,8 @@ export function SettingsSheet({ page: first }: { page?: string }) {
   const checkinLabel = CHECKIN_CHOICES.find((c) => c.days === checkinEvery)?.label ?? "Off";
   const [page, setPage] = useState<Page>(first && first in TITLES ? (first as Page) : "menu");
   const [phrase, setPhrase] = useState<string | null>(null);
+  /** Backup & devices sent the user here for their words (also a Basic passkey wallet, e.g. when renewing its passkey fails). */
+  const [phraseOffered, setPhraseOffered] = useState(false);
   const [backup, setBackup] = useState<BackupStatus | null>(null);
   const [passcode, setPasscode] = useState("");
   /** Security: the passcode is being asked for, to show the recovery phrase. */
@@ -292,7 +294,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
           <BiometricSetting />
           <AutoLockSetting />
           {/* Passkey wallets keep their words out of sight in Basic mode. */}
-          {(advanced || backup?.seedOrigin !== "passkey") && (
+          {(advanced || phraseOffered || backup?.seedOrigin !== "passkey") && (
             <>
       <p className="group-label">Recovery phrase</p>
       {phrase ? (
@@ -356,7 +358,7 @@ export function SettingsSheet({ page: first }: { page?: string }) {
 
       {page === "backup" && (
         <>
-          <BackupSection onStatus={setBackup} onShowPhrase={() => go("security")} />
+          <BackupSection onStatus={setBackup} onShowPhrase={() => (setPhraseOffered(true), go("security"))} />
           <p className="group-label">Reminders and devices</p>
           <div className="group settings-menu">
             <Row icon="clock" tint="#8a5cf6" title="Backup check-ins" sub={checkinLabel} onClick={() => go("backup-checkins")} />

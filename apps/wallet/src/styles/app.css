@@ -2926,6 +2926,23 @@ button {
 .notice.danger::before {
   content: "!";
 }
+/* A note that brings its own icon shows no round mark as well (0.1.110:
+   the tick and "!" rules above outrank the plain note's, so they showed
+   under the icon, on the first letter). */
+.notice.ok:has(> svg, > .spinner)::before,
+.notice.danger:has(> svg, > .spinner)::before {
+  content: none;
+}
+/* Set-up: a note under a plain stack of buttons (0.1.110). The note's
+   pull-up is meant for after a .group, which has a bottom margin. */
+.center-screen > .stack + .group-note {
+  margin-top: 12px;
+}
+/* The renew-passkey pop-up's one line of reassurance (0.1.110). */
+.inh-pop .gv-sub.renew-same {
+  color: var(--label);
+  font-weight: 700;
+}
 .key-row {
   align-items: center;
 }

@@ -1007,6 +1007,11 @@ export const mockApi: WalletApi = {
     setBackup({ passkey: true });
     return { ...backup };
   },
+  async renewPasskeyBackup() {
+    await sleep(900);
+    setBackup({ passkey: true, passkeyRenew: false, lastTestedAt: null });
+    return { ...backup };
+  },
   async disablePasskeyBackup() {
     await sleep(300);
     setBackup({ passkey: false });

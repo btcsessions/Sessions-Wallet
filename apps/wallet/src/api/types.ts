@@ -540,6 +540,11 @@ export interface BackupStatus {
   /** The user confirmed writing the recovery phrase down (or restored from it). */
   phrase: boolean;
   seedOrigin: SeedOrigin;
+  /**
+   * 0.1.110: the passkey was made for the address used before (btcsessions.github.io) and can't restore or be
+   * tested until renewed (`renewPasskeyBackup`). Absent from older shells: treat as false.
+   */
+  passkeyRenew?: boolean;
   /** Unix seconds of the last state backup that reached a relay; null = never. */
   lastBackupAt: number | null;
   /** Why the last backup failed, or a note (e.g. labels left out for size); null when fine. */

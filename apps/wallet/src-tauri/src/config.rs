@@ -420,6 +420,12 @@ pub struct BackupFlags {
     /// The passkey's credential id (base64url), when one was made here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<String>,
+    /// The address the passkey was made for (`passkey::PASSKEY_RP_ID` at the
+    /// time). Absent: made before 0.1.110, for `btcsessions.github.io`,
+    /// which the app no longer signs in to; such a passkey needs renewing
+    /// (see `BackupFlags::passkey_stale`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey_rp: Option<String>,
     /// Unix seconds of the last "Test my backup" that passed on this device.
     /// Local: left out of the online backup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -434,8 +440,16 @@ impl BackupFlags {
             phrase: true,
             seed_origin: SeedOrigin::Phrase,
             credential_id: None,
+            passkey_rp: None,
             last_tested_at: None,
         }
+    }
+
+    /// A passkey backs this wallet up, but it was made for an address the
+    /// app no longer signs in to: it can't restore or be tested until a new
+    /// one is made (`passkey::renew_passkey_backup`).
+    pub fn passkey_stale(&self) -> bool {
+        self.passkey && self.passkey_rp.as_deref() != Some(crate::passkey::PASSKEY_RP_ID)
     }
 
     /// A new phrase wallet: backed up once the user confirms the phrase.

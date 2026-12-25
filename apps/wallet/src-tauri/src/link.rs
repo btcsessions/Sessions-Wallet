@@ -176,6 +176,7 @@ pub async fn link_finish(app: tauri::AppHandle, state: State<'_, AppState>, pass
                 phrase: true,
                 seed_origin: SeedOrigin::Phrase,
                 credential_id: None,
+                passkey_rp: None,
                 last_tested_at: None,
             },
             true,

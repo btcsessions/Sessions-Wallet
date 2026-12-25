@@ -27,7 +27,14 @@ use crate::state::AppState;
 /// `/.well-known/assetlinks.json` (see `passkey/assetlinks.json`) naming the
 /// app and its signing key, or Android refuses. Changing it orphans every
 /// passkey made before: never change it after release.
-pub const PASSKEY_RP_ID: &str = "btcsessions.github.io";
+///
+/// 0.1.110 moved it here from `btcsessions.github.io` (a test address, with
+/// Ben the only user), with no fallback: the app never signs in to the old
+/// address again. A wallet whose passkey was made there is told to renew
+/// (`renew_passkey_backup`, `BackupFlags::passkey_stale`). The address
+/// holds only the one file and must never serve a page or a
+/// `/.well-known/webauthn` file (doc 50).
+pub const PASSKEY_RP_ID: &str = "id.sessionswallet.com";
 const PASSKEY_RP_NAME: &str = "Sessions Wallet";
 
 fn err(e: PasskeyError) -> Error {
@@ -104,6 +111,7 @@ pub async fn create_passkey_wallet(
                 phrase: false,
                 seed_origin: SeedOrigin::Passkey,
                 credential_id: Some(made.credential_id),
+                passkey_rp: Some(PASSKEY_RP_ID.into()),
                 last_tested_at: None,
             },
             false,
@@ -224,6 +232,7 @@ pub async fn restore_with_passkey(
                 phrase: false,
                 seed_origin: origin,
                 credential_id: Some(got.credential_id),
+                passkey_rp: Some(PASSKEY_RP_ID.into()),
                 last_tested_at: None,
             },
             true,
@@ -242,7 +251,7 @@ pub async fn restore_with_passkey(
 /// passkey wallets, whose seed comes from the passkey itself.
 #[tauri::command]
 pub async fn disable_passkey_backup(app: AppHandle, state: State<'_, AppState>) -> Result<BackupStatus> {
-    let credential = {
+    let (credential, stale) = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
         if u.config.backup.seed_origin == SeedOrigin::Passkey {
@@ -251,8 +260,15 @@ pub async fn disable_passkey_backup(app: AppHandle, state: State<'_, AppState>) 
                     .into(),
             ));
         }
-        u.config.backup.credential_id.clone()
+        (u.config.backup.credential_id.clone(), u.config.backup.passkey_stale())
     };
+    if stale {
+        // The passkey was made for the old address, which the app no longer
+        // signs in to, so its sealed phrase can't be erased from the relays
+        // (that takes the passkey's signature). It stays there encrypted
+        // under that passkey; this device stops refreshing it.
+        return forget_passkey(&state).await;
+    }
     // Erase the sealed phrase from the relays, not just stop refreshing it:
     // that takes the passkey (it signs for the envelope's address).
     let got = sign_in(&app, credential.into_iter().collect()).await.map_err(err)?;
@@ -282,11 +298,18 @@ pub async fn disable_passkey_backup(app: AppHandle, state: State<'_, AppState>) 
     urls.sort();
     urls.dedup();
     let _ = state.backup.relays().publish(&urls, &[blank, delete]).await;
+    forget_passkey(&state).await
+}
+
+/// This wallet is no longer backed up with a passkey (the local half of
+/// `disable_passkey_backup`).
+async fn forget_passkey(state: &AppState) -> Result<BackupStatus> {
     {
         let mut guard = state.inner.lock().await;
         let u = guard.as_mut().ok_or(Error::Locked)?;
         u.config.backup.passkey = false;
         u.config.backup.credential_id = None;
+        u.config.backup.passkey_rp = None;
         state.save_config(&u.config)?;
     }
     state.backup.clear_envelope();
@@ -300,28 +323,73 @@ pub async fn enable_passkey_backup(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BackupStatus> {
-    let (phrase, origin) = {
+    let origin = {
         let guard = state.inner.lock().await;
-        let u = guard.as_ref().ok_or(Error::Locked)?;
-        (u.seed.phrase(), u.config.backup.seed_origin)
+        guard.as_ref().ok_or(Error::Locked)?.config.backup.seed_origin
     };
     if origin == SeedOrigin::Passkey {
         // The passkey already is the backup.
         return Ok(state.backup.status());
     }
-    let made = create_passkey(&app).await?;
+    seal_under_new_passkey(&app, &state).await
+}
+
+/// 0.1.110 only (to be removed in the release after; see `PASSKEY_RP_ID`):
+/// a wallet whose passkey was made for the old address gets a new passkey
+/// for the wallet it already is. Nothing about the wallet changes: its
+/// phrase is sealed under the new passkey and kept on the relays, which is
+/// how a phrase wallet's passkey backup has always worked. For a wallet
+/// that was *made from* its old passkey this is the only way to a working
+/// passkey, since a new passkey can't derive the old seed; such a wallet
+/// then restores through the sealed phrase (as a phrase wallet backed up
+/// with a passkey).
+#[tauri::command]
+pub async fn renew_passkey_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<BackupStatus> {
+    let stale = {
+        let guard = state.inner.lock().await;
+        guard.as_ref().ok_or(Error::Locked)?.config.backup.passkey_stale()
+    };
+    if !stale {
+        return Ok(state.backup.status());
+    }
+    seal_under_new_passkey(&app, &state).await?;
+    // The last test that passed was of the old passkey.
+    let mut guard = state.inner.lock().await;
+    let u = guard.as_mut().ok_or(Error::Locked)?;
+    u.config.backup.last_tested_at = None;
+    u.config.save(&state.paths.config())?;
+    state.backup.flags_changed(&u.config);
+    Ok(state.backup.status())
+}
+
+/// A new passkey, this wallet's phrase sealed under it and published, and
+/// the passkey recorded as the wallet's.
+async fn seal_under_new_passkey(app: &AppHandle, state: &AppState) -> Result<BackupStatus> {
+    let phrase = {
+        let guard = state.inner.lock().await;
+        guard.as_ref().ok_or(Error::Locked)?.seed.phrase()
+    };
+    let made = create_passkey(app).await?;
     let keys = PasskeyKeys::from_prf(&made.prf)?;
     let event = envelope::seal(&keys, &phrase, now_secs())?;
     drop(phrase);
-    // Only call it backed up once a relay has it.
+    // Only call it backed up once a relay has it. The default relays are
+    // asked too: they are where a new phone looks for it (`passkey_seed`).
     let urls = {
         let guard = state.inner.lock().await;
-        guard
+        let mut urls = guard
             .as_ref()
             .ok_or(Error::Locked)?
             .config
             .backup_relays
-            .clone()
+            .clone();
+        urls.extend(sessions_backup::default_relays());
+        urls.sort();
+        urls.dedup();
+        urls
     };
     let results = state
         .backup
@@ -339,6 +407,7 @@ pub async fn enable_passkey_backup(
         let u = guard.as_mut().ok_or(Error::Locked)?;
         u.config.backup.passkey = true;
         u.config.backup.credential_id = Some(made.credential_id);
+        u.config.backup.passkey_rp = Some(PASSKEY_RP_ID.into());
         state.save_config(&u.config)?;
     }
     Ok(state.backup.status())
@@ -347,6 +416,29 @@ pub async fn enable_passkey_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.1.110, "same wallet, same funds": a wallet made from its old
+    /// passkey, renewed, comes back from the new passkey as the same seed
+    /// (through the sealed phrase), and the new passkey without the sealed
+    /// phrase is a different wallet, never mistaken for this one.
+    #[test]
+    fn a_renewed_passkey_restores_the_same_wallet() {
+        let old = PasskeyKeys::from_prf(&[7u8; 32]).unwrap();
+        let wallet = Seed::from_entropy(&old.seed_entropy[..]).unwrap();
+        let new = PasskeyKeys::from_prf(&[9u8; 32]).unwrap();
+        // What `seal_under_new_passkey` publishes.
+        let event = envelope::seal(&new, &wallet.phrase(), 1_800_000_000).unwrap();
+        assert!(event.verify());
+        // What `passkey_seed` finds for the new passkey on a new phone.
+        let phrase = envelope::open(&new, std::slice::from_ref(&event)).expect("the new passkey opens it");
+        let restored = Seed::from_phrase(&phrase).unwrap();
+        assert_eq!(*restored.phrase(), *wallet.phrase());
+        // The old passkey's key can't open it, and the new passkey's own
+        // seed is not this wallet.
+        assert!(envelope::open(&old, std::slice::from_ref(&event)).is_none());
+        let derived = Seed::from_entropy(&new.seed_entropy[..]).unwrap();
+        assert_ne!(*derived.phrase(), *wallet.phrase());
+    }
 
     #[test]
     fn user_name_has_todays_date() {

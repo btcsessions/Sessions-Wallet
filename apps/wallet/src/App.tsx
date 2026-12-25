@@ -1,6 +1,7 @@
 import { useGroups } from "./state/groups";
 import { setDeviceOffset } from "./clock";
 import { InheritPrompts } from "./sheets/InheritPrompts";
+import { RenewPasskeyPrompt } from "./components/RenewPasskey";
 import { Fragment, useEffect } from "react";
 import { lockAfterMinutes } from "./state/autolock";
 import { refreshChainStatus } from "./components/NodeConnection";
@@ -380,6 +381,7 @@ export function App() {
           {!(posOpen && !privateOpen) && <ActiveSheet />}
           {!posOpen && !privateOpen && <InheritPrompts />}
           {!posOpen && !privateOpen && <HardwareSuggestPopup />}
+          {!posOpen && !privateOpen && <RenewPasskeyPrompt />}
         </Fragment>
       )}
       <Toast />
