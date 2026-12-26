@@ -1,0 +1,36 @@
+[package]
+name = "sessions-robosats"
+description = "RoboSats for Sessions Wallet: robots, their PGP keys, the coordinators' API and the trade chat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Tor's local port is the only way out of this crate: every connection here
+# goes to a coordinator's onion address.
+sessions-tor.workspace = true
+# Nostr events and keys (the trade chat is NIP-17 on the coordinator's relay).
+sessions-backup.workspace = true
+# NIP-44 encryption.
+sessions-nwc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bitcoin.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks"] }
+# OpenPGP in pure Rust: a robot's key, the signature every action carries,
+# and the copy of each chat message the coordinator keeps. Without bzip2
+# (its only C code), which nothing here needs.
+pgp = { version = "0.23", default-features = false }
+# The random source `pgp` asks for (a newer `rand` than the workspace's).
+rand10 = { package = "rand", version = "0.10" }
+rand = "0.8"
+zeroize = "1"
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "handshake"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread"] }

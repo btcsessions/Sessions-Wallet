@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { api } from "../api";
-import type { BitcoinWellView, HodlView, InstalledModule, PhoneApp } from "../api/types";
+import type { BitcoinWellView, HodlView, InstalledModule, PhoneApp, RoboView } from "../api/types";
 import { useSpend, type ScreenModule } from "./spend";
 import { useWallet } from "./store";
+import { useRoboHolds } from "./roboHolds";
 
 /**
  * The Buy/Sell screen: ways to turn dollars into bitcoin and back, as
@@ -40,6 +41,7 @@ function save(key: string, v: unknown) {
 export const TRADE_MODULES: ScreenModule[] = [
   { id: "bitcoinwell", name: "Bitcoin Well", blurb: "Buy and sell by Interac e-Transfer (Canada).", icon: "bank", tint: "#30B0C7", sizes: ["medium", "small"] },
   { id: "hodlhodl", name: "Hodl Hodl", blurb: "Buy from another person, with the coins held in escrow.", icon: "people", tint: "#FF9500", sizes: ["medium", "small"] },
+  { id: "robosats", name: "RoboSats", blurb: "Buy and sell with another person over Lightning. No account.", icon: "bolt", tint: "#8B5CF6", sizes: ["medium", "small"] },
 ];
 
 /** This device's Buy/Sell layout: what was saved, minus anything unknown. A
@@ -101,6 +103,11 @@ interface TradeState {
   hodlUsed(): void;
   /** Read what's kept, then (at most every ten minutes) the offer count, and open trades when connected. */
   loadHodl(force?: boolean): Promise<void>;
+  /** RoboSats: this wallet's trades and offers (`null`: not read yet). */
+  robo: RoboView | null;
+  setRobo(v: RoboView): void;
+  /** Read what's kept. `resume`: after unlocking, also reconnect if a trade is open. Otherwise nothing connects. */
+  loadRobo(resume?: boolean): Promise<void>;
   /** The wallet locked: nothing stays in memory here. */
   clear(): void;
 }
@@ -229,7 +236,20 @@ export const useTrade = create<TradeState>((set, get) => ({
     }
   },
 
+  robo: null,
+  setRobo(robo) {
+    set({ robo });
+  },
+  async loadRobo(resume) {
+    const a = await api();
+    const robo = resume ? await a.roboResume() : await a.roboState();
+    set({ robo });
+    // Only a wallet that has traded has anything to label.
+    if (robo.trades.length > 0) useRoboHolds.setState({ holds: await a.roboHolds().catch(() => []) });
+  },
+
   clear() {
-    set({ well: null, hodl: null, hodlOpen: 0 });
+    set({ well: null, hodl: null, hodlOpen: 0, robo: null });
+    useRoboHolds.setState({ holds: [] });
   },
 }));

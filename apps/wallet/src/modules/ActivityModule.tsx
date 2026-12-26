@@ -1,16 +1,26 @@
 import { Icon } from "../components/Icon";
 import { useWallet } from "../state/store";
+import { useRoboHolds } from "../state/roboHolds";
+import type { RoboHold } from "../api/types";
+import { heldBy } from "../hold";
 import { balanceText, METHOD_LABEL, relativeTime, signed } from "../format";
 import type { Payment } from "../api/types";
 import type { ModuleProps } from "./catalog";
+
+/** The RoboSats hold a payment is, if it is one (`hold.ts`). */
+export function roboHold(p: Payment, holds: RoboHold[]): RoboHold | null {
+  return heldBy(p, holds);
+}
 
 /** `plain`: on an account's own screen, where the account and how it was paid go without saying. */
 export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: string; plain?: boolean }) {
   const accounts = useWallet((s) => s.accounts);
   const open = useWallet((s) => s.open);
   const account = accounts.find((a) => a.id === p.account);
+  const hold = roboHold(p, useRoboHolds((s) => s.holds));
   const title =
     p.label ||
+    (hold ? (hold.kind === "bond" ? "RoboSats bond" : "RoboSats: sats held for a sale") : "") ||
     p.description ||
     (plain
       ? p.direction === "incoming"
@@ -38,8 +48,8 @@ export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: str
         <div className="row-sub">
           {relativeTime(p.timestamp)}
           {!plain && account && `, ${account.name}`}
-          {p.status === "pending" && <span className="pending-chip">Pending</span>}
-          {p.status === "failed" && <span className="pending-chip" style={{ color: "var(--red)" }}>Failed</span>}
+          {p.status === "pending" && <span className={`pending-chip ${hold ? "rs-held" : ""}`}>{hold ? "Held" : "Pending"}</span>}
+          {p.status === "failed" && (hold ? <span className="pending-chip rs-returned">Returned</span> : <span className="pending-chip" style={{ color: "var(--red)" }}>Failed</span>)}
         </div>
       </span>
       {/* Sends show what left the wallet: amount plus fee. */}

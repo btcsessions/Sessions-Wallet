@@ -190,9 +190,51 @@ pub fn apply(on: bool) -> route::Route {
     next
 }
 
+/// One part of the wallet is using Tor by itself while the wallet's own
+/// connections go directly (RoboSats, which is only reached over Tor).
+static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Start Tor, if it isn't running, for one part of the wallet, **without
+/// changing the wallet's route**: everything else keeps connecting the way
+/// it was. Gives Tor's local port. Quick: it returns once the port is open,
+/// and [`status`] says when the network is reached. Tor then stays up until
+/// [`release`], whatever the wallet's own setting does meanwhile.
+pub fn hold() -> Result<u16, String> {
+    let tor = GLOBAL.get().ok_or_else(|| MISSING.to_string())?;
+    match tor.start() {
+        Ok(TorStatus { port: Some(port), .. }) => {
+            HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(port)
+        }
+        Ok(s) => Err(s.error.unwrap_or_else(|| "it didn't open its port".to_string())),
+        Err(e) => Err(e),
+    }
+}
+
+/// The part that asked for Tor is done with it. Tor stops, unless the
+/// wallet's own connections are going through it.
+pub fn release() {
+    HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+    if route::current() == route::Route::Direct {
+        if let Some(tor) = GLOBAL.get() {
+            let _ = tor.stop();
+        }
+    }
+}
+
+pub fn held() -> bool {
+    HELD.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Where the program's Tor stands (`None` before the app has set it up).
+pub fn status() -> Option<TorStatus> {
+    GLOBAL.get().map(|t| t.status())
+}
+
 fn apply_with(tor: Option<&Tor>, on: bool) -> route::Route {
     if !on {
-        if let Some(tor) = tor {
+        // Turning the wallet's own Tor off leaves it running for a part that holds it.
+        if let Some(tor) = tor.filter(|_| !held()) {
             let _ = tor.stop();
         }
         return route::Route::Direct;
@@ -223,6 +265,25 @@ mod tests {
         assert_eq!(apply_with(Some(&tor), false), route::Route::Direct);
         assert_eq!(tor.stop().unwrap(), TorStatus::off(false, None));
         assert!(tor.proxy().is_none());
+    }
+
+    #[test]
+    fn a_part_holding_tor_keeps_it_when_the_wallets_own_is_turned_off() {
+        let _turn = route::tests::TURN.blocking_lock();
+        // No library here, so nothing can start: holding says why and holds nothing.
+        assert!(!held());
+        if GLOBAL.get().is_none() {
+            assert_eq!(hold().unwrap_err(), MISSING);
+            assert!(!held());
+        }
+        // Held: switching the wallet's Tor off gives a direct route and leaves Tor alone.
+        HELD.store(true, std::sync::atomic::Ordering::SeqCst);
+        let tor = Tor::new(vec![PathBuf::from("/nowhere/at/all/libtor_bridge.so")], std::env::temp_dir().join("sw-tor-held"));
+        assert_eq!(apply_with(Some(&tor), false), route::Route::Direct);
+        assert!(held());
+        route::set(route::Route::Direct);
+        release();
+        assert!(!held());
     }
 
     /// With the real library (SESSIONS_TOR_BRIDGE_TEST points at it): it

@@ -65,6 +65,7 @@ export type SheetName =
   | { name: "bitcoinwell"; page?: "buy" | "setup"; then?: "sell" }
   /** Hodl Hodl: offers (the default), connecting, the list of trades, one offer or one trade. */
   | { name: "hodlhodl"; page?: "offers" | "connect" | "trades"; offer?: string; trade?: string }
+  | { name: "robosats"; side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string }
   | { name: "btcmap-place"; id: number };
 
 interface Toast {

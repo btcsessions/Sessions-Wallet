@@ -21,6 +21,7 @@ mod multisig_hw;
 mod desktop;
 mod freedomia;
 mod hodlhodl;
+mod robosats;
 mod group;
 mod group_join;
 mod group_spend;
@@ -250,6 +251,26 @@ pub fn run() {
             bitcoinwell::bitcoinwell_bank_app,
             bitcoinwell::bitcoinwell_open_bank,
             bitcoinwell::bitcoinwell_open_site,
+            robosats::robosats_state,
+            robosats::robosats_resume,
+            robosats::robosats_connect,
+            robosats::robosats_tor,
+            robosats::robosats_leave,
+            robosats::robosats_offers,
+            robosats::robosats_take,
+            robosats::robosats_quote,
+            robosats::robosats_make,
+            robosats::robosats_trade,
+            robosats::robosats_act,
+            robosats::robosats_statement,
+            robosats::robosats_payout,
+            robosats::robosats_handed,
+            robosats::robosats_holds,
+            robosats::robosats_chat,
+            robosats::robosats_chat_send,
+            robosats::robosats_alert,
+            robosats::robosats_robot_code,
+            robosats::robosats_forget,
             hodlhodl::hodlhodl_state,
             hodlhodl::hodlhodl_connect,
             hodlhodl::hodlhodl_disconnect,

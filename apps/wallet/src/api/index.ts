@@ -82,6 +82,14 @@ import type {
   HodlPayout,
   HodlTrade,
   HodlView,
+  RoboChat,
+  RoboHold,
+  RoboOfferForm,
+  RoboOffers,
+  RoboQuote,
+  RoboTor,
+  RoboTrade,
+  RoboView,
   PhoneApp,
   BtcNearby,
   BtcPlaceDetails,
@@ -648,6 +656,36 @@ export interface WalletApi {
   hodlChat(id: string): Promise<HodlMessage[]>;
   /** Open one of Hodl Hodl's own pages in the browser. */
   hodlOpen(url: string): Promise<void>;
+
+  // RoboSats (person to person, over Lightning and Tor)
+  /** This wallet's trades and offers. Connects nothing. */
+  roboState(): Promise<RoboView>;
+  /** After unlocking: with a trade open, connect and keep watching it. */
+  roboResume(): Promise<RoboView>;
+  /** Buy or Sell was tapped: start Tor for RoboSats alone. */
+  roboConnect(): Promise<RoboTor>;
+  roboTor(): Promise<RoboTor>;
+  /** The RoboSats screen closed (Tor stays only while a trade is open). */
+  roboLeave(): Promise<void>;
+  roboOffers(currency: string, selling: boolean): Promise<RoboOffers>;
+  roboTake(alias: string, orderId: number, amount: number | null, selling: boolean, alert: boolean): Promise<RoboTrade>;
+  roboQuote(form: RoboOfferForm): Promise<RoboQuote>;
+  roboMake(form: RoboOfferForm): Promise<RoboTrade>;
+  roboTrade(key: string): Promise<RoboTrade>;
+  roboAct(key: string, action: "cancel" | "pause" | "confirm" | "undo_confirm" | "dispute"): Promise<RoboTrade>;
+  roboStatement(key: string, text: string): Promise<RoboTrade>;
+  /** Buying: give the coordinator a Spending invoice for the payout. */
+  roboPayout(key: string, bigger: boolean): Promise<RoboTrade>;
+  /** A bond's or escrow's invoice was handed to the pay sheet. */
+  roboHanded(key: string, escrow: boolean): Promise<void>;
+  roboHolds(): Promise<RoboHold[]>;
+  roboChat(key: string): Promise<RoboChat>;
+  roboChatSend(key: string, text: string): Promise<RoboChat>;
+  roboAlert(key: string, on: boolean): Promise<void>;
+  roboRobotCode(key: string): Promise<string>;
+  roboForget(key: string): Promise<RoboView>;
+  /** A trade changed while being watched (its key). */
+  onRoboChange(cb: (key: string) => void): Promise<() => void>;
 }
 
 declare const __APP_BUILD__: boolean;

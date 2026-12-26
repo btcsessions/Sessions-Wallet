@@ -7,6 +7,7 @@ import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, 
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
 import type { NodeList, PosSettings } from "./types";
 import type { HodlOffer, HodlTrade, HodlTrader, HodlView } from "./types";
+import type { RoboBrief, RoboChatMessage, RoboOffer, RoboOfferForm, RoboOrder, RoboTrade } from "./types";
 import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
 
@@ -844,6 +845,134 @@ const HODL_OFFERS: HodlOffer[] = [
 ];
 type MockTrade = { trade: HodlTrade; at: number; paidAt: number | null; lockedAt?: number | null };
 const hodlTrades: MockTrade[] = [];
+// ── RoboSats (preview only: a made-up coordinator that moves a trade along by the clock) ──
+// `?robo=notor`: Tor never connects. `?robo=slow`: Tor takes 12 seconds.
+// `?robo=trade`: a sell already in the chat. `?robo=offer`: an offer already up.
+const roboFlag = typeof location !== "undefined" ? new URLSearchParams(location.search).get("robo") : null;
+const ROBO_PRICE = 140_550;
+const roboTorAt = { since: null as number | null };
+interface MockRobo {
+  brief: RoboBrief;
+  order: RoboOrder;
+  bondAt: number | null;
+  escrowAt: number | null;
+  alert: boolean;
+  /** When the current step began (ms): the made-up other side moves a few seconds later. */
+  stepAt: number;
+  chat: RoboChatMessage[];
+  invoiced: boolean;
+}
+const roboTrades: MockRobo[] = [];
+const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const roboNow = () => Math.floor(Date.now() / 1000);
+function roboOrder(over: Partial<RoboOrder>): RoboOrder {
+  return {
+    id: 0, status: 0, kind: 0, currency: 6, amount: null, hasRange: false, minAmount: null, maxAmount: null, paymentMethod: "Interac e-Transfer", premium: 2.1, priceNow: ROBO_PRICE,
+    satoshisNow: 0, expiresAt: new Date(Date.now() + 3 * 3600_000).toISOString(), escrowDuration: 10800, bondSize: 3, isMaker: false, isTaker: false, isBuyer: false, isSeller: false,
+    makerNick: "", takerNick: "", statusMessage: "", makerLocked: false, takerLocked: false, escrowLocked: false, isFiatSent: false, pendingCancel: false, askedForCancel: false,
+    statementSubmitted: false, tradeSatoshis: 0, bondInvoice: "", bondSatoshis: 0, escrowInvoice: "", escrowSatoshis: 0, invoiceAmount: 0, failureReason: "", expiryMessage: "",
+    tradeFeePercent: 0.175, numSatoshis: 0, sentSatoshis: 0, ...over,
+  };
+}
+const ROBO_BOOK: RoboOffer[] = [
+  { nick: "QuietHeron482", kind: 0, amount: null, min: 100, max: 400, premium: 2.1, bond: 3, c: ["temple", "Temple of Sats"] },
+  { nick: "BrassLantern019", kind: 0, amount: 250, min: null, max: null, premium: 1.6, bond: 3, c: ["lake", "TheBigLake"] },
+  { nick: "MellowComet770", kind: 0, amount: null, min: 50, max: 1000, premium: 0.8, bond: 5, c: ["temple", "Temple of Sats"] },
+  { nick: "PaperFalcon305", kind: 0, amount: 600, min: null, max: null, premium: 0, bond: 3, c: ["bazaar", "LibreBazaar"] },
+  { nick: "AmberOtter118", kind: 1, amount: null, min: 100, max: 400, premium: 1.2, bond: 3, c: ["temple", "Temple of Sats"] },
+  { nick: "SilverWren640", kind: 1, amount: 150, min: null, max: null, premium: 2.4, bond: 3, c: ["lake", "TheBigLake"] },
+  { nick: "CedarMoth233", kind: 1, amount: null, min: 200, max: 900, premium: 3.5, bond: 5, c: ["bazaar", "LibreBazaar"] },
+].map((o, i) => ({
+  alias: o.c[0], coordinator: o.c[1], takerFee: 0.00175, id: 9100 + i, kind: o.kind, currency: 6, amount: o.amount, hasRange: o.amount === null, minAmount: o.min, maxAmount: o.max,
+  paymentMethod: "Interac e-Transfer", premium: o.premium, price: Math.round(ROBO_PRICE * (1 + o.premium / 100)), satoshisNow: 0, makerNick: o.nick, makerStatus: "Active", bondSize: o.bond,
+  escrowDuration: 10800, expiresAt: new Date(Date.now() + 9 * 3600_000).toISOString(),
+}));
+const roboSats = (fiat: number, premium: number) => Math.round((fiat / (ROBO_PRICE * (1 + premium / 100))) * 1e8);
+const roboInvoice = (sats: number) => `lnbc${sats * 10}n1mockrobosats${sats}hold`;
+/** Move a made-up trade along: the other side acts a few seconds after each of the person's steps. */
+function roboStep(m: MockRobo) {
+  const o = m.order;
+  const waited = Date.now() - m.stepAt;
+  const next = (status: number, more: Partial<RoboOrder> = {}) => {
+    Object.assign(o, more, { status });
+    m.brief.status = status;
+    m.stepAt = Date.now();
+  };
+  const mine = o.isMaker ? "makerLocked" : "takerLocked";
+  if (!o[mine] && m.bondAt && waited > 2500) {
+    if (o.isMaker) next(1, { makerLocked: true, bondInvoice: "" });
+    else next(o.isSeller ? 6 : 8, { takerLocked: true, makerLocked: true, bondInvoice: "", escrowInvoice: o.isSeller ? roboInvoice(o.escrowSatoshis) : "" });
+  } else if (o.status === 1 && o.isMaker && waited > 9000) {
+    const amount = o.amount ?? Math.round(((o.minAmount ?? 0) + (o.maxAmount ?? 0)) / 2);
+    const sats = roboSats(amount, o.premium);
+    m.brief.amount = amount;
+    m.brief.sats = sats;
+    m.brief.peer = "QuietHeron482";
+    next(o.isSeller ? 6 : 8, { amount, hasRange: false, tradeSatoshis: sats, takerNick: "QuietHeron482", takerLocked: true, escrowSatoshis: sats + 270, escrowInvoice: o.isSeller ? roboInvoice(sats + 270) : "", invoiceAmount: o.isSeller ? 0 : sats - 250, expiresAt: new Date(Date.now() + 3 * 3600_000).toISOString() });
+  } else if ((o.status === 6 || o.status === 7) && o.isSeller && m.escrowAt && waited > 2500) {
+    next(9, { escrowLocked: true, escrowInvoice: "" });
+    m.chat.push({ id: "c1", at: roboNow(), mine: false, text: "Hi! Where should I send the e-Transfer?" });
+  } else if (o.status === 8 && o.isBuyer && m.invoiced) {
+    next(9, { escrowLocked: true });
+    m.chat.push({ id: "c1", at: roboNow(), mine: false, text: "Send it to quiet.heron@example.com and tell me when it's done." });
+  } else if (o.status === 9 && o.isSeller && waited > 7000) {
+    next(10, { isFiatSent: true });
+    m.chat.push({ id: "c9", at: roboNow(), mine: false, text: "Sent. Thanks!" });
+  } else if (o.status === 10 && o.isBuyer && waited > 6000) {
+    next(14, { numSatoshis: o.invoiceAmount });
+    m.brief.open = false;
+    m.brief.ended = roboNow();
+  }
+}
+function roboView(m: MockRobo): RoboTrade {
+  roboStep(m);
+  return { brief: { ...m.brief }, alias: m.brief.key.split("/")[0], order: { ...m.order }, bondAt: m.bondAt, escrowAt: m.escrowAt, payoutSats: Math.floor(m.order.invoiceAmount * 0.999), routingPpm: 1000, alert: m.alert, retired: !m.brief.open };
+}
+function roboFind(key: string): MockRobo {
+  const m = roboTrades.find((t) => t.brief.key === key);
+  if (!m) throw "That trade isn't on this phone";
+  return m;
+}
+function roboStart(alias: string, coordinator: string, id: number, maker: boolean, selling: boolean, amount: number | null, low: number | null, high: number | null, premium: number, bond: number, peer: string, alert: boolean, method: string): MockRobo {
+  const top = amount ?? high ?? 0;
+  const sats = roboSats(top, premium);
+  const bondSats = Math.round((sats * bond) / 100);
+  const m: MockRobo = {
+    brief: { key: `${alias}/${id}`, coordinator, maker, selling, currency: "CAD", amount, low, high, sats: amount ? sats : 0, peer, status: maker ? 0 : 3, started: roboNow(), ended: null, open: true },
+    order: roboOrder({
+      id, status: maker ? 0 : 3, kind: maker ? (selling ? 1 : 0) : selling ? 0 : 1, amount, hasRange: amount === null, minAmount: low, maxAmount: high, premium, bondSize: bond, paymentMethod: method,
+      isMaker: maker, isTaker: !maker, isSeller: selling, isBuyer: !selling, makerNick: maker ? "BoldKestrel507" : peer, takerNick: maker ? "" : "BoldKestrel507",
+      tradeSatoshis: amount ? sats : 0, bondSatoshis: bondSats, bondInvoice: roboInvoice(bondSats), escrowSatoshis: sats + 270, invoiceAmount: selling ? 0 : sats - 250,
+      expiresAt: new Date(Date.now() + (maker ? 12 * 3600_000 : 3 * 60_000)).toISOString(),
+    }),
+    bondAt: null, escrowAt: null, alert, stepAt: Date.now(), chat: [], invoiced: false,
+  };
+  roboTrades.unshift(m);
+  return m;
+}
+if (roboFlag === "trade") {
+  const m = roboStart("temple", "Temple of Sats", 9100, false, true, 200, null, null, 2.1, 3, "QuietHeron482", true, "Interac e-Transfer");
+  Object.assign(m.order, { status: 10, takerLocked: true, makerLocked: true, escrowLocked: true, bondInvoice: "", isFiatSent: true });
+  m.brief.status = 10;
+  m.bondAt = roboNow() - 900;
+  m.escrowAt = roboNow() - 800;
+  m.chat.push({ id: "a", at: roboNow() - 700, mine: false, text: "Hi! Where should I send the e-Transfer?" }, { id: "b", at: roboNow() - 640, mine: true, text: "ben@example.com, thanks" }, { id: "c", at: roboNow() - 120, mine: false, text: "Sent. Thanks!" });
+}
+if (roboFlag === "offer") {
+  const m = roboStart("temple", "Temple of Sats", 9200, true, true, null, 100, 400, 2, 3, "", true, "Interac e-Transfer");
+  Object.assign(m.order, { status: 1, makerLocked: true, bondInvoice: "" });
+  m.brief.status = 1;
+  m.bondAt = roboNow() - 1100;
+  m.stepAt = Date.now() + 3600_000;
+}
+function roboTorNow() {
+  if (roboFlag === "notor") return { state: "failed" as const, progress: 10, error: "Tor couldn't reach the network (preview)" };
+  if (roboTorAt.since === null) return { state: "off" as const, progress: 0, error: null };
+  const took = Date.now() - roboTorAt.since;
+  const need = roboFlag === "slow" ? 12_000 : 3200;
+  return took >= need ? { state: "ready" as const, progress: 100, error: null } : { state: "starting" as const, progress: Math.round((took / need) * 100), error: null };
+}
+
 /** Moves a trade along with the clock: escrow opens, coins lock, and after "I've paid" the seller releases. */
 function hodlTick(m: MockTrade): HodlTrade {
   const t = m.trade;
@@ -3057,6 +3186,138 @@ export const mockApi: WalletApi = {
   },
   async hodlOpen(url) {
     window.open(url, "_blank", "noopener");
+  },
+  async roboState() {
+    return { trades: roboTrades.map((m) => roboView(m).brief), open: roboTrades.filter((m) => m.brief.open).length, currency: "CAD", tor: roboTorNow() };
+  },
+  async roboResume() {
+    if (roboTrades.some((m) => m.brief.open)) roboTorAt.since ??= Date.now() - 60_000;
+    return this.roboState();
+  },
+  async roboConnect() {
+    roboTorAt.since ??= Date.now();
+    return roboTorNow();
+  },
+  async roboTor() {
+    return roboTorNow();
+  },
+  async roboLeave() {
+    if (!roboTrades.some((m) => m.brief.open)) roboTorAt.since = null;
+  },
+  async roboOffers(currency, selling) {
+    await delay(500);
+    const kind = selling ? 0 : 1;
+    const offers = currency === "CAD" ? ROBO_BOOK.filter((o) => o.kind === kind).sort((a, b) => (selling ? b.premium - a.premium : a.premium - b.premium)) : [];
+    return { offers, answered: ["Temple of Sats", "TheBigLake", "LibreBazaar", "FreePort"], silent: ["Ammanaya"] };
+  },
+  async roboTake(alias, orderId, amount, selling, alert) {
+    await delay(900);
+    const o = ROBO_BOOK.find((x) => x.id === orderId && x.alias === alias);
+    if (!o) throw "That offer is gone";
+    return roboView(roboStart(alias, o.coordinator, orderId, false, selling, amount ?? o.amount, null, null, o.premium, o.bondSize, o.makerNick, alert, o.paymentMethod));
+  },
+  async roboQuote(form: RoboOfferForm) {
+    await delay(300);
+    if (!(form.low > 0 && form.high >= form.low)) throw "Set the amount first";
+    if (form.high > 1400) throw "No coordinator takes an offer of that size in that currency. Try a smaller amount.";
+    const sats = (f: number) => roboSats(f, form.premium);
+    return { alias: "temple", coordinator: "Temple of Sats", price: ROBO_PRICE, min: 28, max: 1400, bondPercent: 3, bondSats: Math.round(sats(form.high) * 0.03), satsLow: sats(form.low), satsHigh: sats(form.high), escrowHours: 3 };
+  },
+  async roboMake(form: RoboOfferForm) {
+    await delay(900);
+    const one = form.low === form.high;
+    return roboView(roboStart("temple", "Temple of Sats", 9200 + roboTrades.length, true, form.selling, one ? form.low : null, one ? null : form.low, one ? null : form.high, form.premium, 3, "", form.alert, form.method));
+  },
+  async roboTrade(key) {
+    return roboView(roboFind(key));
+  },
+  async roboAct(key, action) {
+    await delay(500);
+    const m = roboFind(key);
+    const o = m.order;
+    const end = (status: number) => {
+      o.status = status;
+      m.brief.status = status;
+      m.brief.open = false;
+      m.brief.ended = roboNow();
+    };
+    if (action === "cancel") end(4);
+    else if (action === "pause") {
+      o.status = o.status === 2 ? 1 : 2;
+      m.brief.status = o.status;
+      m.stepAt = Date.now() + (o.status === 2 ? 3600_000 : 0);
+    } else if (action === "confirm") {
+      if (o.isBuyer) {
+        o.status = 10;
+        o.isFiatSent = true;
+        m.brief.status = 10;
+        m.stepAt = Date.now();
+      } else {
+        o.sentSatoshis = o.escrowSatoshis;
+        end(14);
+      }
+    } else if (action === "dispute") {
+      o.status = 11;
+      m.brief.status = 11;
+    } else if (action === "undo_confirm") {
+      o.status = 9;
+      o.isFiatSent = false;
+      m.brief.status = 9;
+      m.stepAt = Date.now() + 3600_000;
+    }
+    return roboView(m);
+  },
+  async roboStatement(key, text) {
+    if (text.trim().length < 100) throw "Write at least 100 letters (and at most 5,000): what happened, and what proof you have";
+    const m = roboFind(key);
+    m.order.statementSubmitted = true;
+    m.order.status = 16;
+    m.brief.status = 16;
+    return roboView(m);
+  },
+  async roboPayout(key) {
+    await delay(700);
+    const m = roboFind(key);
+    m.invoiced = true;
+    return roboView(m);
+  },
+  async roboHanded(key, escrow) {
+    const m = roboFind(key);
+    if (escrow) m.escrowAt = roboNow();
+    else m.bondAt = roboNow();
+    m.stepAt = Date.now();
+  },
+  async roboHolds() {
+    return roboTrades.flatMap((m) =>
+      ([["bond", m.order.bondSatoshis, m.bondAt], ["escrow", m.order.escrowSatoshis, m.escrowAt]] as const)
+        .filter((h) => h[2] !== null)
+        .map((h) => ({ kind: h[0], sats: h[1], from: (h[2] as number) - 120, until: (m.brief.ended ?? roboNow()) + 3600, open: m.brief.open })),
+    );
+  },
+  async roboChat(key) {
+    const m = roboFind(key);
+    roboStep(m);
+    return { messages: [...m.chat], peer: m.brief.peer, peerHere: true };
+  },
+  async roboChatSend(key, text) {
+    await delay(400);
+    const m = roboFind(key);
+    m.chat.push({ id: `m${m.chat.length}`, at: roboNow(), mine: true, text: text.trim() });
+    return { messages: [...m.chat], peer: m.brief.peer, peerHere: true };
+  },
+  async roboAlert(key, on) {
+    roboFind(key).alert = on;
+  },
+  async roboRobotCode() {
+    return "C2etfi7nPeUD7rCcwAOy4XoLvEAxbTRGSK6H";
+  },
+  async roboForget(key) {
+    const i = roboTrades.findIndex((m) => m.brief.key === key && !m.brief.open);
+    if (i >= 0) roboTrades.splice(i, 1);
+    return this.roboState();
+  },
+  async onRoboChange() {
+    return () => {};
   },
   async btcmapForget() {
     btcmapSynced = 0;

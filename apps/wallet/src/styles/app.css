@@ -10735,3 +10735,279 @@ input.pos-field {
   background: var(--fill);
   box-shadow: inset 0 0 0 1px var(--separator);
 }
+
+/* ── RoboSats ─────────────────────────────────────────────────────────────── */
+.rs-robot .rs-halo {
+  fill: color-mix(in srgb, var(--purple, #8b5cf6) 14%, transparent);
+}
+.rs-robot .rs-head {
+  fill: color-mix(in srgb, var(--purple, #8b5cf6) 78%, var(--card));
+}
+.rs-robot .rs-ear,
+.rs-robot .rs-bulb {
+  fill: color-mix(in srgb, var(--purple, #8b5cf6) 52%, var(--card));
+}
+.rs-robot .rs-visor {
+  fill: #14101f;
+}
+.rs-robot .rs-eye {
+  fill: var(--accent);
+}
+.rs-robot .rs-line {
+  stroke: color-mix(in srgb, var(--purple, #8b5cf6) 40%, #14101f);
+}
+.rs-robot.asleep .rs-eye {
+  fill: color-mix(in srgb, var(--text) 38%, transparent);
+}
+.art-glyph.rs-glyph {
+  right: -26px;
+  bottom: -22px;
+}
+.rs-stat {
+  white-space: nowrap;
+}
+.rs-tile-actions {
+  gap: 8px;
+}
+.rs-tile-actions .btn {
+  min-width: 68px;
+}
+.rs-private {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--green) 16%, var(--card));
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.rs-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 18px 8px 6px;
+}
+.rs-hero h2 {
+  margin: 6px 0 0;
+  font-size: 21px;
+  line-height: 1.2;
+}
+.rs-hero p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.rs-hero-mark {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--green) 16%, var(--card));
+  color: var(--green);
+}
+.rs-hero-mark.bad {
+  background: color-mix(in srgb, var(--red) 14%, var(--card));
+  color: var(--red);
+}
+.rs-progress {
+  margin: 18px 0 6px;
+}
+.rs-progress-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin-bottom: 8px;
+}
+.rs-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  overflow: hidden;
+}
+.rs-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--green);
+  transition: width 0.6s ease;
+}
+.rs-chip {
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  font-size: 13px;
+  border: 0;
+}
+.rs-code-chip {
+  flex: none;
+  min-width: 46px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+.rs-fixed {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  padding: 2px 2px 0;
+}
+.rs-slider {
+  width: 100%;
+  margin: 12px 0 2px;
+  accent-color: var(--accent);
+}
+.rs-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.rs-kind {
+  margin-bottom: 10px;
+}
+.rs-amounts {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.rs-field {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rs-field .pos-field {
+  height: 48px;
+  padding: 0 12px;
+}
+.rs-currency {
+  flex: none;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rs-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: var(--r-card, 12px);
+  background: var(--card);
+  font-weight: 700;
+}
+.rs-tag {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+.rs-tag.ok {
+  background: color-mix(in srgb, var(--green) 16%, var(--card));
+  color: var(--green);
+}
+.rs-took {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 6px;
+  border-radius: var(--r-card, 12px);
+  background: var(--card);
+}
+.rs-took .grow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rs-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.rs-code {
+  word-break: break-all;
+  text-align: left;
+  font-size: 13px;
+}
+.rs-statement {
+  width: 100%;
+  resize: vertical;
+}
+.rs-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.rs-compose .rs-text {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+}
+.rs-compose .btn {
+  flex: none;
+}
+.pending-chip.rs-held {
+  color: var(--text-2);
+}
+.pending-chip.rs-returned {
+  color: var(--green);
+}
+.rs-two {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hh-facts + .group-label,
+.rs-stepper + .group-label,
+.hh-chips + .group,
+.rs-took + .hh-steps {
+  margin-top: 20px;
+}
+input.pos-field.rs-plain {
+  height: 48px;
+  font-size: 16px;
+  font-weight: 500;
+}
+textarea.pos-field.rs-text {
+  height: auto;
+  padding: 12px 16px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  resize: none;
+  appearance: none;
+}
+.rs-currency {
+  height: 48px;
+}
+.pos-field.rs-plain + .group-label {
+  margin-top: 20px;
+}

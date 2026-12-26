@@ -6,10 +6,11 @@ import { Icon } from "./components/Icon";
 import { Tile, type TileDef } from "./Home";
 import { BitcoinWellModule } from "./modules/BitcoinWellModule";
 import { HodlHodlModule } from "./modules/HodlHodlModule";
+import { RoboSatsModule } from "./modules/RoboSatsModule";
 import { useWallet } from "./state/store";
 import { TRADE_MODULES, useTrade } from "./state/trade";
 
-const COMPONENTS: Record<string, TileDef["component"]> = { bitcoinwell: BitcoinWellModule, hodlhodl: HodlHodlModule };
+const COMPONENTS: Record<string, TileDef["component"]> = { bitcoinwell: BitcoinWellModule, hodlhodl: HodlHodlModule, robosats: RoboSatsModule };
 
 function tileDef(id: string): TileDef | undefined {
   const m = TRADE_MODULES.find((x) => x.id === id);

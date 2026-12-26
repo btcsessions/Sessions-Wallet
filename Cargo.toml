@@ -7,6 +7,7 @@ members = [
     "crates/sessions-group",
     "crates/sessions-spend",
     "crates/sessions-tor",
+    "crates/sessions-robosats",
     "crates/rail-onchain",
     "crates/rail-spark",
     "crates/rail-liquid",
@@ -49,6 +50,7 @@ sessions-nwc = { path = "crates/sessions-nwc" }
 sessions-group = { path = "crates/sessions-group" }
 sessions-spend = { path = "crates/sessions-spend" }
 sessions-tor = { path = "crates/sessions-tor" }
+sessions-robosats = { path = "crates/sessions-robosats" }
 rail-onchain = { path = "crates/rail-onchain" }
 rail-spark = { path = "crates/rail-spark" }
 rail-liquid = { path = "crates/rail-liquid" }

@@ -6,6 +6,8 @@ import { Icon } from "../components/Icon";
 import { CopyButton, HoldButton, Sheet, useBusy } from "../components/ui";
 import { METHOD_LABEL, errorText, formatFiat, formatSats, signed } from "../format";
 import { useWallet } from "../state/store";
+import { useRoboHolds } from "../state/roboHolds";
+import { roboHold } from "../modules/ActivityModule";
 import { SignStep } from "./SignStep";
 
 const TXID = /^[0-9a-f]{64}$/i;
@@ -23,6 +25,7 @@ async function openExternal(url: string) {
 export function TxSheet({ id, back }: { id: string; back?: string }) {
   const { activity, accounts, price, currency, open, refresh, notify, close } = useWallet();
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
+  const roboHolds = useRoboHolds((s) => s.holds);
   const p = activity.find((x) => x.id === id);
   const account = accounts.find((a) => a.id === p?.account);
   const [details, setDetails] = useState<TxDetails | null>(null);
@@ -122,7 +125,9 @@ export function TxSheet({ id, back }: { id: string; back?: string }) {
     (onchain ? null : p.description) ||
     (p.direction === "incoming" ? `Received via ${METHOD_LABEL[p.method]}` : p.direction === "internal" ? "Transfer between accounts" : `Sent via ${METHOD_LABEL[p.method]}`);
   const pending = p.status === "pending";
-  const status = p.status === "failed" ? "Failed" : pending ? "Waiting for confirmation" : details && details.confirmations > 0 ? `Confirmed · ${details.confirmations.toLocaleString()} confirmation${details.confirmations === 1 ? "" : "s"}` : "Complete";
+  // A RoboSats bond (or the sats held for a sale) is held, then let go: it never left.
+  const hold = roboHold(p, roboHolds);
+  const status = hold ? (pending ? "Held by RoboSats, still yours" : "Returned: it was only held, never spent") : p.status === "failed" ? "Failed" : pending ? "Waiting for confirmation" : details && details.confirmations > 0 ? `Confirmed · ${details.confirmations.toLocaleString()} confirmation${details.confirmations === 1 ? "" : "s"}` : "Complete";
 
   // Confirming a speed-up or cancel.
   if (action && quote) {

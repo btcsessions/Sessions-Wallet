@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { compactNumber, shortValue } from "../src/compact.ts";
+import { heldBy } from "../src/hold.ts";
 // Four digits at most, cut and never rounded up.
 assert.equal(compactNumber(1_459_140_000), "1.459B");
 assert.equal(compactNumber(1_000_000), "1M");
@@ -24,3 +25,20 @@ const big = shortValue(1_459_140_000, "fiat", 135_780, "CAD").value;
 assert.ok(/1\.981M/.test(big) && /\$/.test(big), big);
 assert.equal(shortValue(1_459_140_000, "fiat", null, "CAD"), null);
 console.log("format helpers ok");
+
+// RoboSats: a bond is held, then let go. The history must not call that "failed".
+{
+  const holds = [{ sats: 4269, from: 1000, until: 9000, kind: "bond", open: false }];
+  const pay = (over) => ({ direction: "outgoing", method: "bolt11", status: "failed", amountSat: 4269, timestamp: 1200, ...over });
+  assert.equal(heldBy(pay({}), holds)?.kind, "bond");
+  assert.equal(heldBy(pay({ status: "pending" }), holds)?.kind, "bond");
+  // Really sent (a lost bond): not a hold, it reads as sent.
+  assert.equal(heldBy(pay({ status: "complete" }), holds), null);
+  // Another amount, another time, another kind of payment: an ordinary failure stays "Failed".
+  assert.equal(heldBy(pay({ amountSat: 4270 }), holds), null);
+  assert.equal(heldBy(pay({ timestamp: 9001 }), holds), null);
+  assert.equal(heldBy(pay({ timestamp: 999 }), holds), null);
+  assert.equal(heldBy(pay({ direction: "incoming" }), holds), null);
+  assert.equal(heldBy(pay({ method: "bitcoinAddress" }), holds), null);
+  assert.equal(heldBy(pay({}), []), null);
+}

@@ -60,6 +60,7 @@ import { Trade } from "./Trade";
 import { useTrade } from "./state/trade";
 import { BitcoinWellSheet } from "./sheets/BitcoinWellSheet";
 import { HodlHodlSheet } from "./sheets/HodlHodlSheet";
+import { RoboSatsSheet } from "./sheets/RoboSatsSheet";
 import { usePos } from "./state/pos";
 import { PointOfSale } from "./pos/PointOfSale";
 
@@ -160,6 +161,8 @@ function ActiveSheet() {
       return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} then={sheet.then} />;
     case "hodlhodl":
       return <HodlHodlSheet key={`${sheet.page ?? ""}:${sheet.offer ?? ""}:${sheet.trade ?? ""}`} page={sheet.page} offer={sheet.offer} trade={sheet.trade} />;
+    case "robosats":
+      return <RoboSatsSheet key={`${sheet.side ?? ""}:${sheet.page ?? ""}:${sheet.trade ?? ""}`} side={sheet.side} page={sheet.page} trade={sheet.trade} />;
   }
 }
 
@@ -302,6 +305,13 @@ export function App() {
     if (!tradeOn) return;
     void useTrade.getState().load().catch(() => {});
     void useTrade.getState().loadHodl().catch(() => {});
+    // RoboSats: with no trade open this reads a file and connects nothing.
+    void useTrade.getState().loadRobo(true).catch(() => {});
+    let stop: (() => void) | undefined;
+    void api()
+      .then((a) => a.onRoboChange(() => void useTrade.getState().loadRobo().catch(() => {})))
+      .then((s) => (stop = s));
+    return () => stop?.();
   }, [status, tradeOn]);
   // The Freedomia window closed (computers).
   useEffect(() => {

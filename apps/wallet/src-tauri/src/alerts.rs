@@ -149,7 +149,8 @@ impl Alerts {
     /// user wants it.
     pub fn apply(&self, settings: Settings, unlocked: bool) {
         self.lock().settings = settings;
-        if unlocked && settings.background {
+        // An open RoboSats trade with alerts on keeps the watch running too.
+        if (unlocked && settings.background) || crate::robosats::wants_watch() {
             tauri_plugin_alerts::start_watch();
         } else {
             tauri_plugin_alerts::stop_watch();

@@ -1570,3 +1570,178 @@ export interface PublicServer {
   /** An onion address: only with Tor on. */
   onion: boolean;
 }
+
+// ── RoboSats ────────────────────────────────────────────────────────────────
+
+/** Where RoboSats' private connection stands. */
+export interface RoboTor {
+  state: "off" | "starting" | "ready" | "failed";
+  /** 0 to 100. */
+  progress: number;
+  error: string | null;
+}
+
+/** One trade or offer of this wallet's, for the tile and the list. */
+export interface RoboBrief {
+  key: string;
+  coordinator: string;
+  /** This wallet posted the offer. */
+  maker: boolean;
+  selling: boolean;
+  currency: string;
+  amount: number | null;
+  low: number | null;
+  high: number | null;
+  sats: number;
+  peer: string;
+  status: number;
+  started: number;
+  ended: number | null;
+  open: boolean;
+}
+
+export interface RoboView {
+  trades: RoboBrief[];
+  open: number;
+  currency: string | null;
+  tor: RoboTor;
+}
+
+/** Someone's public offer. `kind` 0: they are buying bitcoin; 1: selling. */
+export interface RoboOffer {
+  alias: string;
+  coordinator: string;
+  /** The taker's fee as a share of the trade (0.00175 is 0.175%). */
+  takerFee: number;
+  id: number;
+  kind: number;
+  currency: number;
+  amount: number | null;
+  hasRange: boolean;
+  minAmount: number | null;
+  maxAmount: number | null;
+  paymentMethod: string;
+  /** Percent over the market price. */
+  premium: number;
+  /** Fiat for one bitcoin. */
+  price: number;
+  satoshisNow: number;
+  makerNick: string;
+  makerStatus: string;
+  /** Percent. */
+  bondSize: number;
+  /** Seconds to finish once taken. */
+  escrowDuration: number;
+  expiresAt: string;
+}
+
+export interface RoboOffers {
+  offers: RoboOffer[];
+  answered: string[];
+  silent: string[];
+}
+
+/** A trade as its coordinator describes it. */
+export interface RoboOrder {
+  id: number;
+  status: number;
+  kind: number;
+  currency: number;
+  amount: number | null;
+  hasRange: boolean;
+  minAmount: number | null;
+  maxAmount: number | null;
+  paymentMethod: string;
+  premium: number;
+  priceNow: number | null;
+  satoshisNow: number;
+  expiresAt: string;
+  escrowDuration: number;
+  bondSize: number;
+  isMaker: boolean;
+  isTaker: boolean;
+  isBuyer: boolean;
+  isSeller: boolean;
+  makerNick: string;
+  takerNick: string;
+  statusMessage: string;
+  makerLocked: boolean;
+  takerLocked: boolean;
+  escrowLocked: boolean;
+  isFiatSent: boolean;
+  pendingCancel: boolean;
+  askedForCancel: boolean;
+  statementSubmitted: boolean;
+  tradeSatoshis: number;
+  bondInvoice: string;
+  bondSatoshis: number;
+  escrowInvoice: string;
+  escrowSatoshis: number;
+  invoiceAmount: number;
+  failureReason: string;
+  expiryMessage: string;
+  tradeFeePercent: number;
+  numSatoshis: number;
+  sentSatoshis: number;
+}
+
+export interface RoboTrade {
+  brief: RoboBrief;
+  alias: string;
+  order: RoboOrder;
+  /** When the bond's invoice was handed to the pay sheet (unix seconds). */
+  bondAt: number | null;
+  escrowAt: number | null;
+  /** Buying: what lands in Spending. */
+  payoutSats: number;
+  routingPpm: number;
+  alert: boolean;
+  /** Finished, and its robot is gone. */
+  retired: boolean;
+}
+
+export interface RoboOfferForm {
+  selling: boolean;
+  currency: string;
+  low: number;
+  high: number;
+  method: string;
+  premium: number;
+  hours: number;
+  alert: boolean;
+}
+
+export interface RoboQuote {
+  alias: string;
+  coordinator: string;
+  price: number;
+  min: number;
+  max: number;
+  bondPercent: number;
+  bondSats: number;
+  satsLow: number;
+  satsHigh: number;
+  escrowHours: number;
+}
+
+export interface RoboChatMessage {
+  id: string;
+  at: number;
+  mine: boolean;
+  text: string;
+}
+
+export interface RoboChat {
+  messages: RoboChatMessage[];
+  peer: string;
+  peerHere: boolean;
+}
+
+/** A payment from Spending that RoboSats only holds. */
+export interface RoboHold {
+  sats: number;
+  from: number;
+  until: number;
+  kind: "bond" | "escrow";
+  open: boolean;
+}
