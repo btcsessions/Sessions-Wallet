@@ -538,6 +538,8 @@ pub async fn gather(state: &AppState) -> Result<Value> {
         o.remove("nodes");
         // The point of sale travels among `layouts` too (see `POS`).
         o.remove("pos");
+        // ... and Bitcoin Well's payees and sell address (see `WELL`).
+        o.remove("well");
         // ... and so does the silent payments setting (see `SILENT`).
         o.remove("silent");
         // ... and Liquid (see `LIQUID`).
@@ -907,6 +909,14 @@ pub(crate) async fn apply(state: &AppState, snap: &Snapshot) -> Result<(u32, u32
         .pointer(&format!("/layouts/{POS}"))
         .and_then(|p| serde_json::from_value(p.clone()).ok())
         .unwrap_or_else(|| u.config.pos.clone());
+    // Bitcoin Well's payees and sell address; likewise. An address that
+    // arrives here is not trusted by arriving: this device pays it only
+    // after confirming it for itself (`bitcoinwell::standing`).
+    restored.well = snap
+        .data
+        .pointer(&format!("/layouts/{WELL}"))
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .unwrap_or_else(|| u.config.well.clone());
     // Silent payments; likewise. (The accounts are reopened below, which
     // is where a changed setting takes effect.)
     restored.silent = snap
@@ -1015,6 +1025,9 @@ const SPEND: &str = "spend";
 const NODES: &str = "nodes";
 /// Where the point of sale's settings sit among `layouts` (not a kind of device).
 const POS: &str = "pos";
+/// Where Bitcoin Well's bill payees and sell address sit among `layouts`
+/// (not a kind of device).
+const WELL: &str = "well";
 /// Where the silent payments setting sits among `layouts` (not a kind of device).
 const SILENT: &str = "silent";
 /// Where the Liquid account and the "Liquid swaps" switches sit among
@@ -1118,6 +1131,11 @@ fn add_sync_fields(state: &AppState, config: &Config, data: &mut Value) {
     // anywhere, its settings always travel (turned off, they say so).
     if config.pos != crate::pos::PosSettings::default() || layouts.contains_key(POS) {
         layouts.insert(POS.into(), serde_json::to_value(&config.pos).unwrap_or(Value::Null));
+    }
+    // Bitcoin Well's payees and sell address, for the same reason: once one
+    // has been saved anywhere, they always travel (all removed, it says so).
+    if config.well != sessions_spend::bitcoinwell::Shared::default() || layouts.contains_key(WELL) {
+        layouts.insert(WELL.into(), serde_json::to_value(&config.well).unwrap_or(Value::Null));
     }
     // Silent payments, for the same reason: once switched on anywhere, the
     // setting always travels (switched off, it says so), with the height
@@ -2065,6 +2083,93 @@ mod tests {
         apply(&a, &snap_of(theirs, 1)).await.unwrap();
         assert_eq!(tiles_of(&a), before);
         assert_eq!(liquid_of(&a).swaps, vec![sessions_core::AccountId::from("spending")]);
+    }
+
+    /// Bitcoin Well's payees and sell address travel among `layouts`, payee
+    /// by payee, and never through `config`. What a device has *confirmed*
+    /// never travels: an address that arrives is not payable there until
+    /// that device confirms it, and one that changes under a device stops
+    /// its payments.
+    #[tokio::test]
+    async fn bitcoin_well_payees_travel_but_each_device_confirms_for_itself() {
+        use crate::bitcoinwell as well;
+        use sessions_spend::bitcoinwell::Standing;
+        const POWER: &str = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+        const CARD: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+        const PHONE: &str = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2";
+        const THIEF: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        let fresh = gather(&a).await.unwrap();
+        assert!(fresh["layouts"].get("well").is_none() && fresh["config"].get("well").is_none());
+
+        let v = well::add_payee(&a, "Power", "Prairie Power", POWER).await.unwrap();
+        let power = v.payees[0].id.clone();
+        well::replace_address(&a, "sell", CARD).await.unwrap();
+        let from_a = gather(&a).await.unwrap();
+        assert!(from_a["config"].get("well").is_none());
+        assert_eq!(from_a["layouts"]["well"]["payees"][&power]["address"], POWER);
+        assert_eq!(from_a["layouts"]["well"]["sell"]["address"], CARD);
+        // Nothing of what this phone confirmed is in the backup.
+        assert!(!from_a.to_string().contains("confirmed"));
+        assert_eq!(well::pay_target(&a, &power).await.unwrap(), POWER);
+
+        // A linked computer takes it in: the payee is there, but not payable
+        // until it is confirmed on that computer.
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true).await.unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        let on_b = well::view(&b).await.unwrap();
+        assert_eq!((on_b.payees.len(), on_b.payees[0].standing, on_b.sell.as_ref().unwrap().standing), (1, Standing::New, Standing::New));
+        assert!(well::pay_target(&b, &power).await.is_err());
+        assert!(well::pay_target(&b, "sell").await.is_err());
+        well::accept_address(&b, &power, POWER).await.unwrap();
+        assert_eq!(well::pay_target(&b, &power).await.unwrap(), POWER);
+
+        // Each adds a payee while apart: both survive the merge.
+        well::add_payee(&b, "Phone", "", PHONE).await.unwrap();
+        b.backup.set_base(&from_a);
+        let from_b = gather(&b).await.unwrap();
+        well::edit_payee(&a, &power, "Power bill", "Prairie Power").await.unwrap();
+        a.backup.set_base(&from_a);
+        let merged = sessions_backup::merge::merge(Some(&from_a), &gather(&a).await.unwrap(), &from_b);
+        apply(&a, &snap_of(merged.clone(), 2)).await.unwrap();
+        let on_a = well::view(&a).await.unwrap();
+        assert_eq!(on_a.payees.iter().map(|p| (p.name.as_str(), p.standing)).collect::<Vec<_>>(), vec![("Power bill", Standing::Confirmed), ("Phone", Standing::New)]);
+
+        // Something swaps the power bill's address in a snapshot (a bad
+        // merge, a tampered backup, a bug, or a real edit elsewhere): the
+        // phone takes the snapshot, and refuses to pay.
+        let mut swapped = merged.clone();
+        swapped["layouts"]["well"]["payees"][&power]["address"] = THIEF.into();
+        apply(&a, &snap_of(swapped, 3)).await.unwrap();
+        let on_a = well::view(&a).await.unwrap();
+        let p = on_a.payees.iter().find(|p| p.id == power).unwrap();
+        assert_eq!((p.standing, p.address.as_str(), p.confirmed.as_ref().unwrap().address.as_str()), (Standing::Changed, THIEF, POWER));
+        assert!(well::pay_target(&a, &power).await.unwrap_err().to_string().contains("changed"));
+        // "Keep the old address" puts the confirmed one back for every device.
+        well::keep_confirmed(&a, &power).await.unwrap();
+        assert_eq!(well::pay_target(&a, &power).await.unwrap(), POWER);
+        assert_eq!(gather(&a).await.unwrap()["layouts"]["well"]["payees"][&power]["address"], POWER);
+
+        // Removed everywhere: the map says so, rather than going missing.
+        for p in well::view(&a).await.unwrap().payees {
+            well::remove_payee(&a, &p.id).await.unwrap();
+        }
+        well::forget_sell(&a).await.unwrap();
+        let emptied = gather(&a).await.unwrap();
+        assert_eq!(emptied["layouts"]["well"], serde_json::json!({}));
+
+        // An older version's snapshot has no `layouts.well`: ours stays.
+        well::add_payee(&a, "Power", "", POWER).await.unwrap();
+        let mut old = gather(&a).await.unwrap();
+        old["layouts"].as_object_mut().unwrap().remove("well");
+        apply(&a, &snap_of(old, 4)).await.unwrap();
+        assert_eq!(well::view(&a).await.unwrap().payees.len(), 1);
     }
 
     /// The point of sale's settings travel among `layouts`, item by item,

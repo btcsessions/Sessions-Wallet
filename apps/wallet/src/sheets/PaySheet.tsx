@@ -10,6 +10,7 @@ import { Dropdown, accountOptions } from "../components/Dropdown";
 import { CoinList } from "../components/Coins";
 import { METHOD_LABEL, errorText, formatFiat, formatSats, held } from "../format";
 import { useWallet } from "../state/store";
+import { useTrade } from "../state/trade";
 import { usePrivateOffered } from "../state/ecash";
 import { RoutePreview } from "./RoutePreview";
 import { activeAccounts } from "../modules/AccountModule";
@@ -52,7 +53,16 @@ export function onchainLeg(l: Leg): boolean {
   );
 }
 
-export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; from?: string }) {
+/** A Bitcoin Well bill being paid: the pay sheet starts at the review and notes the payment against the payee once it is sent. */
+export interface BillBeingPaid {
+  payee: string;
+  name: string;
+  sats: number;
+  fiatCents: number | null;
+  currency: string;
+}
+
+export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: string; from?: string; bill?: BillBeingPaid }) {
   const { accounts, close, notify, refresh, price, currency, open } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
   const [step, setStep] = useState<Step>("input");
@@ -230,6 +240,26 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
     }
   }
 
+  // A bill comes with its address and amount already set (and checked, on
+  // the Bitcoin Well screens): straight to the review.
+  useEffect(() => {
+    if (bill && request && fixedAmount && step === "input") {
+      setAmount(fixedAmount);
+      setStep("review");
+    }
+  }, [bill, request, fixedAmount, step]);
+  const backToBill = () => bill && open({ name: "bitcoinwell", page: "pay", payee: bill.payee });
+  /** Keep what was sent to the payee, for its history. A failure here must not look like a failed payment. */
+  const noteBill = async (payment: string | null) => {
+    if (!bill) return;
+    const payer = accounts.find((a) => a.id === from) ?? accounts.find((a) => a.id === plan?.legs[0]?.from);
+    try {
+      await useTrade.getState().billPaid({ payee: bill.payee, sats: amount ?? bill.sats, fiatCents: bill.fiatCents, currency: bill.currency, account: payer?.id ?? "", accountName: payer?.name ?? "", payment });
+    } catch {
+      notify("error", "Sent, but it couldn't be added to this payee's history. It is in the account's own activity.");
+    }
+  };
+
   function next() {
     if (!request) return;
     if (fixedAmount) {
@@ -249,6 +279,7 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
         setPaused(ex);
         setStep("sign");
       } else {
+        await noteBill(ex.payments.filter((p) => p.direction === "outgoing").at(-1)?.id ?? null);
         setStep("done");
       }
     });
@@ -285,15 +316,16 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
             <SuccessCheck size={84} />
           </div>
           <div className="big-stat num received-amount">{formatSats(amount ?? 0)} sats</div>
-          <p className="balance-sub received-amount">{request ? to(request) : ""}</p>
+          <p className="balance-sub received-amount">{bill ? `to ${bill.name}` : request ? to(request) : ""}</p>
         </div>
+        {bill && <p className="group-note" style={{ textAlign: "center", marginBottom: 16 }}>Bitcoin Well pays the bill once this confirms. Allow 3 business days to reach the biller.</p>}
         {newAddress && saveContact && <ContactForm address={newAddress} onDone={() => setSaveContact(false)} />}
         {newAddress && !saveContact && (
           <button className="btn block" style={{ marginBottom: 10 }} onClick={() => setSaveContact(true)}>
             <Icon name="user" size={16} /> Save as a contact
           </button>
         )}
-        <button className="btn primary block" onClick={close}>
+        <button className="btn primary block" onClick={() => (bill ? open({ name: "bitcoinwell", page: "payee", payee: bill.payee }) : close())}>
           Done
         </button>
       </Sheet>
@@ -301,7 +333,24 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
   }
 
   if (step === "sign" && paused) {
-    return <SignStep paused={paused} fee={fee} onDone={() => setStep("done")} />;
+    return <SignStep paused={paused} fee={fee} onDone={() => void noteBill(null).then(() => setStep("done"))} />;
+  }
+
+  if (bill && step === "input") {
+    return (
+      <Sheet
+        title={`Pay ${bill.name}`}
+        left={
+          <button className="text-button" onClick={backToBill}>
+            Back
+          </button>
+        }
+      >
+        <p className="empty" role={parseError ? "alert" : undefined}>
+          {parseError ?? "One moment…"}
+        </p>
+      </Sheet>
+    );
   }
 
   if (step === "amount") {
@@ -358,7 +407,7 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
       <Sheet
         title="Review"
         left={
-          <button className="text-button" onClick={() => setStep(fixedAmount ? "input" : "amount")}>
+          <button className="text-button" onClick={() => (bill ? backToBill() : setStep(fixedAmount ? "input" : "amount"))}>
             Back
           </button>
         }
@@ -372,7 +421,7 @@ export function PaySheet({ prefill, from: initialFrom }: { prefill?: string; fro
           <div className="big-stat num" style={{ fontSize: 44 }}>
             {formatSats(amount ?? 0)} <span className="balance-unit">sats</span>
           </div>
-          <div className="balance-sub">to {to(request)}</div>
+          <div className="balance-sub">{bill ? `to ${bill.name}, a Bitcoin Well bill` : `to ${to(request)}`}</div>
           {request.type === "silentPayment" && (
             <p className="group-note" style={{ margin: "10px auto 0", maxWidth: 320, textAlign: "center" }}>
               {(() => {

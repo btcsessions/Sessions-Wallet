@@ -7,6 +7,7 @@ import type { AlertsStatus, Arrival, BiometricStatus, KeySource, NwcConnection, 
 import type { GiftCard, GiftDetails, GiftProduct, SpendOrder } from "./types";
 import type { NodeList, PosSettings } from "./types";
 import type { HodlOffer, HodlTrade, HodlTrader, HodlView } from "./types";
+import type { WellBillPayment, WellSaved } from "./types";
 import type { RoboBrief, RoboChatMessage, RoboOffer, RoboOfferForm, RoboOrder, RoboTrade } from "./types";
 import type { BitcoinWellView, BtcKind, BtcMapStatus, BtcPlace, BtcPlaceDetails, FreedomiaView } from "./types";
 import type { AccountInfo, BackupStatus, BackupTest, BitboxEvent, ClaimResult, Deposit, JadeEvent, RecoveryQuote, SpendingHealth, Layout, Leg, LightningAddress, Method, Payment, PaymentRequest, Plan, Prefs, RestoreResult, Settings } from "./types";
@@ -795,7 +796,31 @@ let spendSignedIn = false;
 let freedomia: FreedomiaView = { signedIn: false, cards: [], total: null, updatedAt: 0 };
 const freedomiaListeners = new Set<(r: { reached: boolean }) => void>();
 // Bitcoin Well, pretend: whatever the form saved, checked roughly the way the app checks it.
-const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, buysTo: null, bankApp: null };
+const NO_WELL: BitcoinWellView = { setUp: false, welltag: "", sellAddress: null, buysTo: null, bankApp: null, buysAddress: null, sell: null, payees: [] };
+// Bill payees in the preview. `?bills=1`: three payees and some history. `?bills=changed`: the first one's
+// address is not the one confirmed here. `?bills=new`: the first one arrived from a linked device.
+const billsFlag = typeof location !== "undefined" ? new URLSearchParams(location.search).get("bills") : null;
+const WELL_DAY = 86_400;
+const wellNow = () => Math.floor(Date.now() / 1000);
+const wellSaved = (id: string, name: string, biller: string, address: string, lastPaid: number | null, payments: number): WellSaved => ({
+  id, name, biller, address, standing: "confirmed", confirmed: { address, at: wellNow() - 24 * WELL_DAY }, changedAt: wellNow() - 24 * WELL_DAY, lastPaid, payments,
+});
+const MOCK_PAYEES: WellSaved[] = [
+  wellSaved("p1", "Power", "Prairie Power", "3Fq9LmR2vXc8dW5hGs1pN4kTz81Wd", wellNow() - 14 * WELL_DAY, 3),
+  wellSaved("p2", "Credit card", "Maple Rewards card", "3LkP7xQ2mNc5bT8vR1wZ4hY9aVd2Q", wellNow() - 23 * WELL_DAY, 1),
+  wellSaved("p3", "Phone", "Northline Mobile", "bc1q9h7c4m2xk8w5t3r6n0p1s4d7f2g5j8l3z6v9bq", null, 0),
+];
+const wellHistory: WellBillPayment[] = [
+  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 14 * WELL_DAY, sats: 173_180, fiatCents: 12_000, currency: "CAD", account: "spending", accountName: "Spending", payment: "9f2c41d7a8e05b63c1f4072d9ab35e88416c0d2fb7a913e5c6048d17f2ab9e34" },
+  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 42 * WELL_DAY, sats: 168_400, fiatCents: 11_850, currency: "CAD", account: "spending", accountName: "Spending", payment: "4b1e0c97d2a3f5e86170b9c4d3e2f1a05968c7b4a3d2e1f0c9b8a7d6e5f4c3b2" },
+  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 72 * WELL_DAY, sats: 181_950, fiatCents: 12_410, currency: "CAD", account: "spending", accountName: "Spending", payment: null },
+  { payee: "p2", address: MOCK_PAYEES[1].address, at: wellNow() - 23 * WELL_DAY, sats: 412_000, fiatCents: 28_900, currency: "CAD", account: "spending", accountName: "Spending", payment: null },
+];
+const mockAddress = (typed: string): string => {
+  const a = typed.trim().replace(/^bitcoin:/i, "").split("?")[0];
+  if (!/^(bc1[a-z0-9]{20,70}|[13][a-zA-Z0-9]{24,34})$/.test(a)) throw new Error("That isn't a bitcoin address. Copy it again from Bitcoin Well");
+  return a;
+};
 /** Pretend apps on a pretend phone (a computer has none; the preview shows them on a phone-sized screen). */
 const MOCK_APPS = [
   { package: "ca.example.alpinecu", label: "Alpine Credit Union" },
@@ -807,7 +832,15 @@ const MOCK_APPS = [
   { package: "ca.example.prairiebank", label: "Prairie Bank" },
   { package: "org.example.signal", label: "Signal" },
 ];
-let bitcoinwell: BitcoinWellView = NO_WELL;
+let bitcoinwell: BitcoinWellView = billsFlag ? { ...NO_WELL, payees: structuredClone(MOCK_PAYEES), sell: wellSaved("sell", "", "", "3Jw7HcP5nYt2aL8mVx0bK9sQe46Ra", null, 0) } : NO_WELL;
+if (billsFlag === "changed") bitcoinwell.payees[0] = { ...bitcoinwell.payees[0], address: "3Jw7HcP5nYt2aL8mVx0bK9sQe46Ra", standing: "changed", changedAt: wellNow() - 3600 };
+if (billsFlag === "new") bitcoinwell.payees[0] = { ...bitcoinwell.payees[0], standing: "new", confirmed: null };
+/** Change one saved address (a payee's or the sell address) in the pretend state. */
+function wellPatch(id: string, f: (s: WellSaved) => WellSaved): BitcoinWellView {
+  if (id === "sell") bitcoinwell = { ...bitcoinwell, sell: bitcoinwell.sell ? f(bitcoinwell.sell) : null };
+  else bitcoinwell = { ...bitcoinwell, payees: bitcoinwell.payees.map((p) => (p.id === id ? f(p) : p)) };
+  return bitcoinwell;
+}
 
 // Hodl Hodl in the preview: a few sellers and a trade that moves along by itself.
 const HODL_SITE = { keysPage: "https://accounts.hodlhodl.com/accounts/edit", site: "https://hodlhodl.com" };
@@ -3042,7 +3075,67 @@ export const mockApi: WalletApi = {
     return bitcoinwell;
   },
   async bitcoinwellOpenSite(page) {
-    window.open(page === "wallets" ? "https://app.bitcoinwell.com/account-settings/wallet-management" : "https://app.bitcoinwell.com/v2/buy", "_blank", "noopener");
+    const pages = { wallets: "https://app.bitcoinwell.com/account-settings/wallet-management", buy: "https://app.bitcoinwell.com/v2/buy", home: "https://app.bitcoinwell.com/", rates: "https://bitcoinwell.com/rates" };
+    window.open(pages[page], "_blank", "noopener");
+  },
+  async bitcoinwellBuysAddress(address, account) {
+    await sleep(150);
+    bitcoinwell = { ...bitcoinwell, buysAddress: address && account ? { address: mockAddress(address), account } : null };
+    return bitcoinwell;
+  },
+  async bitcoinwellPayeeAdd(name, biller, typed) {
+    await sleep(200);
+    const address = mockAddress(typed);
+    if (!name.trim()) throw new Error("Give it a name");
+    const twin = bitcoinwell.payees.find((p) => p.address === address);
+    if (twin) throw new Error(`That address is already saved for ${twin.name}`);
+    bitcoinwell = { ...bitcoinwell, payees: [...bitcoinwell.payees, { ...wellSaved(`p${Date.now()}`, name.trim(), biller.trim(), address, null, 0), confirmed: { address, at: wellNow() }, changedAt: wellNow() }] };
+    return bitcoinwell;
+  },
+  async bitcoinwellPayeeEdit(id, name, biller) {
+    if (!name.trim()) throw new Error("Give it a name");
+    return wellPatch(id, (p) => ({ ...p, name: name.trim(), biller: biller.trim() }));
+  },
+  async bitcoinwellPayeeRemove(id) {
+    bitcoinwell = { ...bitcoinwell, payees: bitcoinwell.payees.filter((p) => p.id !== id) };
+    return bitcoinwell;
+  },
+  async bitcoinwellAddressReplace(id, typed) {
+    await sleep(200);
+    const address = mockAddress(typed);
+    if (id === "sell" && !bitcoinwell.sell) {
+      bitcoinwell = { ...bitcoinwell, sell: { ...wellSaved("sell", "", "", address, null, 0), confirmed: { address, at: wellNow() }, changedAt: wellNow() } };
+      return bitcoinwell;
+    }
+    return wellPatch(id, (p) => ({ ...p, address, standing: "confirmed", confirmed: { address, at: wellNow() }, changedAt: wellNow() }));
+  },
+  async bitcoinwellAddressAccept(id, expected) {
+    return wellPatch(id, (p) => {
+      if (p.address !== expected) throw new Error("The address changed again while you were looking. Check it once more.");
+      return { ...p, standing: "confirmed", confirmed: { address: p.address, at: wellNow() } };
+    });
+  },
+  async bitcoinwellAddressKeep(id) {
+    return wellPatch(id, (p) => (p.confirmed ? { ...p, address: p.confirmed.address, standing: "confirmed" } : p));
+  },
+  async bitcoinwellSellForget() {
+    bitcoinwell = { ...bitcoinwell, sell: null };
+    return bitcoinwell;
+  },
+  async bitcoinwellPayTarget(id) {
+    const p = id === "sell" ? bitcoinwell.sell : bitcoinwell.payees.find((x) => x.id === id);
+    if (!p) throw new Error("That isn't saved any more");
+    if (p.standing !== "confirmed") throw new Error("This address has changed. It isn't the one you last confirmed on this phone. Nothing has been sent.");
+    return p.address;
+  },
+  async bitcoinwellPaid(payment) {
+    const p = bitcoinwell.payees.find((x) => x.id === payment.payee);
+    if (!p) throw new Error("That payee isn't saved any more");
+    wellHistory.unshift({ ...payment, address: p.address, at: wellNow() });
+    return wellPatch(p.id, (x) => ({ ...x, lastPaid: wellNow(), payments: x.payments + 1 }));
+  },
+  async bitcoinwellHistory(id) {
+    return wellHistory.filter((h) => h.payee === id);
   },
   async bitcoinwellOpenBank() {
     if (!bitcoinwell.bankApp) throw new Error("Pick your banking app first");

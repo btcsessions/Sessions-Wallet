@@ -1303,6 +1303,45 @@ export interface BitcoinWellView {
   buysTo: string | null;
   /** The name of the banking app picked on this phone. */
   bankApp: string | null;
+  /** The bitcoin address the user said Bitcoin Well sends buys to, and the account it belongs to. */
+  buysAddress: { address: string; account: string } | null;
+  /** The on-chain sell address. */
+  sell: WellSaved | null;
+  /** Bill payees, in the order they were added. */
+  payees: WellSaved[];
+}
+
+/**
+ * A saved Bitcoin Well address: a bill payee's, or the sell address (id `sell`).
+ * `standing`: "confirmed" is the address this device last confirmed and can be
+ * paid; "new" arrived from a linked device and must be confirmed here first;
+ * "changed" is not the one confirmed here, and paying stops.
+ */
+export interface WellSaved {
+  id: string;
+  name: string;
+  biller: string;
+  address: string;
+  standing: "confirmed" | "new" | "changed";
+  confirmed: { address: string; at: number } | null;
+  changedAt: number;
+  lastPaid: number | null;
+  payments: number;
+}
+
+/** A payment this device sent to a payee. */
+export interface WellBillPayment {
+  payee: string;
+  address: string;
+  at: number;
+  sats: number;
+  /** In hundredths, at the wallet's own price when sent. */
+  fiatCents: number | null;
+  currency: string;
+  account: string;
+  accountName: string;
+  /** The wallet's id for the payment, when known. */
+  payment: string | null;
 }
 
 /** An app on the phone that can be opened (for picking the banking app). */

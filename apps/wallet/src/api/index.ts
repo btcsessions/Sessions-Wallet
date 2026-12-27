@@ -75,6 +75,7 @@ import type {
   BtcMapStatus,
   FreedomiaView,
   BitcoinWellView,
+  WellBillPayment,
   HodlMessage,
   HodlOffer,
   HodlMyInstruction,
@@ -622,7 +623,23 @@ export interface WalletApi {
   /** Open the banking app picked. If it's gone from the phone, it's forgotten and this fails saying so. */
   bitcoinwellOpenBank(): Promise<BitcoinWellView>;
   /** Open Bitcoin Well's buy page, or its Wallets page, in the browser. */
-  bitcoinwellOpenSite(page: "buy" | "wallets"): Promise<void>;
+  bitcoinwellOpenSite(page: "buy" | "wallets" | "home" | "rates"): Promise<void>;
+  /** The user says Bitcoin Well now sends buys to this bitcoin address of `account` (`null`: do that step again). */
+  bitcoinwellBuysAddress(address: string | null, account: string | null): Promise<BitcoinWellView>;
+  bitcoinwellPayeeAdd(name: string, biller: string, address: string): Promise<BitcoinWellView>;
+  bitcoinwellPayeeEdit(id: string, name: string, biller: string): Promise<BitcoinWellView>;
+  bitcoinwellPayeeRemove(id: string): Promise<BitcoinWellView>;
+  /** A new address for a payee, or (id `sell`) saving or replacing the sell address. Confirms it on this device. */
+  bitcoinwellAddressReplace(id: string, address: string): Promise<BitcoinWellView>;
+  /** Confirm, on this device, the address now saved (it must still be `expected`). */
+  bitcoinwellAddressAccept(id: string, expected: string): Promise<BitcoinWellView>;
+  /** Put back the address this device confirmed. */
+  bitcoinwellAddressKeep(id: string): Promise<BitcoinWellView>;
+  bitcoinwellSellForget(): Promise<BitcoinWellView>;
+  /** The address to pay: only ever the one this device confirmed. Fails otherwise. */
+  bitcoinwellPayTarget(id: string): Promise<string>;
+  bitcoinwellPaid(payment: Omit<WellBillPayment, "address" | "at">): Promise<BitcoinWellView>;
+  bitcoinwellHistory(id: string): Promise<WellBillPayment[]>;
 
   // Hodl Hodl (Buy/Sell screen): buying from another person through its API.
   hodlState(): Promise<HodlView>;

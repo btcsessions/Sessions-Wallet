@@ -70,7 +70,7 @@ function ActiveSheet() {
   // Keyed so each opening starts fresh.
   switch (sheet.name) {
     case "pay":
-      return <PaySheet key={`pay-${sheet.from}`} prefill={sheet.prefill} from={sheet.from} />;
+      return <PaySheet key={`pay-${sheet.from}-${sheet.bill?.payee ?? ""}`} prefill={sheet.prefill} from={sheet.from} bill={sheet.bill} />;
     case "receive":
       return <ReceiveSheet key={`r-${sheet.account}`} account={sheet.account} />;
     case "move":
@@ -158,7 +158,7 @@ function ActiveSheet() {
     case "btcmap-place":
       return <BtcPlaceSheet key={sheet.id} id={sheet.id} />;
     case "bitcoinwell":
-      return <BitcoinWellSheet key={sheet.page ?? "buy"} page={sheet.page} then={sheet.then} />;
+      return <BitcoinWellSheet key={`${sheet.page ?? "buy"}:${sheet.payee ?? ""}`} page={sheet.page} then={sheet.then} payee={sheet.payee} />;
     case "hodlhodl":
       return <HodlHodlSheet key={`${sheet.page ?? ""}:${sheet.offer ?? ""}:${sheet.trade ?? ""}`} page={sheet.page} offer={sheet.offer} trade={sheet.trade} />;
     case "robosats":

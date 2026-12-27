@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { api } from "../api";
-import type { BitcoinWellView, HodlView, InstalledModule, PhoneApp, RoboView } from "../api/types";
+import type { BitcoinWellView, HodlView, InstalledModule, PhoneApp, RoboView, WellBillPayment } from "../api/types";
 import { useSpend, type ScreenModule } from "./spend";
 import { useWallet } from "./store";
 import { useRoboHolds } from "./roboHolds";
@@ -89,6 +89,9 @@ interface TradeState {
   openBank(): Promise<void>;
   /** Sell: the normal pay sheet on the sell address, from Spending; the welltag form when there's none yet. */
   sell(): void;
+  setWell(v: BitcoinWellView): void;
+  /** Note a bill payment the pay sheet has just sent. */
+  billPaid(payment: Omit<WellBillPayment, "address" | "at">): Promise<void>;
   /** Buy: the three steps. Needs no set-up. */
   buy(): void;
 
@@ -181,14 +184,26 @@ export const useTrade = create<TradeState>((set, get) => ({
       throw e;
     }
   },
+  setWell(well) {
+    set({ well });
+  },
+  async billPaid(payment) {
+    set({ well: await (await api()).bitcoinwellPaid(payment) });
+  },
   sell() {
     const wallet = useWallet.getState();
-    const address = get().well?.sellAddress;
-    if (!address) {
+    const sell = get().well?.sell;
+    // No address yet, or one this device hasn't confirmed (or that has
+    // changed): the sell screen deals with it before anything can be paid.
+    if (!sell || sell.standing !== "confirmed") {
       wallet.open({ name: "bitcoinwell", page: "setup", then: "sell" });
       return;
     }
-    wallet.open({ name: "pay", prefill: address, from: wallet.accounts.find((a) => a.rail === "spark")?.id });
+    // The address comes from the wallet's own check, never from the screen's copy.
+    void api()
+      .then((a) => a.bitcoinwellPayTarget("sell"))
+      .then((address) => wallet.open({ name: "pay", prefill: address, from: wallet.accounts.find((a) => a.rail === "spark")?.id }))
+      .catch(() => wallet.open({ name: "bitcoinwell", page: "setup", then: "sell" }));
   },
   buy() {
     useWallet.getState().open({ name: "bitcoinwell", page: "buy" });

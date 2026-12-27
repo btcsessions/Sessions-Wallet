@@ -616,6 +616,7 @@ pub struct Parsed {
 
 #[tauri::command]
 pub async fn parse(input: String) -> Result<Parsed> {
+    refuse_lightning_sell(&input)?;
     let request = parse::parse(&input)?;
     Ok(Parsed {
         amount_sat: request.amount_sat(),
@@ -630,10 +631,20 @@ pub async fn plan_payment(
     amount_sat: Option<Sats>,
     from: Option<AccountId>,
 ) -> Result<Plan> {
+    refuse_lightning_sell(&input)?;
     wallet(&state)
         .await?
         .plan_payment(&input, amount_sat, from)
         .await
+}
+
+/// Bitcoin Well's Lightning sell addresses are not paid, from any screen:
+/// Lightning is switched off there, and what is sent may not come back.
+fn refuse_lightning_sell(input: &str) -> Result<()> {
+    if sessions_spend::bitcoinwell::is_lightning_sell(input) {
+        return Err(Error::Invalid(sessions_spend::bitcoinwell::LIGHTNING_SELL_OFF.into()));
+    }
+    Ok(())
 }
 
 #[tauri::command]

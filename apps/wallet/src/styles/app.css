@@ -10757,7 +10757,7 @@ input.pos-field {
   stroke: color-mix(in srgb, var(--purple, #8b5cf6) 40%, #14101f);
 }
 .rs-robot.asleep .rs-eye {
-  fill: color-mix(in srgb, var(--text) 38%, transparent);
+  fill: color-mix(in srgb, var(--label) 38%, transparent);
 }
 .art-glyph.rs-glyph {
   right: -26px;
@@ -10800,7 +10800,7 @@ input.pos-field {
 .rs-hero p {
   margin: 0;
   max-width: 34ch;
-  color: var(--text-2);
+  color: var(--label-2);
   font-size: 14px;
   line-height: 1.45;
 }
@@ -10826,13 +10826,13 @@ input.pos-field {
   gap: 12px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--label-2);
   margin-bottom: 8px;
 }
 .rs-bar {
   height: 6px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background: color-mix(in srgb, var(--label) 10%, transparent);
   overflow: hidden;
 }
 .rs-bar i {
@@ -10854,7 +10854,7 @@ input.pos-field {
   min-width: 46px;
   padding: 4px 8px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+  background: color-mix(in srgb, var(--label) 8%, transparent);
   font-size: 13px;
   font-weight: 700;
   text-align: center;
@@ -10875,7 +10875,7 @@ input.pos-field {
   justify-content: space-between;
   gap: 12px;
   font-size: 12px;
-  color: var(--text-2);
+  color: var(--label-2);
   margin-bottom: 10px;
 }
 .rs-kind {
@@ -10918,8 +10918,8 @@ input.pos-field {
   flex: none;
   padding: 3px 9px;
   border-radius: var(--r-pill);
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-  color: var(--text-2);
+  background: color-mix(in srgb, var(--label) 9%, transparent);
+  color: var(--label-2);
   font-size: 12px;
   font-weight: 700;
 }
@@ -10971,7 +10971,7 @@ input.pos-field {
   flex: none;
 }
 .pending-chip.rs-held {
-  color: var(--text-2);
+  color: var(--label-2);
 }
 .pending-chip.rs-returned {
   color: var(--green);
@@ -11010,4 +11010,320 @@ textarea.pos-field.rs-text {
 }
 .pos-field.rs-plain + .group-label {
   margin-top: 20px;
+}
+
+/* ── Bitcoin Well: on-chain sell address, bills, guarded addresses (0.1.114) ── */
+.bw-coin-b {
+  font-family: var(--font-number);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+}
+.bw-manage {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin: -6px -6px -6px 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--label-2);
+}
+.bw-bills {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #1a2130;
+  box-shadow: inset 0 0 0 1px #2e3850;
+  color: #fff;
+  text-align: left;
+}
+.bw-bills.alert {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 70%, transparent);
+}
+.bw-bills.alert .bw-bills-sub {
+  color: var(--red);
+}
+.app:not(.editing) .bw-bills:active {
+  transform: scale(0.985);
+}
+.bw-bills-mark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.09);
+}
+.bw-bills-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bw-bills-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+.bw-bills-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.66);
+}
+.bw-ends {
+  font-size: 14px;
+  line-height: 1.5;
+  word-break: break-all;
+  color: var(--label-2);
+}
+.bw-ends b {
+  color: var(--label);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 4px;
+  padding: 1px 3px;
+}
+.bw-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+}
+.bw-select select {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-card, 12px);
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.bw-from {
+  margin: 4px 0 12px;
+}
+.bw-entry {
+  margin: 8px 0 4px;
+}
+.bw-entry .bw-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bw-entry-value {
+  display: block;
+}
+.bw-match {
+  margin: 10px 2px 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+.bw-match b {
+  color: var(--label);
+}
+.bw-tick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 2px;
+  font-weight: 600;
+}
+.bw-tick input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+.bw-box-warn {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 70%, transparent);
+}
+.bw-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.bw-locked-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+.bw-unlocked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 10px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--green) 16%, var(--card));
+  color: var(--green);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.btn .bw-btn-sub {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.66;
+}
+.btn:has(.bw-btn-sub) {
+  flex-direction: column;
+  gap: 1px;
+  height: auto;
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+.bw-quiet {
+  display: block;
+  margin: 12px auto 0;
+}
+.bw-payees .bw-payee {
+  gap: 10px;
+  padding-right: 12px;
+}
+.bw-payee-open {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+  color: inherit;
+}
+.bw-payee-name {
+  font-weight: 700;
+}
+.bw-pay {
+  flex: none;
+  min-width: 60px;
+}
+.bw-flag {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 12px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent) 18%, var(--card));
+  color: var(--accent);
+}
+.bw-flag.changed {
+  background: color-mix(in srgb, var(--red) 16%, var(--card));
+  color: var(--red);
+}
+.text-button.bw-inline {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.bw-paying {
+  margin: 0 0 6px;
+  text-align: center;
+  color: var(--label-2);
+  font-size: 14px;
+}
+.bw-less {
+  margin: 0 2px 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+.bw-why {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.bw-history .bw-sent + .bw-sent {
+  border-top: 1px solid var(--separator, rgba(128, 128, 128, 0.2));
+}
+.bw-sent-head {
+  width: 100%;
+  text-align: left;
+}
+.bw-sent-more {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bw-sent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+.bw-sent-row > span:first-child {
+  color: var(--label-2);
+}
+.bw-txid {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+.auth-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 8px;
+  text-align: center;
+}
+.auth-gate h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+}
+.auth-gate p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--label-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.auth-gate .auth-gate-error {
+  min-height: 20px;
+}
+.auth-gate-mark {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 16%, var(--card));
+  color: var(--accent);
+}
+.bw-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+.bw-actions .bw-tick {
+  margin: 0 2px 4px;
+}
+.bw-actions .bw-quiet,
+.bw-actions .bw-remove {
+  margin-top: 0;
+}
+.bw-locked + .btn.block,
+.bw-entry + .bw-tick + .btn.block {
+  margin-top: 0;
+}
+/* Using a changed address is possible, but never the easy button. */
+.bw-hold-quiet .btn.hold {
+  background: transparent;
+  color: var(--label);
+  box-shadow: inset 0 0 0 1.5px var(--separator);
+}
+.btn.block + .hh-list-head {
+  margin-top: 18px;
 }

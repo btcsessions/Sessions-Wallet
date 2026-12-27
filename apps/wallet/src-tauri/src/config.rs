@@ -359,6 +359,11 @@ pub struct Config {
     /// backup's `layouts`, not its `config` (see `backup::POS`).
     #[serde(default)]
     pub pos: crate::pos::PosSettings,
+    /// Bitcoin Well's bill payees and sell address (see `bitcoinwell`).
+    /// Shared by linked devices through the backup's `layouts`, not its
+    /// `config` (see `backup::WELL`).
+    #[serde(default)]
+    pub well: sessions_spend::bitcoinwell::Shared,
     /// Silent payments receiving (see `silent`). Off unless switched on.
     /// Shared by linked devices through the backup's `layouts`, not its
     /// `config` (see `backup::SILENT`).
@@ -495,6 +500,7 @@ impl Config {
             nodes: Vec::new(),
             shared_node: None,
             pos: Default::default(),
+            well: Default::default(),
             silent: Default::default(),
             liquid: Default::default(),
         }

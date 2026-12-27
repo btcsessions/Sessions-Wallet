@@ -10,7 +10,7 @@ import { buzz } from "../components/SuccessCheck";
 import { normalize, SYNCED_KEYS, type Synced, type SyncedKey } from "./synced";
 
 export type SheetName =
-  | { name: "pay"; prefill?: string; from?: string }
+  | { name: "pay"; prefill?: string; from?: string; bill?: { payee: string; name: string; sats: number; fiatCents: number | null; currency: string } }
   | { name: "receive"; account?: string }
   | { name: "move"; from?: string; to?: string; amount?: number }
   | { name: "gallery"; screen?: "spend" | "trade" }
@@ -62,7 +62,7 @@ export type SheetName =
   | { name: "btcmap" }
   | { name: "freedomia" }
   /** Bitcoin Well: the e-Transfer details for buying, or the set-up form. */
-  | { name: "bitcoinwell"; page?: "buy" | "setup"; then?: "sell" }
+  | { name: "bitcoinwell"; page?: "buy" | "setup" | "bills" | "pay" | "payee"; then?: "sell"; payee?: string }
   /** Hodl Hodl: offers (the default), connecting, the list of trades, one offer or one trade. */
   | { name: "hodlhodl"; page?: "offers" | "connect" | "trades"; offer?: string; trade?: string }
   | { name: "robosats"; side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string }

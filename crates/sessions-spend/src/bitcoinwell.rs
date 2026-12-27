@@ -21,6 +21,8 @@
 //! Every field is checked for shape only. Whether a welltag exists is found
 //! out by paying it: the pay sheet asks the address itself.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Bitcoin Well's buy page: the e-Transfer instructions are shown there.
@@ -28,6 +30,11 @@ pub const BUY_PAGE: &str = "https://app.bitcoinwell.com/v2/buy";
 /// Bitcoin Well's "Wallets" page: where the address buys are sent to is set.
 pub const WALLETS_PAGE: &str = "https://app.bitcoinwell.com/account-settings/wallet-management";
 /// The host of every sell address.
+/// The signed-in app's front page: the sell and bill pages are reached from
+/// it (their own addresses haven't been seen, so none is guessed).
+pub const HOME_PAGE: &str = "https://app.bitcoinwell.com/";
+/// What Bitcoin Well charges.
+pub const RATES_PAGE: &str = "https://bitcoinwell.com/rates";
 pub const SELL_HOST: &str = "sell.btcw.app";
 
 /// What can be wrong with what was typed.
@@ -43,6 +50,12 @@ pub enum BitcoinWellError {
     BadAddress,
     #[error("That app can't be used")]
     BadApp,
+    #[error("That isn't a bitcoin address. Copy it again from Bitcoin Well")]
+    NoBitcoinAddress,
+    #[error("Give it a name")]
+    NoName,
+    #[error("Keep names to 40 letters")]
+    LongName,
 }
 
 pub type Result<T, E = BitcoinWellError> = std::result::Result<T, E>;
@@ -76,7 +89,171 @@ pub struct Details {
     pub buys_to: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bank_app: Option<BankApp>,
+    /// The bitcoin address the user said Bitcoin Well sends buys to, and the
+    /// account it belongs to (0.1.114: buying is on-chain).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buys_address: Option<BuysAddress>,
+    /// The address this device last confirmed for each payee (by its id) and
+    /// for selling (under [`SELL`]). Never synced: every device confirms an
+    /// address for itself before paying it.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed: BTreeMap<String, Confirmed>,
+    /// What this device has sent to payees, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<BillPayment>,
 }
+
+/// The key the sell address is confirmed under in [`Details::confirmed`].
+pub const SELL: &str = "sell";
+/// Payments kept per device.
+pub const MAX_HISTORY: usize = 400;
+pub const MAX_PAYEES: usize = 40;
+pub const MAX_NAME: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuysAddress {
+    pub address: String,
+    pub account: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Confirmed {
+    pub address: String,
+    /// Unix seconds.
+    pub at: u64,
+}
+
+/// One payment this device sent to a payee.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BillPayment {
+    pub payee: String,
+    /// The address it went to (a payee's address can be replaced later).
+    pub address: String,
+    pub at: u64,
+    pub sats: u64,
+    /// What that was in money at the wallet's own price when sent, in
+    /// hundredths (cents).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fiat_cents: Option<u64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub currency: String,
+    /// The account it was paid from, and its name then.
+    pub account: String,
+    pub account_name: String,
+    /// The wallet's own id for the payment, when it was known at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment: Option<String>,
+}
+
+/// A bill payee: Bitcoin Well gives each one its own bitcoin address, and
+/// whatever is sent to it pays that bill.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Payee {
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub biller: String,
+    pub address: String,
+    /// When it was added (unix seconds): the list is in this order.
+    pub added_at: u64,
+    /// When the address was last set, on whichever device.
+    pub changed_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SellAddress {
+    pub address: String,
+    pub changed_at: u64,
+}
+
+/// What linked devices share: the payees and the sell address. It rides in
+/// the backup's `layouts` map (see `backup::WELL`). The addresses in it are
+/// only ever *proposals* to a device: each one pays an address only after
+/// confirming it for itself (see [`standing`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shared {
+    /// By id. A map, not a list, so two devices that each add a payee
+    /// while apart both keep theirs when their backups merge.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub payees: BTreeMap<String, Payee>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sell: Option<SellAddress>,
+}
+
+/// Where a saved address stands on this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Standing {
+    /// The one this device confirmed: it can be paid.
+    Confirmed,
+    /// It arrived from a linked device and hasn't been confirmed here yet.
+    New,
+    /// It is not the one this device confirmed. Paying stops.
+    Changed,
+}
+
+/// The tripwire: an address is paid only if it is exactly the one this
+/// device last confirmed.
+pub fn standing(address: &str, confirmed: Option<&Confirmed>) -> Standing {
+    match confirmed {
+        None => Standing::New,
+        Some(c) if c.address == address => Standing::Confirmed,
+        Some(_) => Standing::Changed,
+    }
+}
+
+/// A bitcoin address as typed, pasted or scanned (a `bitcoin:` link is
+/// fine), checked for `network` and written the one standard way.
+pub fn bitcoin_address(typed: &str, network: bitcoin::Network) -> Result<String> {
+    let t = typed.trim();
+    let t = match t.get(..8) {
+        Some(head) if head.eq_ignore_ascii_case("bitcoin:") => &t[8..],
+        _ => t,
+    };
+    let t = t.split('?').next().unwrap_or("").trim();
+    if t.is_empty() {
+        return Err(BitcoinWellError::NoBitcoinAddress);
+    }
+    // bech32 addresses may be written in capitals (QR codes do).
+    let lower = t.to_ascii_lowercase();
+    let t = if lower.starts_with("bc1") || lower.starts_with("tb1") || lower.starts_with("bcrt1") { lower.as_str() } else { t };
+    t.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+        .ok()
+        .and_then(|a| a.require_network(network).ok())
+        .map(|a| a.to_string())
+        .ok_or(BitcoinWellError::NoBitcoinAddress)
+}
+
+/// A payee's name or biller: tidy, and not too long.
+pub fn name(typed: &str, required: bool) -> Result<String> {
+    let n: String = typed.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).collect();
+    if n.chars().count() > MAX_NAME {
+        return Err(BitcoinWellError::LongName);
+    }
+    if required && n.is_empty() {
+        return Err(BitcoinWellError::NoName);
+    }
+    Ok(n)
+}
+
+/// Is this Bitcoin Well's Lightning sell address (`…@sell.btcw.app`)?
+/// Lightning is switched off there (December 2026): what is sent to one may
+/// not be retrievable, so the wallet refuses to pay it.
+pub fn is_lightning_sell(typed: &str) -> bool {
+    let t = typed.trim();
+    let t = match t.get(..10) {
+        Some(head) if head.eq_ignore_ascii_case("lightning:") => &t[10..],
+        _ => t,
+    };
+    t.rsplit_once('@').is_some_and(|(_, host)| host.trim().eq_ignore_ascii_case(SELL_HOST))
+}
+
+pub const LIGHTNING_SELL_OFF: &str = "Bitcoin Well has Lightning selling switched off for now, and sats sent to this address may not come back. Sell from the Bitcoin Well tile instead: it uses your on-chain sell address.";
 
 impl Details {
     /// Selling is set up.
@@ -246,6 +423,7 @@ mod tests {
             welltag: "satoshi123".into(),
             buys_to: Some("sessions@breez.tips".into()),
             bank_app: Some(bank_app("ca.example.bank", "Prairie Bank").unwrap()),
+            ..Details::default()
         };
         let json = serde_json::to_string(&d).unwrap();
         assert_eq!(json, r#"{"welltag":"satoshi123","buysTo":"sessions@breez.tips","bankApp":{"package":"ca.example.bank","label":"Prairie Bank"}}"#);
@@ -279,5 +457,57 @@ mod tests {
         assert!(had_pasted_details(&serde_json::json!({ "welltag": "a", "answer": "x" })));
         assert!(!had_pasted_details(&serde_json::from_str(&again).unwrap()));
         assert!(!had_pasted_details(&serde_json::json!({ "buysTo": "a@b.c", "bankApp": { "package": "a.b", "label": "B" } })));
+    }
+
+    #[test]
+    fn an_address_is_paid_only_if_it_is_the_one_this_device_confirmed() {
+        let a = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+        let b = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+        assert_eq!(standing(a, None), Standing::New);
+        assert_eq!(standing(a, Some(&Confirmed { address: a.into(), at: 1 })), Standing::Confirmed);
+        assert_eq!(standing(b, Some(&Confirmed { address: a.into(), at: 1 })), Standing::Changed);
+        // Not even a different spelling of the same address passes: it must be exact.
+        assert_eq!(standing(&b.to_uppercase(), Some(&Confirmed { address: b.into(), at: 1 })), Standing::Changed);
+    }
+
+    #[test]
+    fn a_bitcoin_address_is_checked_and_written_one_way() {
+        use bitcoin::Network::Bitcoin;
+        let a = "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy";
+        assert_eq!(bitcoin_address(&format!("  {a}\n"), Bitcoin).unwrap(), a);
+        assert_eq!(bitcoin_address(&format!("bitcoin:{a}?amount=0.01"), Bitcoin).unwrap(), a);
+        assert_eq!(bitcoin_address("BC1QAR0SRRR7XFKVY5L643LYDNW9RE59GTZZWF5MDQ", Bitcoin).unwrap(), "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq");
+        for bad in ["", "hello", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLz", "satoshi@sell.btcw.app", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "lnbc1u1pexample"] {
+            assert_eq!(bitcoin_address(bad, Bitcoin), Err(BitcoinWellError::NoBitcoinAddress), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_lightning_sell_address_is_recognised_however_it_is_written() {
+        for yes in ["satoshi@sell.btcw.app", " Satoshi@SELL.btcw.app ", "lightning:satoshi@sell.btcw.app"] {
+            assert!(is_lightning_sell(yes), "{yes}");
+        }
+        for no in ["satoshi@btcw.app", "satoshi@sell.btcw.app.evil.com", "sell.btcw.app", "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", "ben@breez.tips"] {
+            assert!(!is_lightning_sell(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn names_are_tidied_and_kept_short() {
+        assert_eq!(name("  Power \t bill ", true).unwrap(), "Power bill");
+        assert_eq!(name("", false).unwrap(), "");
+        assert_eq!(name(" ", true), Err(BitcoinWellError::NoName));
+        assert_eq!(name(&"x".repeat(41), true), Err(BitcoinWellError::LongName));
+    }
+
+    #[test]
+    fn a_file_from_before_bills_still_reads_and_an_older_app_reads_a_new_one() {
+        let old: Details = serde_json::from_str(r#"{"welltag":"satoshi","buysTo":"ben@breez.tips"}"#).unwrap();
+        assert_eq!((old.welltag.as_str(), old.buys_to.as_deref(), old.confirmed.len(), old.history.len()), ("satoshi", Some("ben@breez.tips"), 0, 0));
+        // What an old version writes back keeps its own fields and nothing else: the same text as before.
+        assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"welltag":"satoshi","buysTo":"ben@breez.tips"}"#);
+        // A shared list from a newer version with fields this one doesn't know still reads.
+        let s: Shared = serde_json::from_str(r#"{"payees":{"a1":{"name":"Power","address":"3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy","changedAt":5,"somethingNew":true}},"later":1}"#).unwrap();
+        assert_eq!((s.payees.len(), s.payees["a1"].name.as_str(), s.sell.is_none()), (1, "Power", true));
     }
 }
