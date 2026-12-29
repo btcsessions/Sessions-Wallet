@@ -400,6 +400,21 @@ export interface DescriptorPreview {
   fingerprint: string;
   scriptType: string;
   firstAddress: string;
+  /** This account is already in the wallet as watch-only: offer "Connect to spend". */
+  watched?: { id: string; name: string } | null;
+}
+
+/** What "Connect to spend" knows about a watch-only account before asking a device for it. */
+export interface ConnectInfo {
+  name: string;
+  /** "Native SegWit", "Taproot", "Nested SegWit", "Legacy". */
+  scriptType: string;
+  /** How a directly connected device is asked for it; null for the older address types. */
+  script: "wpkh" | "tr" | null;
+  /** Its account number on the device (0 = the first), when known. */
+  account: number | null;
+  /** Why it can't be connected at all (a watched vault). */
+  refused: string | null;
 }
 
 /** On-chain details for one transaction. */

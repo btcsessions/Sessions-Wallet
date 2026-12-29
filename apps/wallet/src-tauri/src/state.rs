@@ -811,6 +811,85 @@ impl AppState {
         Ok(id)
     }
 
+    /// "Connect to spend": turn a watch-only account into a hardware account
+    /// of the device that holds its key. The account keeps its id, so its
+    /// name, history, labels and place on every screen stay. `device_export`
+    /// is what the device just gave (a descriptor); nothing changes unless it
+    /// is this very account. Works on a private account too.
+    pub async fn connect_hardware(&self, id: &AccountId, device_export: &str, device: &str) -> Result<()> {
+        let mut guard = self.inner.lock().await;
+        let u = guard.as_mut().ok_or(Error::Locked)?;
+        let private = u.hidden.as_ref().is_some_and(|h| h.specs.iter().any(|s| s.id() == id));
+        let old = if private {
+            u.hidden.as_ref().and_then(|h| h.specs.iter().find(|s| s.id() == id)).cloned()
+        } else {
+            u.config.accounts.iter().find(|a| a.id() == id).cloned()
+        }
+        .ok_or_else(|| Error::AccountNotFound(id.0.clone()))?;
+        let new = hardware_from_watched(&old, device_export, device, u.config.network)?;
+
+        // Swap the running account: the same file, opened as the device's.
+        let master = u.seed.master_xpriv(u.config.network)?;
+        u.wallet.remove_account(id).await;
+        u.onchain.remove(id);
+        u.refresh_monitor();
+        let open = |spec: &AccountSpec| {
+            let spec = spec.clone();
+            let (seed, cfg) = (&u.seed, &u.config);
+            async move {
+                if private {
+                    self.open_private(&spec, seed, &master, cfg).await
+                } else {
+                    self.open_account(&spec, seed, &master, cfg).await
+                }
+            }
+        };
+        let opened = match open(&new).await {
+            Ok(Opened::Onchain(a)) => Ok(a),
+            Ok(_) => Err(Error::Invalid("Only an on-chain account can be connected".into())),
+            Err(e) => Err(e),
+        };
+        let (account, result) = match opened {
+            Ok(a) => (Some(a), Ok(())),
+            // Couldn't: put the watch-only account back as it was.
+            Err(e) => match open(&old).await {
+                Ok(Opened::Onchain(a)) => (Some(a), Err(e)),
+                _ => (None, Err(e)),
+            },
+        };
+        let mut result = result;
+        if result.is_ok() {
+            if private {
+                let session = u.hidden.as_mut().ok_or(Error::Locked)?;
+                if let Some(s) = session.specs.iter_mut().find(|s| s.id() == id) {
+                    *s = new.clone();
+                }
+                if let Err(e) = self.private_save(session) {
+                    if let Some(s) = session.specs.iter_mut().find(|s| s.id() == id) {
+                        *s = old.clone();
+                    }
+                    result = Err(e);
+                }
+            } else {
+                if let Some(s) = u.config.accounts.iter_mut().find(|a| a.id() == id) {
+                    *s = new.clone();
+                }
+                if let Err(e) = self.save_config(&u.config) {
+                    if let Some(s) = u.config.accounts.iter_mut().find(|a| a.id() == id) {
+                        *s = old.clone();
+                    }
+                    result = Err(e);
+                }
+            }
+        }
+        if let Some(a) = account {
+            u.onchain.insert(id.clone(), a.clone());
+            u.wallet.add_account(a).await;
+        }
+        u.refresh_monitor();
+        result
+    }
+
     /// Rename an account, in the config and in the running wallet.
     pub async fn rename_account(&self, id: &AccountId, name: &str) -> Result<()> {
         let name = check_name(name)?;
@@ -947,6 +1026,55 @@ pub(crate) fn build_ecash_wallets(
     }
     out
 }
+
+/// The hardware account a watch-only account becomes when `device_export`
+/// (what a device just gave) is that same account. An error, in words for
+/// the person, when it isn't, or when the account can't be connected.
+pub(crate) fn hardware_from_watched(
+    old: &AccountSpec,
+    device_export: &str,
+    device: &str,
+    network: sessions_core::Network,
+) -> Result<AccountSpec> {
+    use rail_onchain::descriptors;
+    let AccountSpec::WatchOnly { id, name, descriptors: watched } = old else {
+        return Err(Error::Invalid("Only a watch-only account can be connected to a device".into()));
+    };
+    if !descriptors::is_single_key(watched) {
+        return Err(Error::Invalid(
+            "A watched vault can't be connected to one device. Add the vault itself to sign with its keys".into(),
+        ));
+    }
+    let theirs = descriptors::import(device_export, network)?;
+    if !descriptors::same_coins(watched, &theirs) {
+        return Err(Error::Invalid(DIFFERENT_WALLET.into()));
+    }
+    let fingerprint = descriptors::fingerprints(&theirs.external)?
+        .into_iter()
+        .next()
+        .filter(|f| f != "00000000")
+        .ok_or_else(|| Error::Invalid("The device didn't say which key this is. Export the account from the device again".into()))?;
+    if descriptors::account_index(&theirs.external).is_none() {
+        return Err(Error::Invalid("The device didn't say where this account's key is. Export the account from the device again".into()));
+    }
+    let device = device.trim();
+    if device.is_empty() || device.chars().count() > 40 {
+        return Err(Error::Invalid("Pick the device first".into()));
+    }
+    Ok(AccountSpec::Hardware {
+        id: id.clone(),
+        name: name.clone(),
+        device: device.to_string(),
+        fingerprint,
+        // Written the same way already (the usual case): nothing about the
+        // account's files changes. Otherwise the device's wording, which has
+        // the key origin a device needs to sign (see `OnchainAccount::open`).
+        descriptors: if descriptors::same_account(watched, &theirs) { watched.clone() } else { theirs },
+    })
+}
+
+/// Said when a device's account isn't the watched one.
+pub(crate) const DIFFERENT_WALLET: &str = "This device holds a different wallet";
 
 /// Replace the running wallet's ecash wallets with ones built from the
 /// accounts in use and their grouping now.
@@ -1165,6 +1293,114 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.request, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    }
+
+    /// "Connect to spend" (0.1.115): a watch-only account becomes a
+    /// hardware account in place, only for the device that holds its key.
+    #[tokio::test]
+    async fn a_watched_account_becomes_a_hardware_account_in_place() {
+        use rail_onchain::descriptors;
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().to_path_buf(), None);
+        state.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        // The "device": another phrase's accounts 0 and 1.
+        let device = Seed::from_phrase("legal winner thank year wave sausage worth useful legal winner thank yellow")
+            .unwrap()
+            .master_xpriv(Network::Bitcoin)
+            .unwrap();
+        let acct = |n| descriptors::hot_single_sig(&device, Network::Bitcoin, n).unwrap();
+        let export = |n| descriptors::multipath(&acct(n));
+        let strip = |d: &str| {
+            let (a, rest) = d.split_once('[').unwrap();
+            format!("{a}{}", rest.split_once(']').unwrap().1)
+        };
+        let watch = |id: &str, name: &str, d: rail_onchain::DescriptorPair| AccountSpec::WatchOnly {
+            id: id.into(),
+            name: name.into(),
+            descriptors: d,
+        };
+        let j = |a: &AccountSpec| serde_json::to_value(a).unwrap();
+        let cold = state.add_account(watch("watch-1", "Cold storage", acct(0))).await.unwrap();
+        // Watched without its key origin (a pasted `wpkh(xpub…)`).
+        let bare = rail_onchain::DescriptorPair { external: strip(&acct(1).external), internal: strip(&acct(1).internal) };
+        let old = state.add_account(watch("watch-2", "Old one", bare.clone())).await.unwrap();
+        let spec = |id: &AccountId| {
+            let (state, id) = (&state, id.clone());
+            async move { state.inner.lock().await.as_ref().unwrap().config.accounts.iter().find(|a| a.id() == &id).cloned().unwrap() }
+        };
+        let info = |id: &AccountId| {
+            let (state, id) = (&state, id.clone());
+            async move {
+                let w = state.inner.lock().await.as_ref().unwrap().wallet.clone();
+                w.account(&id).await.unwrap().info().await.unwrap()
+            }
+        };
+        let before_others: Vec<AccountSpec> = {
+            let g = state.inner.lock().await;
+            g.as_ref().unwrap().config.accounts.iter().filter(|a| a.id() != &cold && a.id() != &old).cloned().collect()
+        };
+        assert!(matches!(info(&cold).await.custody, sessions_core::Custody::WatchOnly));
+        let labels = state.paths.labels(&cold);
+        std::fs::write(&labels, b"[]").unwrap();
+
+        // Another account of the same device, and another wallet: refused, nothing changes.
+        for wrong in [export(1), descriptors::multipath(&descriptors::hot_single_sig(&Seed::from_phrase(ABANDON).unwrap().master_xpriv(Network::Bitcoin).unwrap(), Network::Bitcoin, 0).unwrap())] {
+            let e = state.connect_hardware(&cold, &wrong, "Trezor Safe 7").await.unwrap_err();
+            assert_eq!(e.to_string(), Error::Invalid(DIFFERENT_WALLET.into()).to_string());
+            assert_eq!(j(&spec(&cold).await), j(&watch("watch-1", "Cold storage", acct(0))));
+            assert!(matches!(info(&cold).await.custody, sessions_core::Custody::WatchOnly));
+        }
+        // The right one, with no device named: refused.
+        assert!(state.connect_hardware(&cold, &export(0), "  ").await.is_err());
+
+        // The device that holds it: same id, name and descriptors; now the device's.
+        state.connect_hardware(&cold, &export(0), "Trezor Safe 7").await.unwrap();
+        let fp = descriptors::fingerprints(&acct(0).external).unwrap().remove(0);
+        assert_eq!(
+            j(&spec(&cold).await),
+            j(&AccountSpec::Hardware {
+                id: "watch-1".into(),
+                name: "Cold storage".into(),
+                device: "Trezor Safe 7".into(),
+                fingerprint: fp.clone(),
+                descriptors: acct(0),
+            })
+        );
+        let i = info(&cold).await;
+        assert!(matches!(&i.custody, sessions_core::Custody::Hardware { device, fingerprint } if device == "Trezor Safe 7" && fingerprint == &fp));
+        assert_eq!((i.name.as_str(), i.account_index), ("Cold storage", Some(0)));
+        assert_eq!(std::fs::read(&labels).unwrap(), b"[]");
+        // Twice is refused (it's no longer watch-only), and it can't be added again.
+        assert!(state.connect_hardware(&cold, &export(0), "Trezor Safe 7").await.is_err());
+
+        // The one watched without its origin takes the device's wording.
+        state.connect_hardware(&old, &export(1), "Trezor Safe 7").await.unwrap();
+        let AccountSpec::Hardware { descriptors: d, name, .. } = spec(&old).await else { panic!("not hardware") };
+        assert_eq!((d, name.as_str()), (acct(1), "Old one"));
+        assert_eq!(info(&old).await.account_index, Some(1));
+
+        // Every other account is exactly as it was.
+        let after_others: Vec<AccountSpec> = {
+            let g = state.inner.lock().await;
+            g.as_ref().unwrap().config.accounts.iter().filter(|a| a.id() != &cold && a.id() != &old).cloned().collect()
+        };
+        assert_eq!(serde_json::to_value(&before_others).unwrap(), serde_json::to_value(&after_others).unwrap());
+
+        // It is saved, and opens the same after the wallet is locked and opened again.
+        let cfg = Config::load(&state.paths.config()).unwrap().unwrap();
+        assert!(cfg.accounts.iter().filter(|a| matches!(a, AccountSpec::Hardware { .. })).count() == 2);
+        state.lock().await;
+        state.unlock_with(Seed::from_phrase(ABANDON).unwrap()).await.unwrap();
+        let down: Vec<String> = state.inner.lock().await.as_ref().unwrap().unavailable.iter().map(|(id, why)| format!("{id}: {why}")).collect();
+        assert!(!down.iter().any(|d| d.starts_with("watch-")), "{down:?}");
+        assert!(matches!(info(&old).await.custody, sessions_core::Custody::Hardware { .. }));
+
+        // A watched vault and a hardware account are never changed.
+        let k = |n| descriptors::multisig_cosigner_key(&device, Network::Bitcoin, n).unwrap();
+        let vault = watch("watch-3", "Vault", descriptors::multisig(2, &[k(0), k(1)]).unwrap());
+        let e = hardware_from_watched(&vault, &export(0), "Trezor", Network::Bitcoin).unwrap_err();
+        assert!(e.to_string().contains("vault"));
+        assert!(hardware_from_watched(&spec(&cold).await, &export(0), "Trezor", Network::Bitcoin).is_err());
     }
 
     #[tokio::test]

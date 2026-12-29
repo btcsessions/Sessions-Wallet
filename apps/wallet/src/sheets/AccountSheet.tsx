@@ -279,11 +279,30 @@ function AccountView({ a }: { a: AccountInfo }) {
     }
   })();
 
+  // Connect to spend: a watch-only account of one key can be paired with the
+  // device that holds it (never a watched vault). Asked once it's on screen.
+  const [connectable, setConnectable] = useState(false);
+  const watched = a.custody.type === "watchOnly";
+  useEffect(() => {
+    setConnectable(false);
+    if (!watched) return;
+    let live = true;
+    void api()
+      .then((w) => w.connectInfo(id))
+      .then((i) => live && setConnectable(!i.refused))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [id, watched]);
+  const connectToSpend = () => open({ name: "add-account", kind: "hardware", connect: id });
+
   const removable = a.id !== "spending" && (privateOpen || a.balance.confirmed + a.balance.pendingIn + a.balance.pendingOut === 0);
 
   const menu = (
     <>
       <OptionGroup>
+        {connectable && <OptionRow icon="plug" tone="accent" label="Connect hardware to spend" sub="Send from this account with your device" onClick={() => go({ name: "add-account", kind: "hardware", connect: id })} />}
         {spark && (advanced || hasSweep) && <SweepOption account={a} />}
         {spark && advanced && <OptionRow icon="plug" tone="violet" label="Connected apps" sub="Nostr Wallet Connect" onClick={() => go({ name: "nwc" })} />}
         {a.custody.type === "multisig" && (
@@ -412,7 +431,13 @@ function AccountView({ a }: { a: AccountInfo }) {
         {other && <div className="balance-sub">{balanceText(other)}</div>}
       </div>
 
-      <div className="three-actions acct-actions" style={{ gridTemplateColumns: `repeat(${a.pays.length > 0 ? (accounts.length > 1 ? 3 : 2) : 1}, 1fr)` }}>
+      <div className="three-actions acct-actions" style={{ gridTemplateColumns: `repeat(${a.pays.length > 0 ? (accounts.length > 1 ? 3 : 2) : connectable ? 2 : 1}, 1fr)` }}>
+        {connectable && (
+          <button className="btn primary" onClick={connectToSpend}>
+            <Icon name="plug" size={20} />
+            Connect to spend
+          </button>
+        )}
         {a.pays.length > 0 && (
           <button className="btn primary" onClick={() => open({ name: "pay", from: a.id })}>
             <Icon name="up" size={20} />
@@ -430,6 +455,8 @@ function AccountView({ a }: { a: AccountInfo }) {
           </button>
         )}
       </div>
+
+      {connectable && <p className="cts-hint">Have this account's hardware wallet? Connect it once to send from here.</p>}
 
       {signerSaved !== "none" && (
         <button className="btn block" style={{ marginTop: 10 }} onClick={() => setUnlocking(true)}>

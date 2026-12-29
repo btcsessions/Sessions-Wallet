@@ -269,12 +269,38 @@ impl OnchainAccount {
         let ext = cfg.descriptors.external.clone();
         let int = cfg.descriptors.internal.clone();
 
-        let loaded = Wallet::load()
-            .descriptor(KeychainKind::External, Some(ext.clone()))
-            .descriptor(KeychainKind::Internal, Some(int.clone()))
-            .check_network(net)
-            .load_wallet(&mut conn)
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        let load = |conn: &mut Db| {
+            Wallet::load()
+                .descriptor(KeychainKind::External, Some(ext.clone()))
+                .descriptor(KeychainKind::Internal, Some(int.clone()))
+                .check_network(net)
+                .load_wallet(conn)
+                .map_err(|e| Error::Storage(e.to_string()))
+        };
+        let mut loaded = load(&mut conn)?;
+        // A watch-only account that became a hardware account ("Connect to
+        // spend") can have its descriptor rewritten with the device's key
+        // origin, here or on a linked device. The file would still open (the
+        // coins are the same) but keeps the old wording, and a transaction
+        // built from it wouldn't tell the device which key signs. The file
+        // is only what the chain said: start it again. Labels are a file of
+        // their own and stay. Never for a hot account or a vault.
+        let reworded = |w: &PersistedWallet<Db>| {
+            let same = |k: KeychainKind, want: &str| {
+                bdk_wallet::miniscript::Descriptor::<bdk_wallet::miniscript::DescriptorPublicKey>::from_str(want)
+                    .is_ok_and(|d| d.to_string() == w.public_descriptor(k).to_string())
+            };
+            !(same(KeychainKind::External, &ext) && same(KeychainKind::Internal, &int))
+        };
+        if !in_memory && matches!(cfg.custody, Custody::Hardware { .. }) && loaded.as_ref().is_some_and(reworded) {
+            drop(loaded.take());
+            drop(conn);
+            let _ = std::fs::remove_file(cfg.db_path.with_extension("scanned"));
+            std::fs::remove_file(&cfg.db_path).map_err(|e| Error::Storage(e.to_string()))?;
+            let (store, _) = Store::load_or_create(DB_MAGIC, &cfg.db_path)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            conn = Db::File(Box::new(store));
+        }
         // A database that was never fully scanned (e.g. the app closed while
         // a big wallet's first scan was running) gets scanned again.
         let marker = (!in_memory).then(|| cfg.db_path.with_extension("scanned"));
@@ -3022,6 +3048,60 @@ mod tests {
         let other = a.prepare_send(send_req(30_000)).await.unwrap();
         let (other, _) = OnchainAccount::decode_handle(&other.handle).unwrap();
         assert!(trezor::merge_signed_tx(&other.to_string(), &raw).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_hardware_account_whose_descriptor_was_rewritten_starts_its_cache_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let master = Seed::from_phrase(ABANDON).unwrap().master_xpriv(Network::Bitcoin).unwrap();
+        let with_origin = descriptors::hot_single_sig(&master, Network::Bitcoin, 0).unwrap();
+        let strip = |d: &str| {
+            let (a, rest) = d.split_once('[').unwrap();
+            format!("{a}{}", rest.split_once(']').unwrap().1)
+        };
+        let bare = DescriptorPair { external: strip(&with_origin.external), internal: strip(&with_origin.internal) };
+        let db = dir.path().join("watch-1.db");
+        let cfg = |descriptors: &DescriptorPair, custody: Custody| OnchainConfig {
+            id: "watch-1".into(),
+            name: "Cold storage".into(),
+            network: Network::Bitcoin,
+            db_path: db.clone(),
+            esplora_url: None,
+            electrum_url: None,
+            descriptors: descriptors.clone(),
+            custody,
+            signer: None,
+            payjoin_receive: false,
+            payjoin_dir: None,
+            group: None,
+            account_index: None,
+        };
+        let hw = || Custody::Hardware { device: "Trezor".into(), fingerprint: "73c5da0a".into() };
+        // Watched without its key origin, with a label and a finished scan.
+        drop(OnchainAccount::open(cfg(&bare, Custody::WatchOnly)).unwrap());
+        let labels = labels::path_for(&db);
+        std::fs::write(&labels, b"[]").unwrap();
+        std::fs::write(db.with_extension("scanned"), b"").unwrap();
+        // The same wording, now a hardware account: the file is kept as is.
+        let before = std::fs::read(&db).unwrap();
+        drop(OnchainAccount::open(cfg(&bare, hw())).unwrap());
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert!(db.with_extension("scanned").exists());
+        // A watch-only account never has its file thrown away.
+        drop(OnchainAccount::open(cfg(&with_origin, Custody::WatchOnly)).unwrap());
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert!(db.with_extension("scanned").exists());
+        // Rewritten with the device's origin: it opens, scans again, and the
+        // labels are untouched.
+        let a = OnchainAccount::open(cfg(&with_origin, hw())).unwrap();
+        assert!(!db.with_extension("scanned").exists());
+        assert_eq!(std::fs::read(&labels).unwrap(), b"[]");
+        drop(a);
+        // And it opens again the ordinary way afterwards, file kept.
+        let after = std::fs::read(&db).unwrap();
+        assert_ne!(after, before);
+        OnchainAccount::open(cfg(&with_origin, hw())).unwrap();
+        assert_eq!(std::fs::read(&db).unwrap(), after);
     }
 
     #[test]

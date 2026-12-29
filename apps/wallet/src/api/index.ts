@@ -21,6 +21,7 @@ import type {
   BitboxEvent,
   JadeEvent,
   BumpAction,
+  ConnectInfo,
   DescriptorPreview,
   SendQuote,
   FoundAccount,
@@ -256,6 +257,12 @@ export interface WalletApi {
   receiveQuote(into: string, method: Method, amountSat: number | null): Promise<ReceiveQuote | null>;
   /** Check a hardware wallet export before adding it. */
   inspectDescriptor(descriptor: string): Promise<DescriptorPreview>;
+  /** "Connect to spend": what to ask a device for, for this watch-only account. */
+  connectInfo(id: string): Promise<ConnectInfo>;
+  /** Is the device's export this watch-only account? false: a different wallet. Changes nothing. */
+  connectCheck(id: string, descriptor: string, device: string): Promise<boolean>;
+  /** Turn the watch-only account into a hardware account of this device, in place. */
+  connectHardware(id: string, descriptor: string, device: string): Promise<AccountInfo>;
   /** Trezor Connect signTransaction params for an unsigned PSBT. */
   trezorSignRequest(psbt: string): Promise<Record<string, unknown>>;
   /** Fold a Trezor-signed raw transaction back into the PSBT. */

@@ -11327,3 +11327,123 @@ textarea.pos-field.rs-text {
 .btn.block + .hh-list-head {
   margin-top: 18px;
 }
+
+/* Connect to spend (0.1.115): a watch-only account becomes its device's. */
+.cts-hint {
+  margin: 10px 4px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--label-2);
+}
+.cts-ask {
+  margin: 6px 4px 14px;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--label);
+}
+.cts-ask.center {
+  margin: -6px 4px 16px;
+  text-align: center;
+}
+.cts-ask strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.cts-device {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-right: 12px;
+  border-radius: 12px;
+  color: var(--rail-hardware);
+  background: color-mix(in srgb, var(--rail-hardware) 14%, transparent);
+}
+.cts-result {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 8px 20px;
+  text-align: center;
+}
+.cts-result h2 {
+  margin: 8px 0 0;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--label);
+}
+.cts-result p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--label-2);
+}
+.cts-result p strong {
+  color: var(--label);
+  font-weight: 600;
+}
+.cts-mark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+}
+.cts-mark.ok {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+.cts-mark.warn {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.cts-mark.info {
+  color: var(--rail-hardware);
+  background: color-mix(in srgb, var(--rail-hardware) 14%, transparent);
+}
+.cell.cts-tick {
+  align-items: flex-start;
+  gap: 10px;
+  line-height: 1.4;
+}
+.cell.cts-tick > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--green);
+}
+.cts-swap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 14px;
+  color: var(--label-3);
+}
+.cts-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+  background: var(--fill);
+}
+.cts-chip.on {
+  color: var(--rail-hardware);
+  background: color-mix(in srgb, var(--rail-hardware) 14%, transparent);
+}
+.cts-lead {
+  margin: 0 8px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--label-2);
+}

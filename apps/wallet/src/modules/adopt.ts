@@ -69,3 +69,24 @@ export function adoptAccounts(
   const all = new Set([...(known ?? []), ...accounts.map((a) => a.id)]);
   return { layout: changed ? { ...layout, modules } : null, known: [...all] };
 }
+
+/**
+ * A watch-only account that became a hardware account ("Connect to spend",
+ * here or on a linked device) keeps its card: same place, same size, now the
+ * device's kind. If that device's wallet already has a card, its accounts
+ * live there, so the old card goes. Null when nothing needs changing.
+ */
+export function retypeCards(accounts: AccountInfo[], modules: InstalledModule[]): InstalledModule[] | null {
+  let changed = false;
+  const out: InstalledModule[] = [];
+  for (const m of modules) {
+    const a = moduleType(m.id) === "watch" && moduleAccount(m) ? resolveAccount(accounts, m.id) : undefined;
+    if (!a || a.custody.type !== "hardware") {
+      out.push(m);
+      continue;
+    }
+    changed = true;
+    if (!walletHasCard(accounts, { modules }, a)) out.push({ ...m, id: `hardware:${a.id}` });
+  }
+  return changed ? out : null;
+}

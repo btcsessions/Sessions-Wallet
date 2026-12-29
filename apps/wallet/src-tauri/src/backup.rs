@@ -2085,6 +2085,64 @@ mod tests {
         assert_eq!(liquid_of(&a).swaps, vec![sessions_core::AccountId::from("spending")]);
     }
 
+    /// "Connect to spend" reaches a linked device: the same account, now
+    /// the device's, opening there even when its descriptor was rewritten
+    /// with the device's key origin; a rename made there meanwhile is kept.
+    #[tokio::test]
+    async fn a_watched_account_turned_hardware_reaches_a_linked_device() {
+        use rail_onchain::descriptors;
+        let snap_of = |data: Value, version| Snapshot { version, created_at: 1_700_000_000 + version, data };
+        let device = Seed::from_phrase("legal winner thank year wave sausage worth useful legal winner thank yellow")
+            .unwrap()
+            .master_xpriv(sessions_core::Network::Bitcoin)
+            .unwrap();
+        let full = descriptors::hot_single_sig(&device, sessions_core::Network::Bitcoin, 0).unwrap();
+        let strip = |d: &str| {
+            let (a, rest) = d.split_once('[').unwrap();
+            format!("{a}{}", rest.split_once(']').unwrap().1)
+        };
+        let bare = rail_onchain::DescriptorPair { external: strip(&full.external), internal: strip(&full.internal) };
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let a = AppState::new(dir_a.path().to_path_buf(), None);
+        a.create(Seed::from_phrase(ABANDON).unwrap(), "123456").await.unwrap();
+        let id = a
+            .add_account(AccountSpec::WatchOnly { id: "watch-1".into(), name: "Cold storage".into(), descriptors: bare })
+            .await
+            .unwrap();
+        let from_a = gather(&a).await.unwrap();
+
+        let dir_b = tempfile::tempdir().unwrap();
+        let b = AppState::new(dir_b.path().to_path_buf(), None);
+        b.create_with(Seed::from_phrase(ABANDON).unwrap(), "654321", BackupFlags::legacy(), true).await.unwrap();
+        apply(&b, &snap_of(from_a.clone(), 1)).await.unwrap();
+        async fn custody(s: &AppState, id: &sessions_core::AccountId) -> (String, sessions_core::Custody) {
+            let w = s.inner.lock().await.as_ref().unwrap().wallet.clone();
+            let i = w.account(id).await.unwrap().info().await.unwrap();
+            (i.name, i.custody)
+        }
+        assert!(matches!(custody(&b, &id).await.1, sessions_core::Custody::WatchOnly));
+        // B has a file for it under the old wording, and renames it.
+        b.rename_account(&id, "Deep cold").await.unwrap();
+        b.backup.set_base(&from_a);
+        let from_b = gather(&b).await.unwrap();
+
+        // A connects the device.
+        a.connect_hardware(&id, &descriptors::multipath(&full), "Trezor Safe 7").await.unwrap();
+        a.backup.set_base(&from_a);
+        let merged = sessions_backup::merge::merge(Some(&from_a), &gather(&a).await.unwrap(), &from_b);
+        for s in [&a, &b] {
+            apply(s, &snap_of(merged.clone(), 2)).await.unwrap();
+            let (name, c) = custody(s, &id).await;
+            assert_eq!(name, "Deep cold");
+            assert!(matches!(&c, sessions_core::Custody::Hardware { device, .. } if device == "Trezor Safe 7"), "{c:?}");
+            let g = s.inner.lock().await;
+            let u = g.as_ref().unwrap();
+            assert!(!u.unavailable.iter().any(|(i, _)| i == &id), "{:?}", u.unavailable);
+            assert!(matches!(u.config.accounts.iter().find(|x| x.id() == &id), Some(AccountSpec::Hardware { descriptors: d, .. }) if d == &full));
+        }
+    }
+
     /// Bitcoin Well's payees and sell address travel among `layouts`, payee
     /// by payee, and never through `config`. What a device has *confirmed*
     /// never travels: an address that arrives is not payable there until

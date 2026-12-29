@@ -430,7 +430,7 @@ impl AppState {
     }
 
     /// Save the open set to the block (on disk, and on to the backup).
-    fn private_save(&self, session: &mut Session) -> Result<()> {
+    pub(crate) fn private_save(&self, session: &mut Session) -> Result<()> {
         let path = self.paths.hidden();
         let mut block = Block::read(&path)?;
         // The set may have moved (another device's change merged in).
@@ -842,6 +842,42 @@ mod tests {
     async fn public_names(s: &AppState) -> Vec<String> {
         let g = s.inner.lock().await;
         g.as_ref().unwrap().config.accounts.iter().map(|a| a.name().to_string()).collect()
+    }
+
+    /// "Connect to spend" on a private account: it becomes the device's, in
+    /// the sealed set only, and comes back that way with the PIN.
+    #[tokio::test]
+    async fn a_private_watched_account_becomes_a_hardware_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = AppState::new(dir.path().to_path_buf(), None);
+        s.create(sessions_core::keystore::Seed::from_phrase(PHRASE).unwrap(), "123456").await.unwrap();
+        s.private_open("111111").await.unwrap();
+        let export = format!("[73c5da0a/84h/0h/0h]{XPUB}");
+        let d = rail_onchain::descriptors::import(&export, sessions_core::Network::Bitcoin).unwrap();
+        let id = s
+            .private_add(AccountSpec::WatchOnly { id: private_id("watch"), name: "Deep cold".into(), descriptors: d })
+            .await
+            .unwrap();
+        s.private_save_modules(vec![InstalledModule { id: format!("watch:{id}"), size: "small".into(), config: Value::Null }]).await.unwrap();
+        // A device with another wallet: nothing changes.
+        let other = "[00000001/84h/0h/0h]xpub6BosfCnifzxcFwrSzQiqu2DBVTshkCXacvNsWGYJVVhhawA7d4R5WSWGFNbi8Aw6ZRc1brxMyWMzG3DSSSSoekkudhUd9yLb6qx39T9nMdj";
+        assert!(s.connect_hardware(&id, other, "Jade").await.is_err());
+        assert!(matches!(s.private_view().await.unwrap().accounts[0].custody, sessions_core::Custody::WatchOnly));
+        s.connect_hardware(&id, &export, "Jade").await.unwrap();
+        let v = s.private_view().await.unwrap();
+        assert_eq!((v.accounts.len(), v.accounts[0].id.clone(), v.accounts[0].name.as_str()), (1, id.clone(), "Deep cold"));
+        assert!(matches!(&v.accounts[0].custody, sessions_core::Custody::Hardware { device, fingerprint } if device == "Jade" && fingerprint == "73c5da0a"));
+        // Nothing of it outside the block; the wallet's own accounts untouched.
+        assert_eq!(public_names(&s).await, ["Spending"]);
+        for needle in ["Deep cold", XPUB, id.0.as_str()] {
+            assert_eq!(files_with(dir.path(), needle), Vec::<String>::new(), "{needle}");
+        }
+        // Closed and opened again: still the device's, its screen kept.
+        s.private_close().await;
+        s.private_open("111111").await.unwrap();
+        let v = s.private_view().await.unwrap();
+        assert!(matches!(v.accounts[0].custody, sessions_core::Custody::Hardware { .. }));
+        assert_eq!(v.modules.unwrap()[0].id, format!("watch:{id}"));
     }
 
     /// The whole life of a private account: nothing about it in the

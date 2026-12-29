@@ -1,7 +1,7 @@
 import { sweepOfferFor } from "../components/Sweep";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { DescriptorPreview, FoundAccount } from "../api/types";
+import type { ConnectInfo, DescriptorPreview, FoundAccount } from "../api/types";
 import { Icon } from "../components/Icon";
 import { ScanButton, type ScanResult } from "../components/Scanner";
 import { SelectRow, Sheet, useBusy } from "../components/ui";
@@ -41,14 +41,30 @@ async function exportText(r: ScanResult): Promise<string> {
   return descriptorFromUr(r.type, Buffer.from(r.cbor));
 }
 
-/** Pick a device → connect or scan → name it and check the first address. */
-export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; start?: string } = {}) {
+/** A device's short name for a sentence: "your Trezor", "This Ledger holds…". */
+function shortName(d: DeviceDef): string {
+  return isSessionsSigner(d.name) ? "signer" : d.name.split(" ")[0];
+}
+
+/**
+ * Pick a device → connect or scan → name it and check the first address.
+ *
+ * `connect`: a watch-only account's id. The same steps then end differently
+ * ("Connect to spend"): the wallet checks that the device holds that very
+ * account and, on a tap, turns it into a hardware account in place.
+ */
+export function AddHardwareSheet({ thenSecure, start, connect }: { thenSecure?: string; start?: string; connect?: string } = {}) {
   const { addModule, refresh, notify, close: closeSheet, open } = useWallet();
+  // Connect to spend: what to ask the device for, and what it turned out to hold.
+  const [info, setInfo] = useState<ConnectInfo | null>(null);
+  const [match, setMatch] = useState<"yes" | "no" | null>(null);
+  const [turning, setTurning] = useState(false);
   // Added from an inheritance vault's "Secure funds": carry on to the move.
   const added = useRef<string | null>(null);
   // A Sessions Signer's pairing code also holds its vault key: kept for later vaults.
   const vaultKey = useRef<string | null>(null);
   const close = () => {
+    if (connect) return open({ name: "account", id: connect });
     if (thenSecure) return open(added.current ? { name: "inherit-secure", account: thenSecure, to: added.current } : { name: "inherit-secure", account: thenSecure });
     // A hardware wallet was just added: offer to move the extra from Spending to it.
     const { accounts, synced, privateOpen } = useWallet.getState();
@@ -87,13 +103,56 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
   // Devices we talk to directly (not by scanning QR codes).
   const direct = device?.connect === "trezor" || device?.connect === "bitbox" || device?.connect === "ledger" || (device?.connect === "jade" && jadeMode === "ble");
 
+  useEffect(() => {
+    if (!connect) return;
+    let live = true;
+    void api()
+      .then((a) => a.connectInfo(connect))
+      .then((i) => {
+        if (!live) return;
+        setInfo(i);
+        if (i.script) setScript(i.script);
+        if (i.account !== null && i.account < 10) setAccountNo(String(i.account));
+      })
+      .catch((e) => live && setError(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [connect]);
+  // The watch-only account this ends on: the one asked for, or (adding a
+  // device the ordinary way) one the device turned out to be.
+  const target = connect ? (info ? { id: connect, name: info.name } : null) : (preview?.watched ?? null);
+
   const inspect = async (text: string) => {
     setError(null);
     try {
-      const p = await (await api()).inspectDescriptor(text);
+      const a = await api();
+      const p = await a.inspectDescriptor(text);
+      // Connect to spend: is it that account? Nothing changes here.
+      if (connect && device) setMatch((await a.connectCheck(connect, p.descriptor, device.name)) ? "yes" : "no");
       setPreview(p);
     } catch (e) {
       setError(errorText(e));
+    }
+  };
+
+  /** "Turn on spending": the watched account becomes this device's, in place. */
+  const turnOn = async () => {
+    if (!device || !preview || !target || turning) return;
+    setTurning(true);
+    setError(null);
+    try {
+      const account = await (await api()).connectHardware(target.id, preview.descriptor, device.name);
+      if (isSigner) rememberSigner(account.id, saved ? signer : "none");
+      if (isSigner && vaultKey.current) rememberVaultKey(account.id, vaultKey.current);
+      // The refresh moves its home card over to the device's kind.
+      await refresh();
+      notify("ok", `${account.name} can now spend`);
+      open({ name: "account", id: account.id });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setTurning(false);
     }
   };
 
@@ -237,8 +296,10 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
     <button
       className="text-button"
       onClick={() => {
-        if (preview) setPreview(null);
-        else if (isSigner && signerStep === "scan") {
+        if (preview) {
+          setPreview(null);
+          setMatch(null);
+        } else if (isSigner && signerStep === "scan") {
           setSignerStep("code");
           setError(null);
         } else {
@@ -250,6 +311,181 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
       Back
     </button>
   );
+
+  const problem = error && (
+    <p className="field-error" role="alert" style={{ marginTop: 14 }}>
+      <Icon name="warn" size={14} /> {error}
+    </p>
+  );
+
+  // Connect to spend, step 1: which device holds this account?
+  if (connect && !device) {
+    return (
+      <Sheet
+        title="Connect hardware"
+        left={
+          <button className="text-button" onClick={close}>
+            Back
+          </button>
+        }
+        right={<span />}
+      >
+        {info?.refused ? (
+          <p className="notice">{info.refused}</p>
+        ) : (
+          <>
+            <h2 className="cts-ask">
+              Which device holds <strong>{info?.name ?? "this account"}</strong>?
+            </h2>
+            <div className="group">
+              {DEVICES.map((d) => (
+                <button
+                  key={d.id}
+                  className="cell"
+                  disabled={!info}
+                  onClick={() => {
+                    setDevice(d);
+                    setSignerStep("code");
+                    setSaved(true);
+                    setError(null);
+                  }}
+                >
+                  <span className="cts-device">
+                    <DeviceIcon device={d.name} size={30} />
+                  </span>
+                  <span className="grow">
+                    <div>{d.name}</div>
+                    <div className="row-sub">{viaFor(d)}</div>
+                  </span>
+                  <Icon name="chevron" size={16} />
+                </button>
+              ))}
+            </div>
+            <p className="group-note">The device has to hold this exact account. The wallet checks.</p>
+          </>
+        )}
+        {problem}
+      </Sheet>
+    );
+  }
+
+  // The device answered, and it's about a watch-only account: a match
+  // (asked for, or found while adding the device), or a different wallet.
+  if (device && preview && (match === "no" || (target && (match === "yes" || !connect)))) {
+    const short = shortName(device);
+    if (match === "no") {
+      return (
+        <Sheet title={device.name} left={<span />} right={<span />}>
+          <div className="cts-result">
+            <span className="cts-mark warn">
+              <Icon name="warn" size={30} />
+            </span>
+            <h2>This device holds a different wallet</h2>
+            <p>
+              Nothing was changed. <strong>{info?.name ?? "The account"}</strong> is still watch-only.
+            </p>
+          </div>
+          <p className="group-label">Usual reasons</p>
+          <div className="group">
+            <div className="cell">The account is on another device</div>
+            <div className="cell">The account uses a passphrase: enter the same one on your {short}</div>
+            {info && (
+              <div className="cell">
+                It's a different account on the device: this one is {info.scriptType}
+                {info.account !== null ? `, account ${info.account + 1}` : ""}
+              </div>
+            )}
+          </div>
+          <button
+            className="btn primary block"
+            style={{ marginTop: 16 }}
+            onClick={() => {
+              setPreview(null);
+              setMatch(null);
+            }}
+          >
+            Try again
+          </button>
+          <p style={{ textAlign: "center", margin: "12px 0 0" }}>
+            <button
+              className="text-button"
+              onClick={() => {
+                setPreview(null);
+                setMatch(null);
+                setDevice(null);
+              }}
+            >
+              Pick another device
+            </button>
+          </p>
+        </Sheet>
+      );
+    }
+    if (target) {
+      const found = !connect;
+      return (
+        <Sheet title={found ? "Add hardware wallet" : device.name} left={found ? back : <span />} right={<span />}>
+          <div className="cts-result">
+            <span className={`cts-mark ${found ? "info" : "ok"}`}>
+              <Icon name={found ? "eye" : "check"} size={30} />
+            </span>
+            <h2>{found ? "You already watch this account" : "It's a match"}</h2>
+            <p>
+              {found ? (
+                <>
+                  Your {short}'s account is in your wallet as <strong>{target.name}</strong>, watch-only.
+                </>
+              ) : (
+                <>
+                  This {short} holds <strong>{target.name}</strong>.
+                </>
+              )}
+            </p>
+          </div>
+          {found ? (
+            <>
+              <div className="cts-swap" aria-hidden>
+                <span className="cts-chip">
+                  <Icon name="eye" size={14} />
+                  Watch-only
+                </span>
+                <Icon name="arrowRight" size={16} />
+                <span className="cts-chip on">
+                  <DeviceIcon device={device.name} size={16} />
+                  {device.name}
+                </span>
+              </div>
+              <p className="cts-lead">Turn it into a hardware account to send from it. Its history and labels stay.</p>
+            </>
+          ) : (
+            <div className="group">
+              <div className="cell cts-tick">
+                <Icon name="check" size={16} />
+                <span className="grow">Send and transfer from this account, signing on your {short}</span>
+              </div>
+              <div className="cell cts-tick">
+                <Icon name="check" size={16} />
+                <span className="grow">Its name, history and labels stay as they are</span>
+              </div>
+              <div className="cell cts-tick">
+                <Icon name="check" size={16} />
+                <span className="grow">Its badge changes from Watch-only to {device.name}</span>
+              </div>
+            </div>
+          )}
+          <button className="btn primary block" style={{ marginTop: 16 }} disabled={turning} onClick={() => void turnOn()}>
+            {turning ? "Turning on…" : "Turn on spending"}
+          </button>
+          <p style={{ textAlign: "center", margin: "12px 0 0" }}>
+            <button className="text-button" disabled={turning} onClick={found ? closeSheet : close}>
+              {found ? "Leave it watch-only" : "Not now"}
+            </button>
+          </p>
+          {problem}
+        </Sheet>
+      );
+    }
+  }
 
   // Step 1: which device?
   if (!device) {
@@ -346,8 +582,44 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
     );
   }
 
+  // Connect to spend: a directly connected device is asked for the account's
+  // own address type and number, so there's nothing to pick. Only when the
+  // account doesn't say its number (watched without its key origin) is it asked.
+  const lookingFor = connect && info && (
+    <>
+      <div className="group">
+        <div className="cell">
+          <span className="grow">Account</span>
+          <span className="value">{info.name}</span>
+        </div>
+        <div className="cell">
+          <span className="grow">Looking for</span>
+          <span className="value">
+            {info.scriptType}
+            {info.account !== null ? `, account ${info.account + 1}` : ""}
+          </span>
+        </div>
+      </div>
+      {direct && info.account === null && info.script && (
+        <div className="group">
+          <SelectRow
+            label="Its account on the device"
+            value={accountNo}
+            onChange={setAccountNo}
+            options={Array.from({ length: 10 }, (_, i) => ({
+              value: String(i),
+              label: `Account ${i + 1}`,
+            }))}
+          />
+        </div>
+      )}
+    </>
+  );
+  // The older address types aren't asked of a connected device here.
+  const cantAsk = !!connect && !!info && direct && !info.script;
+
   // Address type and account number, for devices we talk to directly.
-  const pickers = advanced && (
+  const pickers = !connect && advanced && (
     <div className="group">
       <SelectRow
         label="Address type"
@@ -407,12 +679,33 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
     );
   }
 
+  if (cantAsk) {
+    return (
+      <Sheet title={device.name} left={back} right={<span />}>
+        <div className="hw-hero">
+          <DeviceIcon device={device.name} size={56} />
+        </div>
+        {lookingFor}
+        <p className="notice">
+          This account uses {info!.scriptType} addresses. The wallet can only ask a connected {shortName(device)} for Native SegWit or Taproot accounts, so this one can't be connected this way yet.
+        </p>
+        {device.connect === "jade" && (
+          <button className="btn block" onClick={() => setJadeMode("qr")}>
+            Use Jade's QR codes instead
+          </button>
+        )}
+      </Sheet>
+    );
+  }
+
   // Step 2: connect or scan.
   return (
     <Sheet title={device.name} left={back} right={<span />}>
       <div className="hw-hero">
         <DeviceIcon device={device.name} size={56} />
       </div>
+      {connect && <h2 className="cts-ask center">Connect your {shortName(device)}</h2>}
+      {lookingFor}
 
       {device.connect === "trezor" ? (
         <>
@@ -533,11 +826,8 @@ export function AddHardwareSheet({ thenSecure, start }: { thenSecure?: string; s
           )}
         </>
       )}
-      {error && (
-        <p className="field-error" role="alert" style={{ marginTop: 14 }}>
-          <Icon name="warn" size={14} /> {error}
-        </p>
-      )}
+      {connect && <p className="group-note" style={{ marginTop: 12 }}>The wallet checks that it holds this account. Nothing is sent or signed in this step.</p>}
+      {problem}
     </Sheet>
   );
 }

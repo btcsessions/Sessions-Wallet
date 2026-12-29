@@ -1576,6 +1576,116 @@ pub struct DescriptorPreview {
     fingerprint: String,
     script_type: String,
     first_address: String,
+    /// This very account is already in the wallet (or among the private
+    /// accounts on screen) as watch-only: offer "Connect to spend" instead
+    /// of refusing it as a duplicate.
+    watched: Option<Watched>,
+}
+
+/// A watch-only account that a device's export turned out to be.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Watched {
+    id: AccountId,
+    name: String,
+}
+
+/// The single-key watch-only accounts on hand: the wallet's, or the private
+/// ones while their screen is open (never both: see `hidden`).
+fn watched_accounts(u: &crate::state::Unlocked) -> Vec<&AccountSpec> {
+    let specs: &[AccountSpec] = match &u.hidden {
+        Some(h) => &h.specs,
+        None => &u.config.accounts,
+    };
+    specs
+        .iter()
+        .filter(|a| matches!(a, AccountSpec::WatchOnly { descriptors: d, .. } if descriptors::is_single_key(d)))
+        .collect()
+}
+
+/// What "Connect to spend" needs to know about a watch-only account before
+/// asking a device for it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectInfo {
+    name: String,
+    /// "Native SegWit", "Taproot", "Nested SegWit", "Legacy".
+    script_type: String,
+    /// How the devices we talk to directly are asked for it: "wpkh" or
+    /// "tr". `None` for the older address types, which they aren't asked
+    /// for here (a scanned or pasted export still works).
+    script: Option<String>,
+    /// Its account number on the device, when its descriptor says.
+    account: Option<u32>,
+    /// Why it can't be connected at all (a watched vault), in words.
+    refused: Option<String>,
+}
+
+#[tauri::command]
+pub async fn connect_info(state: State<'_, AppState>, id: AccountId) -> Result<ConnectInfo> {
+    let guard = state.inner.lock().await;
+    let u = guard.as_ref().ok_or(Error::Locked)?;
+    let spec = u
+        .hidden
+        .as_ref()
+        .and_then(|h| h.specs.iter().find(|s| s.id() == &id))
+        .or_else(|| u.config.accounts.iter().find(|a| a.id() == &id))
+        .ok_or_else(|| Error::AccountNotFound(id.0.clone()))?;
+    let AccountSpec::WatchOnly { name, descriptors: d, .. } = spec else {
+        return Err(Error::Invalid("Only a watch-only account can be connected to a device".into()));
+    };
+    let label = descriptors::script_label(d);
+    Ok(ConnectInfo {
+        name: name.clone(),
+        script_type: label.into(),
+        script: match label {
+            "Native SegWit" => Some("wpkh".into()),
+            "Taproot" => Some("tr".into()),
+            _ => None,
+        },
+        account: descriptors::account_index(&d.external),
+        refused: (!descriptors::is_single_key(d))
+            .then(|| "This watches a vault, which several keys sign for. Add the vault itself to spend from it.".into()),
+    })
+}
+
+/// Is what the device gave this watch-only account? Changes nothing.
+/// `false`: the device holds a different wallet. Anything else that stops
+/// it (a vault, an export without its key origin) is an error in words.
+#[tauri::command]
+pub async fn connect_check(
+    state: State<'_, AppState>,
+    id: AccountId,
+    descriptor: String,
+    device: String,
+) -> Result<bool> {
+    let guard = state.inner.lock().await;
+    let u = guard.as_ref().ok_or(Error::Locked)?;
+    let spec = u
+        .hidden
+        .as_ref()
+        .and_then(|h| h.specs.iter().find(|s| s.id() == &id))
+        .or_else(|| u.config.accounts.iter().find(|a| a.id() == &id))
+        .ok_or_else(|| Error::AccountNotFound(id.0.clone()))?;
+    match crate::state::hardware_from_watched(spec, &descriptor, &device, u.config.network) {
+        Ok(_) => Ok(true),
+        Err(Error::Invalid(m)) if m == crate::state::DIFFERENT_WALLET => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// "Turn on spending": the watch-only account becomes a hardware account of
+/// this device, in place (see `AppState::connect_hardware`).
+#[tauri::command]
+pub async fn connect_hardware(
+    state: State<'_, AppState>,
+    id: AccountId,
+    descriptor: String,
+    device: String,
+) -> Result<AccountInfo> {
+    state.check_screen()?;
+    state.connect_hardware(&id, &descriptor, &device).await?;
+    wallet(&state).await?.account(&id).await?.info().await
 }
 
 /// Check an export from a hardware wallet before adding it.
@@ -1586,7 +1696,19 @@ pub async fn inspect_descriptor(
 ) -> Result<DescriptorPreview> {
     let network = state.network().await?;
     let d = descriptors::import(&descriptor, network)?;
+    let watched = {
+        let guard = state.inner.lock().await;
+        guard.as_ref().and_then(|u| {
+            watched_accounts(u).into_iter().find_map(|a| match a {
+                AccountSpec::WatchOnly { id, name, descriptors: w } if descriptors::same_coins(w, &d) => {
+                    Some(Watched { id: id.clone(), name: name.clone() })
+                }
+                _ => None,
+            })
+        })
+    };
     Ok(DescriptorPreview {
+        watched,
         fingerprint: descriptors::fingerprints(&d.external)?
             .into_iter()
             .next()

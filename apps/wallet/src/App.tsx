@@ -78,7 +78,7 @@ function ActiveSheet() {
     case "gallery":
       return <GallerySheet key={sheet.screen ?? "home"} screen={sheet.screen} />;
     case "add-account":
-      return sheet.kind === "hardware" ? <AddHardwareSheet key={sheet.device ?? "pick"} thenSecure={sheet.thenSecure} start={sheet.device} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
+      return sheet.kind === "hardware" ? <AddHardwareSheet key={sheet.connect ? `connect:${sheet.connect}` : (sheet.device ?? "pick")} thenSecure={sheet.thenSecure} start={sheet.device} connect={sheet.connect} /> : sheet.kind === "multisig" ? <VaultSheet /> : sheet.kind === "liquid" ? <AddLiquidSheet /> : <AddAccountSheet key={sheet.kind} kind={sheet.kind} />;
     case "swap":
       return <SwapSheet key={`s-${sheet.from}-${sheet.to}`} from={sheet.from} to={sheet.to} />;
     case "hw-compare":

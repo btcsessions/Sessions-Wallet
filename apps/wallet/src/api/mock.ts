@@ -429,6 +429,14 @@ function seedDemo() {
     if (!layout.modules.some((m) => m.id === "liquid:liquid")) layout = { ...layout, advanced: true, modules: [...layout.modules, { id: "liquid:liquid", size: "small" }] };
   }
   if (liquidPreview() === "swaps") mockLiquid.swaps = ["spending"];
+  // Preview (?watch=1|other|vault|group): a watch-only account to connect a
+  // device to. other: the device turns out to hold a different wallet.
+  // vault: a watched vault (never offered). group: the device already has a card.
+  if (watchPreview()) {
+    if (watchPreview() !== "group") accounts = accounts.filter((x) => !x.id.startsWith("hw-"));
+    accounts.push({ id: "watch-1", name: "Trezor savings", rail: "onchain", custody: { type: "watchOnly" }, balance: { confirmed: 2_450_000, pendingIn: 0, pendingOut: 0 }, receives: ["bitcoinAddress"], pays: [] });
+    layout = { ...layout, modules: [...layout.modules.filter((m) => watchPreview() === "group" || !m.id.startsWith("hardware:")), { id: "watch:watch-1", size: "small" }] };
+  }
   // Preview (?hwsuggest=1): a Basic wallet as a new one starts, with over a
   // million sats in Spending and no hardware wallet. ?hwsuggest=new: the same, nearly empty.
   const hw = typeof location !== "undefined" ? /[?&]hwsuggest=(1|new)/.exec(location.search) : null;
@@ -749,6 +757,10 @@ function settle(first: Leg, rest: Leg[], paid: number, fee: number, amount: numb
   return { payments: [pay], awaitingSignature: null, remaining: [], amountSat: amount };
 }
 
+function watchPreview(): "1" | "other" | "vault" | "group" | null {
+  const m = typeof location !== "undefined" ? /[?&]watch=(1|other|vault|group)/.exec(location.search) : null;
+  return (m?.[1] as "1" | "other" | "vault" | "group" | undefined) ?? null;
+}
 function find(id: string) {
   const a = accounts.find((x) => x.id === id) ?? privateSet().find((x) => x.id === id);
   if (!a) throw `Account not found: ${id}`;
@@ -1519,7 +1531,28 @@ export const mockApi: WalletApi = {
       fingerprint: fp.toLowerCase(),
       scriptType: d.startsWith("tr(") ? "Taproot" : "Native SegWit",
       firstAddress: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu",
+      watched: (() => {
+        const w = watchPreview() && watchPreview() !== "other" && watchPreview() !== "vault" ? [...accounts, ...(privatePin !== null ? privateSet() : [])].find((a) => a.custody.type === "watchOnly") : null;
+        return w ? { id: w.id, name: w.name } : null;
+      })(),
     };
+  },
+  async connectInfo(id) {
+    const a = [...accounts, ...(privatePin !== null ? privateSet() : [])].find((x) => x.id === id);
+    if (!a || a.custody.type !== "watchOnly") throw "Only a watch-only account can be connected to a device";
+    return { name: a.name, scriptType: "Native SegWit", script: "wpkh", account: 0, refused: watchPreview() === "vault" ? "This watches a vault, which several keys sign for. Add the vault itself to spend from it." : null };
+  },
+  async connectCheck(id) {
+    await this.connectInfo(id);
+    await sleep(300);
+    return watchPreview() !== "other";
+  },
+  async connectHardware(id, _descriptor, device) {
+    if (!(await this.connectCheck(id, _descriptor, device))) throw "This device holds a different wallet";
+    const list = accounts.some((x) => x.id === id) ? accounts : privateSet();
+    const a = list.find((x) => x.id === id)!;
+    Object.assign(a, { custody: { type: "hardware", device, fingerprint: "a1b2c3d4" }, pays: ["bitcoinAddress"], group: "hw:a1b2c3d4", accountIndex: list.filter((x) => x.group === "hw:a1b2c3d4").length });
+    return { ...a };
   },
   async trezorSignRequest() {
     return { coin: "btc", inputs: [], outputs: [] };

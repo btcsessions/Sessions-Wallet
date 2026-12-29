@@ -508,6 +508,35 @@ pub fn same_account(a: &DescriptorPair, b: &DescriptorPair) -> bool {
     canon(&a.external) == canon(&b.external) && canon(&a.internal) == canon(&b.internal)
 }
 
+/// Whether two single-key descriptor pairs pay to the same coins even when
+/// their key origins are written differently, or one has none: same script
+/// type and same account key, on both the receive and the change branch.
+/// (`same_account` also wants the `[fingerprint/path]` part to agree.)
+/// Never true for multisig or anything else with more than one key.
+pub fn same_coins(a: &DescriptorPair, b: &DescriptorPair) -> bool {
+    let key = |d: &str| -> Option<(String, String)> {
+        let parsed = Descriptor::<DescriptorPublicKey>::from_str(d).ok()?;
+        let mut keys = Vec::new();
+        parsed.for_each_key(|k| {
+            keys.push(k.clone());
+            true
+        });
+        let [DescriptorPublicKey::XPub(x)] = keys.as_slice() else {
+            return None;
+        };
+        // The script around the key: `wpkh`, `sh(wpkh`, `tr`, `pkh`.
+        let shape = d.rsplit_once('(')?.0.to_string();
+        Some((shape, format!("{}/{}", x.xkey, x.derivation_path)))
+    };
+    let same = |x: &str, y: &str| matches!((key(x), key(y)), (Some(p), Some(q)) if p == q);
+    same(&a.external, &b.external) && same(&a.internal, &b.internal)
+}
+
+/// Whether a descriptor pair is one key (not a vault or another script).
+pub fn is_single_key(pair: &DescriptorPair) -> bool {
+    !matches!(script_label(pair), "Multisig" | "Custom")
+}
+
 /// One line for the pair, `<0;1>` multipath, that [`import`] reads back.
 pub fn multipath(pair: &DescriptorPair) -> String {
     if is_decaying(&pair.external) {
@@ -718,6 +747,49 @@ mod tests {
         assert_eq!(import(&multipath(&h), Network::Bitcoin).unwrap(), h);
         let other = hot_single_sig(&master(), Network::Bitcoin, 1).unwrap();
         assert!(!same_account(&pair, &other));
+    }
+
+    #[test]
+    fn same_coins_looks_past_the_key_origin_but_not_the_key_or_script() {
+        let pair = hot_single_sig(&master(), Network::Bitcoin, 0).unwrap();
+        assert!(same_coins(&pair, &pair));
+        // The same account written without its `[fingerprint/path]`, and
+        // with another wallet's fingerprint in it.
+        let strip = |d: &str| {
+            let (a, rest) = d.split_once('[').unwrap();
+            format!("{a}{}", rest.split_once(']').unwrap().1)
+        };
+        let bare = DescriptorPair { external: strip(&pair.external), internal: strip(&pair.internal) };
+        validate(&bare).unwrap();
+        assert!(!same_account(&pair, &bare));
+        assert!(same_coins(&pair, &bare) && same_coins(&bare, &pair));
+        let fp = fingerprints(&pair.external).unwrap().remove(0);
+        let other_fp = DescriptorPair {
+            external: pair.external.replace(&fp, "00000001"),
+            internal: pair.internal.replace(&fp, "00000001"),
+        };
+        assert!(same_coins(&pair, &other_fp));
+        // Another account, another address type, a swapped change branch: no.
+        assert!(!same_coins(&pair, &hot_single_sig(&master(), Network::Bitcoin, 1).unwrap()));
+        let tr = DescriptorPair {
+            external: pair.external.replacen("wpkh(", "tr(", 1),
+            internal: pair.internal.replacen("wpkh(", "tr(", 1),
+        };
+        validate(&tr).unwrap();
+        assert!(!same_coins(&pair, &tr));
+        let nested = DescriptorPair {
+            external: format!("sh({})", pair.external),
+            internal: format!("sh({})", pair.internal),
+        };
+        validate(&nested).unwrap();
+        assert!(!same_coins(&pair, &nested) && same_coins(&nested, &nested));
+        let crossed = DescriptorPair { external: pair.external.clone(), internal: pair.external.clone() };
+        assert!(!same_coins(&pair, &crossed));
+        // A vault is never "one key".
+        let k = |n| multisig_cosigner_key(&master(), Network::Bitcoin, n).unwrap();
+        let vault = multisig(2, &[k(0), k(1)]).unwrap();
+        assert!(!same_coins(&vault, &vault));
+        assert!(!is_single_key(&vault) && is_single_key(&pair) && is_single_key(&nested));
     }
 
     #[test]

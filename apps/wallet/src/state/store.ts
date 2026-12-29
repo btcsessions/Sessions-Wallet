@@ -1,5 +1,5 @@
 import { applyTheme, THEMES, type Appearance, type ThemeId } from "../theme";
-import { adoptAccounts, defaultPrivateModules } from "../modules/adopt";
+import { adoptAccounts, defaultPrivateModules, retypeCards } from "../modules/adopt";
 import { pinPrompt } from "../components/PinPrompt";
 import { noteMintCounts, setBalancesHidden } from "../format";
 import { create } from "zustand";
@@ -15,7 +15,7 @@ export type SheetName =
   | { name: "move"; from?: string; to?: string; amount?: number }
   | { name: "gallery"; screen?: "spend" | "trade" }
   /** `thenSecure`: adding a hardware wallet from an inheritance vault's "Secure funds", which then carries on to the move. */
-  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string; device?: string }
+  | { name: "add-account"; kind: "multisig" | "hardware" | "watchOnly" | "ecash" | "savings" | "liquid"; thenSecure?: string; device?: string; /** Connect to spend: the watch-only account to connect a device to. */ connect?: string }
   | { name: "hw-compare"; device?: string; from?: "add"; thenSecure?: string }
   /** Inheritance vaults: set one up, reset its timer, the heir's key check and "Secure funds". */
   /** Basic mode's hardware suggestion: the short explanation. */
@@ -441,7 +441,11 @@ export const useWallet = create<State>((set, get) => {
         if (get().privateOpen !== inPrivate) return;
         // The private screen has modules of its own; everything else about
         // the layout (Advanced mode…) is the wallet's.
-        const layout = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
+        const loaded = inPrivate ? { ...ownLayout, modules: view!.modules ?? defaultPrivateModules(accounts, ownLayout) } : ownLayout;
+        // A watch-only account that became a hardware account (here or on a
+        // linked device) keeps its card, as the device's kind.
+        const retyped = loaded ? retypeCards(accounts, loaded.modules) : null;
+        const layout = retyped ? { ...loaded, modules: retyped } : loaded;
         noteMintCounts(ecashMints.reduce<Record<string, number>>((n, m) => ({ ...n, [m.wallet]: (n[m.wallet] ?? 0) + 1 }), {}));
         // The private total can take in the home screen's wallets too:
         // asked for only then, summed here, kept in memory only.
@@ -449,6 +453,9 @@ export const useWallet = create<State>((set, get) => {
         const homeTotal = wantsHome ? (await a.accounts().catch(() => [] as AccountInfo[])).reduce((s, x) => s + x.balance.confirmed + x.balance.pendingIn, 0) : null;
         if (get().privateOpen !== inPrivate) return;
         set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints, homeTotal, inherit });
+        // Saved where it lives (the private screen's only once it has been
+        // customised: the default one is worked out from the accounts).
+        if (retyped && layout && (!inPrivate || view!.modules)) await persistLayout(layout);
         // Accounts added on a linked device get a card here too (never
         // private ones: they have no place on the home screen).
         if (layout && !inPrivate) {
