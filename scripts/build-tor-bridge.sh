@@ -38,6 +38,13 @@ if [[ "$TRIPLE" == *-linux-android* ]]; then
   export "AR_${TRIPLE//-/_}=$BIN/llvm-ar"
 fi
 
+# Build the xz (lzma) code into the library. Left alone, its build script
+# links whatever copy the build machine has: on the Mac build machine that is
+# Homebrew's (/opt/homebrew/opt/xz/lib/liblzma.5.dylib), which a person's Mac
+# doesn't have, so the library wouldn't load there and the wallet said "Tor
+# isn't included in this build" (found on 0.1.115, 2026-12-29).
+export LZMA_API_STATIC=1
+
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HERE/target/tor-bridge}"
 ( cd "$CRATE" && cargo build --release --locked --lib ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} )
 
@@ -62,6 +69,13 @@ case "$(uname -s)" in
     cp "$DIR/libtor_bridge.dylib" "$OUT/"
     # Loaded by path from Contents/Frameworks.
     install_name_tool -id "@rpath/libtor_bridge.dylib" "$OUT/libtor_bridge.dylib"
+    # It may only need what every Mac has. Anything from the build machine
+    # (Homebrew, /usr/local) would make it fail to load on a person's Mac.
+    otool -L "$OUT/libtor_bridge.dylib"
+    if otool -L "$OUT/libtor_bridge.dylib" | tail -n +2 | awk '{print $1}' | grep -v -e '^@rpath/libtor_bridge.dylib$' -e '^/usr/lib/' -e '^/System/Library/'; then
+      echo "libtor_bridge.dylib needs a library that isn't part of macOS (above). It would not load on a person's Mac." >&2
+      exit 1
+    fi
     ;;
   Linux) cp "$DIR/libtor_bridge.so" "$OUT/" ;;
   *) cp "$DIR/tor_bridge.dll" "$OUT/" ;;
