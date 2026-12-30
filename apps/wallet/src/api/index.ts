@@ -315,6 +315,8 @@ export interface WalletApi {
   layout(): Promise<Layout>;
   saveLayout(layout: Layout): Promise<void>;
   btcPrice(currency: string): Promise<number | null>;
+  /** What a bitcoin cost at a past moment (unix seconds), or null when that can't be had. One request: keep the answer. */
+  btcPriceAt(currency: string, at: number): Promise<number | null>;
   feeRates(): Promise<FeeRates>;
   settings(): Promise<Settings>;
   /** Applied the next time the wallet unlocks. */
@@ -647,6 +649,8 @@ export interface WalletApi {
   bitcoinwellPayTarget(id: string): Promise<string>;
   bitcoinwellPaid(payment: Omit<WellBillPayment, "address" | "at">): Promise<BitcoinWellView>;
   bitcoinwellHistory(id: string): Promise<WellBillPayment[]>;
+  /** Keep a looked-up figure for one line of a payee's history, so it is asked for once. */
+  bitcoinwellNotePrice(id: string, at: number, sats: number, currency: string, cents: number): Promise<WellBillPayment[]>;
 
   // Hodl Hodl (Buy/Sell screen): buying from another person through its API.
   hodlState(): Promise<HodlView>;

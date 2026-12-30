@@ -394,7 +394,9 @@ pub async fn paid(state: &AppState, mut p: BillPayment) -> Result<View> {
     let payee = shared.payees.get(&p.payee).ok_or_else(|| Error::Invalid("That payee isn't saved any more".into()))?;
     p.address = payee.address.clone();
     p.at = now();
-    p.currency = p.currency.chars().filter(|c| c.is_ascii_alphabetic()).take(4).collect::<String>().to_uppercase();
+    p.tidy();
+    // Only what the wallet priced when sending is "recorded".
+    p.fiat_about.clear();
     p.account_name = p.account_name.chars().filter(|c| !c.is_control()).take(60).collect();
     change(state, |d| {
         d.history.insert(0, p);
@@ -402,6 +404,21 @@ pub async fn paid(state: &AppState, mut p: BillPayment) -> Result<View> {
         Ok(())
     })
     .await
+}
+
+/// Keep the looked-up figure for one line of a payee's history, in a
+/// currency that wasn't recorded when it was sent (so it is asked for once).
+pub async fn note_price(state: &AppState, id: &str, at: u64, sats: u64, currency: &str, cents: u64) -> Result<Vec<BillPayment>> {
+    let id = id.to_string();
+    let currency = currency.to_string();
+    change(state, |d| {
+        if let Some(h) = d.history.iter_mut().find(|h| h.payee == id && h.at == at && h.sats == sats) {
+            h.note_about(&currency, cents);
+        }
+        Ok(())
+    })
+    .await?;
+    history(state, &id).await
 }
 
 pub async fn history(state: &AppState, id: &str) -> Result<Vec<BillPayment>> {
@@ -556,6 +573,12 @@ pub async fn bitcoinwell_pay_target(state: State<'_, AppState>, id: String) -> R
 pub async fn bitcoinwell_paid(state: State<'_, AppState>, payment: BillPayment) -> Result<View> {
     unlocked(&state).await?;
     paid(&state, payment).await
+}
+
+#[tauri::command]
+pub async fn bitcoinwell_note_price(state: State<'_, AppState>, id: String, at: u64, sats: u64, currency: String, cents: u64) -> Result<Vec<BillPayment>> {
+    unlocked(&state).await?;
+    note_price(&state, &id, at, sats, &currency, cents).await
 }
 
 #[tauri::command]

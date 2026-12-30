@@ -11447,3 +11447,225 @@ textarea.pos-field.rs-text {
   line-height: 1.45;
   color: var(--label-2);
 }
+
+/* Bill history (0.1.117): rows that show they open, and a money figure that switches currency. */
+.bw-sent-head {
+  gap: 10px;
+  align-items: center;
+}
+.bw-sent-open {
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.bw-sent-amount {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: none;
+  min-width: 0;
+  max-width: calc(100% - 100px);
+}
+.bw-sent-open {
+  align-self: stretch;
+  justify-content: center;
+}
+.bw-sent-open > span {
+  white-space: nowrap;
+}
+.bw-fiat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bw-fiat.plain {
+  padding: 0;
+  min-height: 0;
+  background: none;
+}
+.bw-sent-chev {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label-3);
+  transition: transform 0.15s ease;
+}
+.bw-sent.open .bw-sent-chev {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bw-sent-chev {
+    transition: none;
+  }
+}
+
+/* RoboSats (0.1.117): every wait says there is nothing to do, and what comes next. */
+.rs-info {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: -6px 0 -6px 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--accent);
+  vertical-align: middle;
+}
+.rs-idle {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--label-2);
+}
+.rs-idle b {
+  color: var(--label);
+  font-weight: 600;
+}
+.rs-next {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 4px 0 44px;
+  padding: 12px 14px;
+  border: 1.5px dashed var(--separator);
+  border-radius: var(--r-control, 12px);
+}
+.rs-next-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--label-3);
+}
+.rs-next-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--label);
+}
+.rs-clock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 14px 4px 0;
+  padding: 12px 14px;
+  border-radius: var(--r-control, 12px);
+  background: var(--card);
+}
+.rs-clock-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 15px;
+}
+.rs-clock-line .num {
+  font-family: var(--font-number);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rs-checked,
+.rs-calm {
+  margin: 12px 4px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--label-3);
+}
+.rs-calm {
+  color: var(--label-2);
+}
+.rs-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--r-control, 12px);
+  background: color-mix(in srgb, var(--green) 14%, var(--card));
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.rs-back svg {
+  flex: none;
+}
+.rs-moved {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--r-control, 12px);
+  background: var(--card);
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  box-shadow: inset 0 0 0 1px var(--separator);
+}
+.rs-moved.act {
+  background: color-mix(in srgb, var(--accent) 14%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.rs-moved.ok {
+  background: color-mix(in srgb, var(--green) 12%, var(--card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 45%, transparent);
+}
+.rs-moved > svg {
+  flex: none;
+  color: var(--label-3);
+}
+.rs-moved-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--label) 10%, transparent);
+}
+.rs-moved.act .rs-moved-mark {
+  background: var(--accent);
+  color: #fff;
+}
+.rs-moved.ok .rs-moved-mark {
+  background: var(--green);
+  color: #fff;
+}
+.rs-moved b {
+  font-weight: 600;
+  line-height: 1.3;
+}
+/* An error line under a list (the chat) sat 6 px up, on the last message's name and time. */
+.hh-chat + .hh-link-error,
+.hh-steps + .hh-link-error {
+  margin-top: 8px;
+}

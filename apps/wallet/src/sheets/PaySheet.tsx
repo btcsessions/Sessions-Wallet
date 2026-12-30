@@ -9,7 +9,7 @@ import { AmountInput, FeePicker, HoldButton, QuoteNotes, Sheet, SpendStyleSwitch
 import { Dropdown, accountOptions } from "../components/Dropdown";
 import { CoinList } from "../components/Coins";
 import { METHOD_LABEL, errorText, formatFiat, formatSats, held } from "../format";
-import { useWallet } from "../state/store";
+import { useWallet, type SheetName } from "../state/store";
 import { useTrade } from "../state/trade";
 import { usePrivateOffered } from "../state/ecash";
 import { RoutePreview } from "./RoutePreview";
@@ -60,9 +60,11 @@ export interface BillBeingPaid {
   sats: number;
   fiatCents: number | null;
   currency: string;
+  /** What a bitcoin costs right now in each currency the wallet prices (CAD always among them when it could be had). */
+  rates?: Record<string, number>;
 }
 
-export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: string; from?: string; bill?: BillBeingPaid }) {
+export function PaySheet({ prefill, from: initialFrom, bill, returnTo }: { prefill?: string; from?: string; bill?: BillBeingPaid; returnTo?: { done: SheetName; cancel: SheetName } }) {
   const { accounts, close, notify, refresh, price, currency, open } = useWallet();
   const contacts = useWallet((s) => s.synced.contacts);
   const [step, setStep] = useState<Step>("input");
@@ -248,13 +250,17 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
       setStep("review");
     }
   }, [bill, request, fixedAmount, step]);
+  // Closed by any route, a payment made for another screen goes back to it.
+  const leave = returnTo ? () => open(returnTo.cancel) : undefined;
   const backToBill = () => bill && open({ name: "bitcoinwell", page: "pay", payee: bill.payee });
   /** Keep what was sent to the payee, for its history. A failure here must not look like a failed payment. */
   const noteBill = async (payment: string | null) => {
     if (!bill) return;
     const payer = accounts.find((a) => a.id === from) ?? accounts.find((a) => a.id === plan?.legs[0]?.from);
     try {
-      await useTrade.getState().billPaid({ payee: bill.payee, sats: amount ?? bill.sats, fiatCents: bill.fiatCents, currency: bill.currency, account: payer?.id ?? "", accountName: payer?.name ?? "", payment });
+      const sats = amount ?? bill.sats;
+      const fiat = Object.fromEntries(Object.entries(bill.rates ?? {}).filter(([, p]) => p > 0).map(([c, p]) => [c, Math.round((sats / 1e8) * p * 100)]));
+      await useTrade.getState().billPaid({ payee: bill.payee, sats, fiatCents: bill.fiatCents, currency: bill.currency, account: payer?.id ?? "", accountName: payer?.name ?? "", payment, fiat });
     } catch {
       notify("error", "Sent, but it couldn't be added to this payee's history. It is in the account's own activity.");
     }
@@ -280,7 +286,10 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
         setStep("sign");
       } else {
         await noteBill(ex.payments.filter((p) => p.direction === "outgoing").at(-1)?.id ?? null);
-        setStep("done");
+        // A payment made for another screen (a RoboSats bond or hold) goes
+        // straight back to it: "Sent" would be the wrong word for a hold.
+        if (returnTo) open(returnTo.done);
+        else setStep("done");
       }
     });
 
@@ -296,6 +305,8 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
         throw e;
       }
       await refresh();
+      // A bill paid privately is a bill paid: it belongs in its payee's history too (0.1.117).
+      await noteBill(null);
       setStep("done");
     });
 
@@ -310,7 +321,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
   if (step === "done") {
     const newAddress = request?.type === "lightningAddress" && !contact ? request.address : null;
     return (
-      <Sheet title="Sent">
+      <Sheet onClose={leave} title="Sent">
         <div className="center-screen" style={{ minHeight: 0, padding: "28px 0", textAlign: "center" }}>
           <div style={{ margin: "0 auto 14px" }}>
             <SuccessCheck size={84} />
@@ -339,6 +350,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
   if (bill && step === "input") {
     return (
       <Sheet
+        onClose={leave}
         title={`Pay ${bill.name}`}
         left={
           <button className="text-button" onClick={backToBill}>
@@ -357,6 +369,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
     const payer = accounts.find((a) => a.id === from);
     return (
       <Sheet
+        onClose={leave}
         title="Amount"
         left={
           <button className="text-button" onClick={() => setStep("input")}>
@@ -405,6 +418,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
     const total = prepared ? prepared.quote.amountSat + prepared.quote.feeSat : null;
     return (
       <Sheet
+        onClose={leave}
         title="Review"
         left={
           <button className="text-button" onClick={() => (bill ? backToBill() : setStep(fixedAmount ? "input" : "amount"))}>
@@ -412,7 +426,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
           </button>
         }
         right={
-          <button className="text-button" onClick={close}>
+          <button className="text-button" onClick={leave ?? close}>
             Cancel
           </button>
         }
@@ -570,7 +584,7 @@ export function PaySheet({ prefill, from: initialFrom, bill }: { prefill?: strin
 
   // Step: input
   return (
-    <Sheet title="Send">
+    <Sheet onClose={leave} title="Send">
       <p className="group-label">Send to</p>
       <div className="group">
         <label className="cell">

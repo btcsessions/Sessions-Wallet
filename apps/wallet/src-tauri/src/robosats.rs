@@ -45,6 +45,11 @@ const LOCAL_LABEL: &[u8] = b"robosats-local";
 const ROOT_INDEX: u32 = 0x72_6f_62;
 const OFFERS_FOR: Duration = Duration::from_secs(60);
 const TRADE_EVERY: Duration = Duration::from_secs(5);
+/// Right after the person acts on a trade (a confirm, a hold handed to the
+/// pay screen), its coordinator is asked this often, for this long. Then
+/// back to `TRADE_EVERY`: a coordinator is somebody's small server.
+const QUICK_EVERY: Duration = Duration::from_secs(2);
+const QUICK_FOR: Duration = Duration::from_secs(45);
 /// How long one coordinator is waited on for its offers.
 const OFFERS_WAIT: Duration = Duration::from_secs(40);
 const TERMS_FOR: Duration = Duration::from_secs(600);
@@ -105,6 +110,9 @@ struct Heard {
     offers: HashMap<(u64, u64), (Instant, OffersView)>,
     terms: HashMap<String, (Instant, Info, HashMap<u64, Limit>)>,
     orders: HashMap<String, (Instant, Order)>,
+    /// A trade the person just did something on: looked at more often for a
+    /// short while, so the screen moves when the coordinator does.
+    quick: HashMap<String, Instant>,
     watch: Vec<Watched>,
 }
 
@@ -121,12 +129,29 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// What the screen says when a coordinator didn't answer. Plain words: the
+/// HTTP library's own ("error sending request") and the wallet's general
+/// "network mismatch:" mean nothing to a person in a trade (0.1.117).
+const UNREACHABLE: &str = "Couldn't reach the coordinator just now. Your trade is safe.";
+const NO_TOR: &str = "Couldn't connect privately just now.";
+
 fn rs(e: sessions_robosats::Error) -> Error {
     match e {
-        sessions_robosats::Error::Tor(_) => Error::Network(e.to_string()),
-        sessions_robosats::Error::Unreachable(_) => Error::Network(e.to_string()),
+        sessions_robosats::Error::Tor(why) => {
+            tracing::info!("robosats: Tor: {why}");
+            Error::Invalid(NO_TOR.into())
+        }
+        sessions_robosats::Error::Unreachable(why) => {
+            tracing::info!("robosats: unreachable: {why}");
+            Error::Invalid(UNREACHABLE.into())
+        }
         other => Error::Invalid(other.to_string()),
     }
+}
+
+/// The request may or may not have arrived: the coordinator wasn't heard.
+fn unheard(e: &sessions_robosats::Error) -> bool {
+    matches!(e, sessions_robosats::Error::Tor(_) | sessions_robosats::Error::Unreachable(_))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -281,7 +306,7 @@ fn tor_view() -> TorView {
 
 /// Tor's local port, started if need be, for RoboSats alone.
 fn port() -> Result<u16> {
-    sessions_tor::hold().map_err(|e| Error::Network(format!("Couldn't connect privately: {e}")))
+    sessions_tor::hold().map_err(|e| Error::Invalid(format!("Couldn't connect privately: {e}")))
 }
 
 fn client() -> Result<Client> {
@@ -366,11 +391,40 @@ pub struct TradeView {
     pub alert: bool,
     /// The robot is gone: nothing more can be done on this trade from here.
     pub retired: bool,
+    /// When the coordinator was last heard about this trade (unix seconds).
+    pub checked_at: Option<u64>,
+    /// The wallet is looking more often for a moment, after something the
+    /// person did.
+    pub quick: bool,
 }
 
-fn trade_view(t: &Trade, order: Order) -> TradeView {
+fn quick(key: &str) -> bool {
+    heard(|h| h.quick.get(key).is_some_and(|at| at.elapsed() < QUICK_FOR))
+}
+
+fn hurry(key: &str) {
+    heard(|h| {
+        h.quick.retain(|_, at| at.elapsed() < QUICK_FOR);
+        h.quick.insert(key.to_string(), Instant::now());
+    });
+}
+
+fn trade_view(t: &Trade, mut order: Order) -> TradeView {
     let ppm = if t.ppm == 0 { ROUTING_PPM } else { t.ppm };
+    // A coordinator names the bond's and the held sats' amounts only while
+    // their invoices are on offer; afterwards those fields read 0. The
+    // screen is given what this phone kept (0.1.117: it showed "0 sats").
+    if order.bond_satoshis == 0 {
+        order.bond_satoshis = t.bond_sats;
+    }
+    if order.escrow_satoshis == 0 {
+        order.escrow_satoshis = t.escrow_sats;
+    }
+    let key = t.key();
+    let checked_at = heard(|h| h.orders.get(&key).map(|(at, _)| now().saturating_sub(at.elapsed().as_secs())));
     TradeView {
+        checked_at,
+        quick: quick(&key),
         brief: brief(t),
         alias: t.alias.clone(),
         payout_sats: federation::payout_sats(order.invoice_amount, ppm),
@@ -489,7 +543,7 @@ pub async fn offers(state: &AppState, currency: &str, selling: bool) -> Result<O
             // slow coordinator mustn't hold up the others' offers.
             let base = c.base();
             let both = async { tokio::join!(client.book(&base, id, kind), terms(&client, c)) };
-            let (book, terms) = tokio::time::timeout(OFFERS_WAIT, both).await.map_err(|_| Error::Network("no answer in time".into()))?;
+            let (book, terms) = tokio::time::timeout(OFFERS_WAIT, both).await.map_err(|_| Error::Invalid("no answer in time".into()))?;
             // A coordinator's fee is on its info page; without it the offers still show.
             let fee = terms.map(|(i, _)| i.taker_fee).unwrap_or(0.0);
             Ok::<_, Error>((c, book.map_err(rs)?, fee))
@@ -509,7 +563,7 @@ pub async fn offers(state: &AppState, currency: &str, selling: bool) -> Result<O
         }
     }
     if view.answered.is_empty() {
-        return Err(Error::Network("Couldn't connect privately: no RoboSats coordinator answered over Tor.".into()));
+        return Err(Error::Invalid("Couldn't connect privately: no RoboSats coordinator answered over Tor.".into()));
     }
     // Best price for the person first: highest when selling, lowest when buying.
     view.offers.sort_by(|a, b| if selling { b.order.premium.total_cmp(&a.order.premium) } else { a.order.premium.total_cmp(&b.order.premium) });
@@ -605,7 +659,8 @@ async fn refresh(state: &AppState, t: &Trade, force: bool) -> Result<TradeView> 
         return Ok(trade_view(t, order));
     };
     if !force {
-        if let Some(o) = heard(|h| h.orders.get(&key).filter(|(at, _)| at.elapsed() < TRADE_EVERY).map(|(_, o)| o.clone())) {
+        let every = if quick(&key) { QUICK_EVERY } else { TRADE_EVERY };
+        if let Some(o) = heard(|h| h.orders.get(&key).filter(|(at, _)| at.elapsed() < every).map(|(_, o)| o.clone())) {
             return Ok(trade_view(t, o));
         }
     }
@@ -726,7 +781,7 @@ async fn pick(client: &Client, currency: u64, low: f64, high: f64) -> Result<(&'
         }
     }
     if !reached {
-        return Err(Error::Network("Couldn't connect privately: no RoboSats coordinator answered over Tor.".into()));
+        return Err(Error::Invalid("Couldn't connect privately: no RoboSats coordinator answered over Tor.".into()));
     }
     Err(Error::Invalid("No coordinator takes an offer of that size in that currency. Try a smaller amount.".into()))
 }
@@ -807,8 +862,36 @@ pub async fn act(state: &AppState, key: &str, action: &str) -> Result<TradeView>
     // Cancelling names the status the person was looking at, so a trade that
     // moved on meanwhile isn't cancelled by a stale screen.
     let extra = if action == "cancel" { serde_json::json!({ "cancel_status": t.status }) } else { serde_json::json!({}) };
-    client()?.act(&c.base(), t.order_id, &Auth { token_b91: &b91, keys: None }, action, &signature, extra).await.map_err(rs)?;
-    refresh(state, &t, true).await
+    hurry(key);
+    match client()?.act(&c.base(), t.order_id, &Auth { token_b91: &b91, keys: None }, action, &signature, extra).await {
+        Ok(_) => refresh(state, &t, true).await,
+        // No answer: it may have arrived all the same (a coordinator can
+        // take longer over a confirm than Tor waits). The action is never
+        // sent again by itself: look at the trade, and say which it was.
+        Err(e) if unheard(&e) => {
+            tracing::info!("robosats: no answer to {action}: {e}");
+            match refresh(state, &t, true).await {
+                Ok(v) if acted(action, t.status, &v.order) => Ok(v),
+                Ok(_) => Err(Error::Invalid("That didn't reach the coordinator. Nothing has changed: try again.".into())),
+                Err(_) => Err(Error::Invalid("Couldn't reach the coordinator just now. Your trade is safe. Give it a moment, then look again before trying once more.".into())),
+            }
+        }
+        Err(e) => Err(rs(e)),
+    }
+}
+
+/// After an action nobody answered: does the trade show that it happened?
+fn acted(action: &str, was: u64, now: &Order) -> bool {
+    match action {
+        "pause" => now.status != was,
+        "cancel" => now.status != was || now.pending_cancel,
+        "dispute" => matches!(now.status, DISPUTE | DISPUTE_WAITING),
+        "undo_confirm" => now.status == CHAT,
+        // Buying, "I've sent it" moves the trade to FIAT_SENT; selling,
+        // "I got it" moves it on from there.
+        "confirm" => now.status != was && now.status >= FIAT_SENT,
+        _ => false,
+    }
 }
 
 /// A dispute statement, as the coordinator will read it.
@@ -844,6 +927,7 @@ async fn spending(state: &AppState) -> Result<sessions_core::AccountId> {
 /// routed, so allow the coordinator more for routing (the person gets
 /// slightly less).
 pub async fn payout(state: &AppState, key: &str, bigger: bool) -> Result<TradeView> {
+    hurry(key);
     unlocked(state).await?;
     let t = find(state, key).await?;
     let robot = live(&t)?;
@@ -892,8 +976,10 @@ pub async fn handed(state: &AppState, key: &str, escrow: bool) -> Result<()> {
             }
         }
     })
-    .await
-    .map(|_| ())
+    .await?;
+    // The hold shows with the coordinator a moment after it is paid.
+    hurry(&key);
+    Ok(())
 }
 
 /// A payment from Spending that RoboSats only holds: its amount and the
@@ -1293,6 +1379,65 @@ mod tests {
         let mut other = Trade { maker: false, ..trade() };
         absorb(&mut other, &Order { id: 0, status: PUBLIC, ..Order::default() }, 10);
         assert!(other.open());
+    }
+
+    /// 0.1.117, from Ben's first real sale: the bond read "0 sats" on every
+    /// step after it was paid, because a coordinator names the amount only
+    /// while the invoice is on offer.
+    #[test]
+    fn the_screen_is_given_the_amounts_this_phone_kept() {
+        let mut t = trade();
+        absorb(&mut t, &Order { id: 41, status: WAITING_BOTH, is_maker: true, is_seller: true, bond_satoshis: 4269, escrow_satoshis: 142_570, ..Order::default() }, 2000);
+        // Later answers carry neither amount.
+        let later = Order { id: 41, status: CHAT, is_maker: true, is_seller: true, ..Order::default() };
+        absorb(&mut t, &later, 2100);
+        let v = trade_view(&t, later.clone());
+        assert_eq!((v.order.bond_satoshis, v.order.escrow_satoshis), (4269, 142_570));
+        // What the coordinator does say wins.
+        let v = trade_view(&t, Order { bond_satoshis: 5000, ..later });
+        assert_eq!(v.order.bond_satoshis, 5000);
+        // Nothing heard about this trade yet in this run: no "checked" time.
+        assert_eq!((v.checked_at, v.quick), (None, false));
+    }
+
+    #[test]
+    fn a_trade_just_acted_on_is_looked_at_more_often_for_a_while() {
+        let key = "test-quick/1";
+        assert!(!quick(key));
+        hurry(key);
+        assert!(quick(key));
+        assert!(!quick("test-quick/2"));
+        assert!(QUICK_EVERY < TRADE_EVERY && QUICK_EVERY >= Duration::from_secs(2));
+    }
+
+    /// An action nobody answered is never sent again by the wallet: it looks
+    /// at the trade and says whether it happened.
+    #[test]
+    fn an_unanswered_action_is_judged_by_what_the_trade_then_shows() {
+        let at = |status| Order { status, ..Order::default() };
+        // Selling, "I got it" at FIAT_SENT: went through only if the trade moved on.
+        assert!(acted("confirm", FIAT_SENT, &at(PAYING)));
+        assert!(acted("confirm", FIAT_SENT, &at(DONE)));
+        assert!(!acted("confirm", FIAT_SENT, &at(FIAT_SENT)));
+        // Buying, "I've sent it" at CHAT.
+        assert!(acted("confirm", CHAT, &at(FIAT_SENT)));
+        assert!(!acted("confirm", CHAT, &at(CHAT)));
+        assert!(acted("undo_confirm", FIAT_SENT, &at(CHAT)));
+        assert!(!acted("undo_confirm", FIAT_SENT, &at(FIAT_SENT)));
+        assert!(acted("dispute", FIAT_SENT, &at(DISPUTE)));
+        assert!(!acted("dispute", FIAT_SENT, &at(FIAT_SENT)));
+        assert!(acted("cancel", CHAT, &Order { status: CHAT, pending_cancel: true, ..Order::default() }));
+        assert!(acted("cancel", PUBLIC, &at(CANCELLED)));
+        assert!(!acted("cancel", CHAT, &at(CHAT)));
+        assert!(acted("pause", PUBLIC, &at(PAUSED)));
+        assert!(!acted("rate", DONE, &at(DONE)));
+        // And the words a person sees never carry the library's or the wallet's general prefix.
+        for e in [sessions_robosats::Error::Unreachable("error sending request".into()), sessions_robosats::Error::Tor("no port".into())] {
+            assert!(unheard(&e));
+            let said = rs(e).to_string();
+            assert!(!said.contains("network mismatch") && !said.contains("error sending request"), "{said}");
+        }
+        assert!(!unheard(&sessions_robosats::Error::Refused { code: 1029, message: "no".into() }));
     }
 
     #[test]

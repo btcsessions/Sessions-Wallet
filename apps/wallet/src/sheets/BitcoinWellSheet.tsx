@@ -708,8 +708,9 @@ function Why({ onBack }: { onBack: () => void }) {
 }
 
 function payeeSub(p: WellSaved): string {
-  const paid = p.lastPaid ? `paid ${day(p.lastPaid)}` : "not paid yet";
-  return p.biller ? `${p.biller} · ${paid}` : paid.charAt(0).toUpperCase() + paid.slice(1);
+  // What this wallet sent, never whether the bill itself is paid: it can't know that.
+  const paid = p.lastPaid ? `Last paid ${day(p.lastPaid)}` : "No payments yet";
+  return p.biller ? `${p.biller} · ${paid}` : paid;
 }
 
 /** Your payees. The orange button pays; the rest of the row opens the payee and what was sent to it. */
@@ -818,6 +819,7 @@ function AddPayee({ go }: { go: (v: BillView) => void }) {
 /** How much, and from where. Then the wallet's normal review, with the address shown in full. */
 function PayBill({ payee, go }: { payee: WellSaved; go: (v: BillView) => void }) {
   const { accounts, layout, price, currency, open } = useWallet();
+  const prices = useWallet((s) => s.prices);
   const [amount, setAmount] = useState<number | null>(null);
   const payers = useMemo(() => activeAccounts(accounts, layout).filter((a) => a.pays.includes("bitcoinAddress")), [accounts, layout]);
   const [from, setFrom] = useState<string | null>(null);
@@ -830,8 +832,18 @@ function PayBill({ payee, go }: { payee: WellSaved; go: (v: BillView) => void })
     run(async () => {
       if (!amount || !payer) return;
       // The address comes from the wallet's own check of what this phone confirmed, at this moment.
-      const address = await (await api()).bitcoinwellPayTarget(payee.id);
-      open({ name: "pay", prefill: `bitcoin:${address}?amount=${(amount / 1e8).toFixed(8)}`, from: payer.id, bill: { payee: payee.id, name: payee.name, sats: amount, fiatCents: cents, currency } });
+      const a = await api();
+      const address = await a.bitcoinwellPayTarget(payee.id);
+      // The payment is noted in every currency the wallet has a price for,
+      // and in the bill's own (CAD), so its history can show any of them.
+      const rates: Record<string, number> = {};
+      for (const [c, p] of Object.entries(prices)) if (p) rates[c] = p;
+      if (price) rates[currency] = price;
+      if (!rates[BILL_CURRENCY]) {
+        const cad = await a.btcPrice(BILL_CURRENCY).catch(() => null);
+        if (cad) rates[BILL_CURRENCY] = cad;
+      }
+      open({ name: "pay", prefill: `bitcoin:${address}?amount=${(amount / 1e8).toFixed(8)}`, from: payer.id, bill: { payee: payee.id, name: payee.name, sats: amount, fiatCents: cents, currency, rates } });
     });
 
   return (
@@ -878,10 +890,71 @@ function PayBill({ payee, go }: { payee: WellSaved; go: (v: BillView) => void })
 }
 
 /** One payment this phone sent: its line, and on a tap where it came from, its fee and its transaction id. */
-function Sent({ h }: { h: WellBillPayment }) {
+/** Every Bitcoin Well bill is a Canadian one, so that is the currency its history starts in. */
+const BILL_CURRENCY = "CAD";
+const UNIT_KEY = "sw.well.unit";
+
+/** The currency a payee's history is shown in: CAD until the person taps to another, then remembered on this device. */
+function useBillUnit(): [string, string[], () => void] {
+  const currencies = useWallet((s) => s.currencies);
+  const list = useMemo(() => [BILL_CURRENCY, ...currencies.filter((c) => c !== BILL_CURRENCY)], [currencies]);
+  const [unit, setUnit] = useState(() => {
+    try {
+      return localStorage.getItem(UNIT_KEY) || BILL_CURRENCY;
+    } catch {
+      return BILL_CURRENCY;
+    }
+  });
+  const shown = list.includes(unit) ? unit : BILL_CURRENCY;
+  const next = () => {
+    const to = list[(list.indexOf(shown) + 1) % list.length];
+    setUnit(to);
+    try {
+      localStorage.setItem(UNIT_KEY, to);
+    } catch {
+      // Not kept this time: it still switches.
+    }
+  };
+  return [shown, list, next];
+}
+
+/** A payment's figure in a currency: as recorded when sent, or looked up since ("about"). Null: not known. */
+function figure(h: WellBillPayment, unit: string): { cents: number; about: boolean } | null {
+  const recorded = h.fiat?.[unit] ?? (h.currency === unit ? h.fiatCents : null);
+  if (recorded !== null && recorded !== undefined) return { cents: recorded, about: false };
+  const about = h.fiatAbout?.[unit];
+  return about !== undefined ? { cents: about, about: true } : null;
+}
+
+// Past prices are asked for one at a time, and each line and currency once.
+let priceQueue: Promise<unknown> = Promise.resolve();
+const priceAsked = new Set<string>();
+
+function Sent({ h, unit, canSwitch, onSwitch, onPriced }: { h: WellBillPayment; unit: string; canSwitch: boolean; onSwitch: () => void; onPriced: (all: WellBillPayment[]) => void }) {
   const notify = useWallet((s) => s.notify);
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<{ status: string; fee: number | null; txid: string | null } | null>(null);
+  const shown = figure(h, unit);
+  const [looking, setLooking] = useState(false);
+  useEffect(() => {
+    // Not recorded in this currency: the price at that time, looked up once and kept.
+    const key = `${h.payee}:${h.at}:${h.sats}:${unit}`;
+    if (shown || priceAsked.has(key)) return;
+    priceAsked.add(key);
+    let alive = true;
+    setLooking(true);
+    priceQueue = priceQueue
+      .then(async () => {
+        const a = await api();
+        const price = await a.btcPriceAt(unit, h.at).catch(() => null);
+        if (price) onPriced(await a.bitcoinwellNotePrice(h.payee, h.at, h.sats, unit, Math.round((h.sats / 1e8) * price * 100)));
+      })
+      .catch(() => {})
+      .finally(() => alive && setLooking(false));
+    return () => {
+      alive = false;
+    };
+  }, [unit, shown === null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open || found) return;
     let alive = true;
@@ -908,17 +981,36 @@ function Sent({ h }: { h: WellBillPayment }) {
     }
   };
   const when = local(new Date(h.at * 1000));
+  // The year only when it isn't this one: the row has the amount and the money figure to fit beside it.
+  const date = when.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(when.getFullYear() === local(new Date()).getFullYear() ? {} : { year: "numeric" }) });
+  const money = shown ? `${shown.about ? "about " : ""}${fiatText(shown.cents, unit)} when sent` : looking ? `${unit}…` : `No ${unit} price kept`;
   return (
     <div className={`bw-sent ${open ? "open" : ""}`}>
-      <button className="cell bw-sent-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="grow bw-why">
-          <span>{when.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}{open ? ` · ${when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}` : ""}</span>
-          {h.fiatCents !== null && <span className="row-sub">{fiatText(h.fiatCents, h.currency || "CAD")} when sent</span>}
+      <div className="cell bw-sent-head">
+        <button className="grow bw-why bw-sent-open" aria-expanded={open} aria-label={`${date}, ${formatSats(h.sats)} sats. ${open ? "Hide" : "Show"} details`} onClick={() => setOpen(!open)}>
+          <span>{date}</span>
+        </button>
+        <span className="bw-sent-amount">
+          <span className="value num">{formatSats(h.sats)} sats</span>
+          {canSwitch ? (
+            <button className="bw-fiat" onClick={onSwitch} aria-label={`${money}. Switch currency`}>
+              {money}
+              <Icon name="swap" size={12} />
+            </button>
+          ) : (
+            <span className="bw-fiat plain">{money}</span>
+          )}
         </span>
-        <span className="value num">{formatSats(h.sats)} sats</span>
-      </button>
+        <button className="bw-sent-chev" tabIndex={-1} aria-hidden onClick={() => setOpen(!open)}>
+          <Icon name="chevron" size={16} />
+        </button>
+      </div>
       {open && (
         <div className="bw-sent-more">
+          <div className="bw-sent-row">
+            <span>Sent</span>
+            <span>{when.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+          </div>
           <div className="bw-sent-row">
             <span>Status</span>
             <span>{found ? found.status : "…"}</span>
@@ -961,6 +1053,7 @@ function Sent({ h }: { h: WellBillPayment }) {
 
 function PayeePage({ payee, go }: { payee: WellSaved; go: (v: BillView) => void }) {
   const [history, setHistory] = useState<WellBillPayment[] | null>(null);
+  const [unit, units, nextUnit] = useBillUnit();
   useEffect(() => {
     let alive = true;
     api()
@@ -1001,10 +1094,11 @@ function PayeePage({ payee, go }: { payee: WellSaved; go: (v: BillView) => void 
       ) : (
         <div className="group bw-history">
           {history.map((h) => (
-            <Sent key={`${h.at}-${h.sats}`} h={h} />
+            <Sent key={`${h.at}-${h.sats}`} h={h} unit={unit} canSwitch={units.length > 1} onSwitch={nextUnit} onPriced={setHistory} />
           ))}
         </div>
       )}
+      {history !== null && history.length > 0 && units.length > 1 && <p className="group-note">Tap a money figure to switch currency. It is the wallet's own price when you sent, not what Bitcoin Well paid out.</p>}
       <p className="fr-note bw-foot">This is what left your wallet from this phone. Whether the bill was paid shows in your Bitcoin Well account. If something looks wrong, give them the transaction ID.</p>
     </Sheet>
   );

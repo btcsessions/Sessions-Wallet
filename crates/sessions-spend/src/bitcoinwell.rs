@@ -146,7 +146,45 @@ pub struct BillPayment {
     /// The wallet's own id for the payment, when it was known at once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment: Option<String>,
+    /// What it was in every currency the wallet had a price for when it was
+    /// sent, in hundredths, by currency code (0.1.117). `fiat_cents` and
+    /// `currency` above stay filled for older versions.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fiat: BTreeMap<String, u64>,
+    /// The same for a currency that wasn't recorded then: worked out later
+    /// from the price at that time, looked up once and kept. Shown as
+    /// "about", never as the recorded figure.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fiat_about: BTreeMap<String, u64>,
 }
+
+/// A currency code as kept: up to four capital letters.
+pub fn currency_code(typed: &str) -> String {
+    typed.chars().filter(|c| c.is_ascii_alphabetic()).take(4).collect::<String>().to_uppercase()
+}
+
+impl BillPayment {
+    /// Currency codes cleaned, and never more than a handful of them.
+    pub fn tidy(&mut self) {
+        self.currency = currency_code(&self.currency);
+        for map in [&mut self.fiat, &mut self.fiat_about] {
+            *map = std::mem::take(map).into_iter().map(|(c, v)| (currency_code(&c), v)).filter(|(c, _)| c.len() >= 3).take(MAX_CURRENCIES).collect();
+        }
+    }
+
+    /// Keep a looked-up figure for a currency that wasn't recorded. Never
+    /// over a recorded one.
+    pub fn note_about(&mut self, currency: &str, cents: u64) -> bool {
+        let c = currency_code(currency);
+        if c.len() < 3 || self.fiat.contains_key(&c) || (self.currency == c && self.fiat_cents.is_some()) || self.fiat_about.len() >= MAX_CURRENCIES {
+            return false;
+        }
+        self.fiat_about.insert(c, cents) != Some(cents)
+    }
+}
+
+/// How many currencies one payment keeps a figure in.
+pub const MAX_CURRENCIES: usize = 12;
 
 /// A bill payee: Bitcoin Well gives each one its own bitcoin address, and
 /// whatever is sent to it pays that bill.
@@ -353,6 +391,35 @@ pub fn welltag(typed: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bill_payment_keeps_its_figure_in_each_currency_and_reads_older_files() {
+        // A line written by 0.1.114 to 0.1.116: one figure, one currency.
+        let old: BillPayment = serde_json::from_str(r#"{"payee":"p1","address":"bc1q","at":1,"sats":38420,"fiatCents":3480,"currency":"USD","account":"spending","accountName":"Spending"}"#).unwrap();
+        assert!(old.fiat.is_empty() && old.fiat_about.is_empty());
+        // Written back, it is as an older version expects: no new keys.
+        let back = serde_json::to_value(&old).unwrap();
+        assert!(back.get("fiat").is_none() && back.get("fiatAbout").is_none());
+        assert_eq!(back["fiatCents"], 3480);
+
+        let mut p = old.clone();
+        // A looked-up figure is kept once, for a currency that wasn't recorded.
+        assert!(p.note_about("cad", 4760));
+        assert!(!p.note_about("CAD", 4760));
+        assert_eq!(p.fiat_about.get("CAD"), Some(&4760));
+        // Never over the recorded one, in either form.
+        assert!(!p.note_about("USD", 1));
+        p.fiat.insert("EUR".into(), 3000);
+        assert!(!p.note_about("EUR", 1));
+        assert!(!p.note_about("x", 1));
+        // Codes are cleaned on the way in.
+        let mut n = BillPayment { currency: "c$a d".into(), fiat: [("usd".to_string(), 1), ("<b>".to_string(), 2), ("CAD".to_string(), 3)].into(), ..BillPayment::default() };
+        n.tidy();
+        assert_eq!(n.currency, "CAD");
+        assert_eq!(n.fiat.keys().cloned().collect::<Vec<_>>(), ["CAD", "USD"]);
+        let round: BillPayment = serde_json::from_value(serde_json::to_value(&n).unwrap()).unwrap();
+        assert_eq!(round, n);
+    }
 
     #[test]
     fn a_welltag_alone_or_the_whole_sell_address() {

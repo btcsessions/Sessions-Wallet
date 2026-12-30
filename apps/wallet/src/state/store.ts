@@ -10,7 +10,7 @@ import { buzz } from "../components/SuccessCheck";
 import { normalize, SYNCED_KEYS, type Synced, type SyncedKey } from "./synced";
 
 export type SheetName =
-  | { name: "pay"; prefill?: string; from?: string; bill?: { payee: string; name: string; sats: number; fiatCents: number | null; currency: string } }
+  | { name: "pay"; prefill?: string; from?: string; bill?: { payee: string; name: string; sats: number; fiatCents: number | null; currency: string; rates?: Record<string, number> }; /** Where to go instead of closing: once it is sent, or if it is cancelled (RoboSats' holds come back to the trade). */ returnTo?: { done: SheetName; cancel: SheetName } }
   | { name: "receive"; account?: string }
   | { name: "move"; from?: string; to?: string; amount?: number }
   | { name: "gallery"; screen?: "spend" | "trade" }
@@ -65,7 +65,7 @@ export type SheetName =
   | { name: "bitcoinwell"; page?: "buy" | "setup" | "bills" | "pay" | "payee"; then?: "sell"; payee?: string }
   /** Hodl Hodl: offers (the default), connecting, the list of trades, one offer or one trade. */
   | { name: "hodlhodl"; page?: "offers" | "connect" | "trades"; offer?: string; trade?: string }
-  | { name: "robosats"; side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string }
+  | { name: "robosats"; side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string; /** Back from the pay screen: what was just handed over. */ back?: "bond" | "escrow" }
   | { name: "btcmap-place"; id: number };
 
 interface Toast {

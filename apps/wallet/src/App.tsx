@@ -70,7 +70,7 @@ function ActiveSheet() {
   // Keyed so each opening starts fresh.
   switch (sheet.name) {
     case "pay":
-      return <PaySheet key={`pay-${sheet.from}-${sheet.bill?.payee ?? ""}`} prefill={sheet.prefill} from={sheet.from} bill={sheet.bill} />;
+      return <PaySheet key={`pay-${sheet.from}-${sheet.bill?.payee ?? ""}`} prefill={sheet.prefill} from={sheet.from} bill={sheet.bill} returnTo={sheet.returnTo} />;
     case "receive":
       return <ReceiveSheet key={`r-${sheet.account}`} account={sheet.account} />;
     case "move":
@@ -162,7 +162,7 @@ function ActiveSheet() {
     case "hodlhodl":
       return <HodlHodlSheet key={`${sheet.page ?? ""}:${sheet.offer ?? ""}:${sheet.trade ?? ""}`} page={sheet.page} offer={sheet.offer} trade={sheet.trade} />;
     case "robosats":
-      return <RoboSatsSheet key={`${sheet.side ?? ""}:${sheet.page ?? ""}:${sheet.trade ?? ""}`} side={sheet.side} page={sheet.page} trade={sheet.trade} />;
+      return <RoboSatsSheet key={`${sheet.side ?? ""}:${sheet.page ?? ""}:${sheet.trade ?? ""}:${sheet.back ?? ""}`} side={sheet.side} page={sheet.page} trade={sheet.trade} back={sheet.back} />;
   }
 }
 

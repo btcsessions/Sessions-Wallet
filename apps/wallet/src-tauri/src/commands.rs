@@ -821,6 +821,62 @@ pub async fn btc_price(state: State<'_, AppState>, currency: String) -> Result<O
         .filter(|p| *p > 0.0))
 }
 
+/// What a bitcoin cost at a past moment, from the same place as the spot
+/// price (mempool.space's price history, or the user's own mempool
+/// instance). `None` when it can't be had: a server without that history, a
+/// currency it doesn't keep, or no answer. One request; callers keep the
+/// answer so a moment is asked about once.
+#[tauri::command]
+pub async fn btc_price_at(state: State<'_, AppState>, currency: String, at: u64) -> Result<Option<f64>> {
+    let currency = sessions_spend::bitcoinwell::currency_code(&currency);
+    if currency.len() < 3 || at == 0 {
+        return Ok(None);
+    }
+    let base = {
+        let guard = state.inner.lock().await;
+        let u = guard.as_ref().ok_or(Error::Locked)?;
+        u.config.esplora_url.clone().unwrap_or_else(|| "https://mempool.space/api".into())
+    };
+    let base = rail_onchain::tor_url(&base);
+    let wait = if sessions_tor::route::tor_wanted() { 25 } else { 8 };
+    let url = format!("{}/v1/historical-price?currency={currency}&timestamp={at}", base.trim_end_matches('/'));
+    let res = sessions_tor::route::client().get(url).timeout(std::time::Duration::from_secs(wait)).send().await.and_then(|r| r.error_for_status());
+    let Ok(res) = res else { return Ok(None) };
+    let json: serde_json::Value = res.json().await.unwrap_or_default();
+    Ok(past_price(&json, &currency, at))
+}
+
+/// Read mempool's price-history answer: `{"prices":[{"time":…,"CAD":…}], …}`.
+/// Only a price from within three days of the moment asked about counts.
+fn past_price(json: &serde_json::Value, currency: &str, at: u64) -> Option<f64> {
+    let row = json.get("prices")?.as_array()?.first()?;
+    let time = row.get("time")?.as_u64()?;
+    if time.abs_diff(at) > 3 * 86_400 {
+        return None;
+    }
+    row.get(currency)?.as_f64().filter(|p| *p > 0.0)
+}
+
+#[cfg(test)]
+mod past_price_tests {
+    use super::past_price;
+
+    #[test]
+    fn a_past_price_is_read_only_when_it_is_for_that_time_and_currency() {
+        let json = serde_json::json!({ "prices": [{ "time": 1_766_700_000u64, "CAD": 123_900.5, "USD": 0, "EUR": -1 }], "exchangeRates": { "USDCAD": 1.37 } });
+        assert_eq!(past_price(&json, "CAD", 1_766_703_000), Some(123_900.5));
+        // No price kept for that currency (mempool writes 0 or -1), or not that currency at all.
+        assert_eq!(past_price(&json, "USD", 1_766_703_000), None);
+        assert_eq!(past_price(&json, "EUR", 1_766_703_000), None);
+        assert_eq!(past_price(&json, "JPY", 1_766_703_000), None);
+        // The nearest price is from another week: not "when sent".
+        assert_eq!(past_price(&json, "CAD", 1_766_700_000 + 10 * 86_400), None);
+        // A server without the history answers something else.
+        assert_eq!(past_price(&serde_json::json!({ "prices": [] }), "CAD", 1), None);
+        assert_eq!(past_price(&serde_json::json!("Not found"), "CAD", 1), None);
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {

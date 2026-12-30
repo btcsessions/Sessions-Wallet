@@ -824,8 +824,8 @@ const MOCK_PAYEES: WellSaved[] = [
 ];
 const wellHistory: WellBillPayment[] = [
   { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 14 * WELL_DAY, sats: 173_180, fiatCents: 12_000, currency: "CAD", account: "spending", accountName: "Spending", payment: "9f2c41d7a8e05b63c1f4072d9ab35e88416c0d2fb7a913e5c6048d17f2ab9e34" },
-  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 42 * WELL_DAY, sats: 168_400, fiatCents: 11_850, currency: "CAD", account: "spending", accountName: "Spending", payment: "4b1e0c97d2a3f5e86170b9c4d3e2f1a05968c7b4a3d2e1f0c9b8a7d6e5f4c3b2" },
-  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 72 * WELL_DAY, sats: 181_950, fiatCents: 12_410, currency: "CAD", account: "spending", accountName: "Spending", payment: null },
+  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 42 * WELL_DAY, sats: 168_400, fiatCents: 18_460, currency: "USD", account: "spending", accountName: "Spending", payment: "4b1e0c97d2a3f5e86170b9c4d3e2f1a05968c7b4a3d2e1f0c9b8a7d6e5f4c3b2" },
+  { payee: "p1", address: MOCK_PAYEES[0].address, at: wellNow() - 72 * WELL_DAY, sats: 181_950, fiatCents: 19_940, currency: "USD", account: "spending", accountName: "Spending", payment: null },
   { payee: "p2", address: MOCK_PAYEES[1].address, at: wellNow() - 23 * WELL_DAY, sats: 412_000, fiatCents: 28_900, currency: "CAD", account: "spending", accountName: "Spending", payment: null },
 ];
 const mockAddress = (typed: string): string => {
@@ -894,6 +894,7 @@ const hodlTrades: MockTrade[] = [];
 // `?robo=notor`: Tor never connects. `?robo=slow`: Tor takes 12 seconds.
 // `?robo=trade`: a sell already in the chat. `?robo=offer`: an offer already up.
 const roboFlag = typeof location !== "undefined" ? new URLSearchParams(location.search).get("robo") : null;
+const roboBorn = Date.now();
 const ROBO_PRICE = 140_550;
 const roboTorAt = { since: null as number | null };
 interface MockRobo {
@@ -955,23 +956,31 @@ function roboStep(m: MockRobo) {
     m.brief.peer = "QuietHeron482";
     next(o.isSeller ? 6 : 8, { amount, hasRange: false, tradeSatoshis: sats, takerNick: "QuietHeron482", takerLocked: true, escrowSatoshis: sats + 270, escrowInvoice: o.isSeller ? roboInvoice(sats + 270) : "", invoiceAmount: o.isSeller ? 0 : sats - 250, expiresAt: new Date(Date.now() + 3 * 3600_000).toISOString() });
   } else if ((o.status === 6 || o.status === 7) && o.isSeller && m.escrowAt && waited > 2500) {
-    next(9, { escrowLocked: true, escrowInvoice: "" });
+    // The buyer still has to say where their sats go.
+    next(8, { escrowLocked: true, escrowInvoice: "" });
+  } else if (o.status === 8 && o.isSeller && waited > 6000) {
+    next(9);
     m.chat.push({ id: "c1", at: roboNow(), mine: false, text: "Hi! Where should I send the e-Transfer?" });
   } else if (o.status === 8 && o.isBuyer && m.invoiced) {
+    // The seller still has to hold the sats.
+    next(7);
+  } else if (o.status === 7 && o.isBuyer && waited > 6000) {
     next(9, { escrowLocked: true });
     m.chat.push({ id: "c1", at: roboNow(), mine: false, text: "Send it to quiet.heron@example.com and tell me when it's done." });
   } else if (o.status === 9 && o.isSeller && waited > 7000) {
     next(10, { isFiatSent: true });
     m.chat.push({ id: "c9", at: roboNow(), mine: false, text: "Sent. Thanks!" });
   } else if (o.status === 10 && o.isBuyer && waited > 6000) {
-    next(14, { numSatoshis: o.invoiceAmount });
+    next(13, { numSatoshis: o.invoiceAmount });
+  } else if (o.status === 13 && waited > 3500) {
+    next(14);
     m.brief.open = false;
     m.brief.ended = roboNow();
   }
 }
 function roboView(m: MockRobo): RoboTrade {
   roboStep(m);
-  return { brief: { ...m.brief }, alias: m.brief.key.split("/")[0], order: { ...m.order }, bondAt: m.bondAt, escrowAt: m.escrowAt, payoutSats: Math.floor(m.order.invoiceAmount * 0.999), routingPpm: 1000, alert: m.alert, retired: !m.brief.open };
+  return { brief: { ...m.brief }, alias: m.brief.key.split("/")[0], order: { ...m.order }, bondAt: m.bondAt, escrowAt: m.escrowAt, payoutSats: Math.floor(m.order.invoiceAmount * 0.999), routingPpm: 1000, alert: m.alert, retired: !m.brief.open, checkedAt: roboNow() - (roboFlag === "quiet" ? 40 : 0), quick: Date.now() - m.stepAt >= 0 && Date.now() - m.stepAt < 4000 };
 }
 function roboFind(key: string): MockRobo {
   const m = roboTrades.find((t) => t.brief.key === key);
@@ -995,7 +1004,7 @@ function roboStart(alias: string, coordinator: string, id: number, maker: boolea
   roboTrades.unshift(m);
   return m;
 }
-if (roboFlag === "trade") {
+if (roboFlag === "trade" || roboFlag === "flaky" || roboFlag === "quiet") {
   const m = roboStart("temple", "Temple of Sats", 9100, false, true, 200, null, null, 2.1, 3, "QuietHeron482", true, "Interac e-Transfer");
   Object.assign(m.order, { status: 10, takerLocked: true, makerLocked: true, escrowLocked: true, bondInvoice: "", isFiatSent: true });
   m.brief.status = 10;
@@ -1144,6 +1153,9 @@ function mockShownAccounts(): AccountInfo[] {
   return out;
 }
 
+/** How often the preview was asked for a past price (the walk checks it is once per line). */
+let mockPastPriceAsked = 0;
+(globalThis as { __pastPriceAsked?: () => number }).__pastPriceAsked = () => mockPastPriceAsked;
 export const mockApi: WalletApi = {
   isMock: true,
   async status() {
@@ -2830,6 +2842,13 @@ export const mockApi: WalletApi = {
   async btcPrice(currency) {
     return currency === "CAD" ? 152_340 : 111_800;
   },
+  async btcPriceAt(currency) {
+    mockPastPriceAsked += 1;
+    await sleep(250);
+    // Preview (?bills=noprice): a server without price history.
+    if (/[?&]bills=noprice/.test(location.search)) return null;
+    return currency === "CAD" ? 149_900 : currency === "USD" ? 109_600 : currency === "EUR" ? 93_200 : null;
+  },
   async spendState() {
     return { signedIn: spendSignedIn, orders: [...spendOrders] };
   },
@@ -3170,6 +3189,11 @@ export const mockApi: WalletApi = {
   async bitcoinwellHistory(id) {
     return wellHistory.filter((h) => h.payee === id);
   },
+  async bitcoinwellNotePrice(id, at, sats, currency, cents) {
+    const h = wellHistory.find((x) => x.payee === id && x.at === at && x.sats === sats);
+    if (h && h.fiat?.[currency] === undefined && !(h.currency === currency && h.fiatCents !== null)) h.fiatAbout = { ...h.fiatAbout, [currency]: cents };
+    return wellHistory.filter((x) => x.payee === id);
+  },
   async bitcoinwellOpenBank() {
     if (!bitcoinwell.bankApp) throw new Error("Pick your banking app first");
     await sleep(150);
@@ -3355,6 +3379,8 @@ export const mockApi: WalletApi = {
     return roboView(roboStart("temple", "Temple of Sats", 9200 + roboTrades.length, true, form.selling, one ? form.low : null, one ? null : form.low, one ? null : form.high, form.premium, 3, "", form.alert, form.method));
   },
   async roboTrade(key) {
+    // Preview (?robo=flaky): the coordinator stops answering a few seconds in, as Tor sometimes does.
+    if (roboFlag === "flaky" && Date.now() - roboBorn > 7000) throw "Couldn't reach the coordinator just now. Your trade is safe.";
     return roboView(roboFind(key));
   },
   async roboAct(key, action) {
@@ -3379,8 +3405,12 @@ export const mockApi: WalletApi = {
         m.brief.status = 10;
         m.stepAt = Date.now();
       } else {
+        // A real coordinator takes a few seconds over this, then pays the buyer.
+        await delay(2200);
         o.sentSatoshis = o.escrowSatoshis;
-        end(14);
+        o.status = 13;
+        m.brief.status = 13;
+        m.stepAt = Date.now();
       }
     } else if (action === "dispute") {
       o.status = 11;

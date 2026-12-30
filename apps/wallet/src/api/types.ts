@@ -1357,6 +1357,10 @@ export interface WellBillPayment {
   accountName: string;
   /** The wallet's id for the payment, when known. */
   payment: string | null;
+  /** In hundredths, in every currency the wallet priced when it was sent, by code. */
+  fiat?: Record<string, number>;
+  /** The same for a currency not recorded then: from the price at that time, looked up later. Shown as "about". */
+  fiatAbout?: Record<string, number>;
 }
 
 /** An app on the phone that can be opened (for picking the banking app). */
@@ -1752,6 +1756,10 @@ export interface RoboTrade {
   alert: boolean;
   /** Finished, and its robot is gone. */
   retired: boolean;
+  /** When the coordinator was last heard about this trade (unix seconds). */
+  checkedAt?: number | null;
+  /** The wallet is looking more often for a moment, after something the person did. */
+  quick?: boolean;
 }
 
 export interface RoboOfferForm {

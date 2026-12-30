@@ -16,8 +16,9 @@ type View =
   | { kind: "offers"; selling: boolean }
   | { kind: "offer"; offer: RoboOffer; selling: boolean }
   | { kind: "post"; selling: boolean }
-  | { kind: "trade"; key: string }
+  | { kind: "trade"; key: string; back?: "bond" | "escrow" }
   | { kind: "chat"; key: string }
+  | { kind: "held"; key: string }
   | { kind: "trades" };
 
 /** RoboSats' currencies (its own list and order). */
@@ -27,7 +28,12 @@ const CURRENCIES =
   );
 /** A trade on screen asks again this often; the wallet itself asks the coordinator no more than every few seconds. */
 const TRADE_EVERY = 8000;
+/** Right after the person does something: the wallet itself asks a coordinator no more than every 2 seconds, and only for a short while. */
+const TRADE_QUICK = 2000;
 const CHAT_EVERY = 15_000;
+/** Background checks that may be missed before anything is said, and before it is said more plainly. One missed check over Tor is ordinary. */
+const QUIET_MISSES = 3;
+const LOUD_MISSES = 8;
 /** Give Tor this long before saying it didn't get through. */
 const TOR_PATIENCE = 120_000;
 
@@ -256,7 +262,7 @@ function Connected({ children, what }: { children: React.ReactNode; what: string
   );
 }
 
-function Step({ state, title, sub, children }: { state: "done" | "now" | "todo"; title: string; sub?: string | null; children?: React.ReactNode }) {
+function Step({ state, title, sub, info, children }: { state: "done" | "now" | "todo"; title: string; sub?: string | null; info?: () => void; children?: React.ReactNode }) {
   return (
     <li className={`hh-step ${state}`}>
       <span className="hh-step-rail" aria-hidden>
@@ -264,11 +270,68 @@ function Step({ state, title, sub, children }: { state: "done" | "now" | "todo";
       </span>
       <span className="hh-step-body">
         <span className="hh-step-title">{title}</span>
-        {sub && <span className="row-sub">{sub}</span>}
+        {sub && (
+          <span className="row-sub">
+            {sub}
+            {info && (
+              <button className="rs-info" onClick={info} aria-label="What held means">
+                <Icon name="info" size={16} />
+              </button>
+            )}
+          </span>
+        )}
         {children}
       </span>
     </li>
   );
+}
+
+/** Under a waiting step: the person isn't supposed to be doing anything. */
+function Idle({ more, also }: { more?: boolean; also?: string }) {
+  return (
+    <span className="rs-idle">
+      <b>{more ? "Nothing more for you to do." : "Nothing for you to do."}</b> {also ?? "This screen moves on by itself."}
+    </span>
+  );
+}
+
+/** The step after the one on screen, so a wait doesn't look like the end. */
+function Next({ title, sub }: { title: string; sub?: string }) {
+  return (
+    <div className="rs-next">
+      <span className="rs-next-label">Next</span>
+      <span className="rs-next-title">{title}</span>
+      {sub && <span className="row-sub">{sub}</span>}
+    </div>
+  );
+}
+
+/** The other side's time to act, and what happens if they don't. */
+function TheirClock({ left, note }: { left: number | null; note: string }) {
+  if (left === null) return null;
+  return (
+    <div className="rs-clock">
+      <span className="rs-clock-line">
+        <span>They have</span>
+        <span className="num">{clock(left)}</span>
+      </span>
+      <span className="row-sub">{note}</span>
+    </div>
+  );
+}
+
+/** When the coordinator was last heard, or that the wallet is looking often right now. */
+function Checked({ at, quick, misses }: { at?: number | null; quick?: boolean; misses: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (misses >= QUIET_MISSES) return <p className="rs-calm">{misses >= LOUD_MISSES ? "Can't reach RoboSats right now. Your trade is safe; trying again." : "Reconnecting… your trade is safe."}</p>;
+  if (quick) return <p className="rs-checked">Checking every couple of seconds</p>;
+  if (!at) return null;
+  const ago = Math.max(0, Math.floor(Date.now() / 1000 - at));
+  return <p className="rs-checked">Checked {ago < 2 ? "just now" : ago < 60 ? `${ago} seconds ago` : ago < 120 ? "a minute ago" : `${Math.floor(ago / 60)} minutes ago`}</p>;
 }
 
 // ── offers ──────────────────────────────────────────────────────────────────
@@ -800,8 +863,8 @@ function Post({ selling: initial, go }: { selling: boolean; go: (v: View) => voi
 
 // ── a trade ─────────────────────────────────────────────────────────────────
 
-function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
-  const { open, close, notify } = useWallet();
+function TradePage({ id, go, back }: { id: string; go: (v: View) => void; back?: "bond" | "escrow" }) {
+  const { open, close } = useWallet();
   const spending = useWallet((s) => s.accounts.find((a) => a.rail === "spark"));
   const [trade, setTrade] = useState<RoboTrade | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -809,12 +872,18 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
   const [statement, setStatement] = useState("");
   const [busy, run] = useBusy();
   const alive = useRef(true);
+  // Background checks that got no answer, in a row. One is ordinary over Tor: nothing is said.
+  const [misses, setMisses] = useState(0);
+  // What the person just confirmed, and the status it was confirmed at: the
+  // button stays down and the step says what is happening until the trade moves.
+  const [doing, setDoing] = useState<{ action: string; status: number; at: number } | null>(null);
   useSecureScreen(code !== null);
 
   const took = useCallback((t: RoboTrade) => {
     if (!alive.current) return;
     setTrade(t);
     setError(null);
+    setMisses(0);
     const s = useTrade.getState();
     if (s.robo?.trades.find((x) => x.key === t.brief.key)?.status !== t.brief.status) void s.loadRobo().catch(() => {});
   }, []);
@@ -823,18 +892,39 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
       api()
         .then((a) => a.roboTrade(id))
         .then(took)
-        .catch((e) => alive.current && setError(errorText(e))),
+        .catch((e) => {
+          if (!alive.current) return;
+          setMisses((n) => n + 1);
+          // Before the trade has ever shown, there is nothing else to look at: say why.
+          setError((was) => was ?? errorText(e));
+        }),
     [id, took],
   );
+  // "You're back in your trade" is said on arriving from the pay screen, not for the rest of the trade.
+  const [fresh, setFresh] = useState(!!back);
+  useEffect(() => {
+    if (!back) return;
+    const t = setTimeout(() => setFresh(false), 20_000);
+    return () => clearTimeout(t);
+  }, [back]);
+  const quick = !!trade?.quick || doing !== null;
   useEffect(() => {
     alive.current = true;
     void load();
-    const t = setInterval(() => void load(), TRADE_EVERY);
+    const t = setInterval(() => void load(), quick ? TRADE_QUICK : TRADE_EVERY);
     return () => {
       alive.current = false;
       clearInterval(t);
     };
-  }, [load]);
+  }, [load, quick]);
+  // The trade moved (or a minute and a half went by): the confirm is over.
+  const status = trade?.order.status;
+  useEffect(() => {
+    if (!doing) return;
+    if (status !== undefined && status !== doing.status) return setDoing(null);
+    const t = setTimeout(() => setDoing(null), Math.max(0, doing.at + 90_000 - Date.now()));
+    return () => clearTimeout(t);
+  }, [doing, status]);
 
   const o = trade?.order;
   const left = useLeft(o?.expiresAt);
@@ -870,22 +960,33 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
   const act = (action: Parameters<Awaited<ReturnType<typeof api>>["roboAct"]>[1], ask?: string, ok?: string, danger?: boolean) =>
     run(async () => {
       if (ask && !(await confirmDialog(ask, { ok, danger }))) return;
-      took(await (await api()).roboAct(id, action));
+      // Said at once: the request goes out over Tor and can take a few seconds.
+      if (action === "confirm") setDoing({ action, status: o.status, at: Date.now() });
+      try {
+        took(await (await api()).roboAct(id, action));
+      } catch (e) {
+        setDoing(null);
+        throw e;
+      }
     });
-  /** Hand an invoice to the wallet's own pay sheet: same checks, same confirmation. */
+  /** Hand an invoice to the wallet's own pay sheet: same checks, same confirmation. Then straight back here. */
   const pay = (invoice: string, escrow: boolean) =>
     run(async () => {
       if (!spending) throw "RoboSats holds sats from Spending, and this wallet has no Spending account";
       await (await api()).roboHanded(id, escrow);
-      notify("ok", "This payment is held, not sent. Come back to RoboSats when it's done.");
-      open({ name: "pay", prefill: invoice, from: spending.id });
+      open({ name: "pay", prefill: invoice, from: spending.id, returnTo: { done: { name: "robosats", trade: id, back: escrow ? "escrow" : "bond" }, cancel: { name: "robosats", trade: id } } });
     });
+  const heldInfo = () => go({ kind: "held", key: id });
+  const bondSub = `${formatSats(o.bondSatoshis || 0)} sats · set aside, still yours`;
+  const confirming = doing?.action === "confirm" && doing.status === o.status;
 
   const ended = !b.open;
   const title = ended ? "RoboSats" : b.maker && o.status <= S.taking ? "Your offer" : `${selling ? "Selling" : "Buying"} ${formatSats(sats)} sats`;
 
   // What the person does next, by where the trade stands.
   let body: React.ReactNode;
+  // The other side's clock is shown beside the wait itself, so not twice.
+  let theirTurn = false;
   if (o.status === S.done) {
     body = (
       <>
@@ -975,8 +1076,8 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
           <Step state="now" title={`Hold your bond: ${formatSats(o.bondSatoshis)} sats`} sub="From Spending. It is held, not sent, and comes back when the trade is done.">
             {trade.bondAt && <span className="row-sub">Handed to the pay screen. Waiting for it to show as held…</span>}
           </Step>
-          <Step state="todo" title={b.maker ? "Your offer goes up" : selling ? "Hold the sats you're selling" : "Say where your sats go"} />
         </ol>
+        <Next title={b.maker ? "Your offer goes up" : selling ? "Hold the sats you're selling" : "Say where your sats go"} sub={b.maker ? "Anyone on RoboSats can take it." : selling ? "Also held, not sent, until you say you've been paid." : "The wallet makes the invoice: one tap."} />
         <div className="hh-actions">
           <button className="btn primary block" disabled={busy} onClick={() => pay(o.bondInvoice, false)}>
             {trade.bondAt ? "Open the pay screen again" : "Hold the bond"}
@@ -1003,18 +1104,22 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
             </div>
           )}
           <div className="cell">
-            <span className="grow rs-two">
-              Bond held
-              <span className="row-sub num">{formatSats(o.bondSatoshis || 0)} sats, still yours</span>
-            </span>
-            <span className="rs-tag ok">Held</span>
-          </div>
-          <div className="cell">
             <span className="grow">Hosted by</span>
             <span className="value">{b.coordinator}</span>
           </div>
         </div>
-        <p className="hh-empty">{o.status === S.taking ? "They are locking their bond. Stay close." : o.status === S.paused ? "Nobody can take it while it's paused." : "Waiting for someone to take it"}</p>
+        <ol className="hh-steps">
+          <Step state="done" title={o.status === S.paused ? "Bond held" : "Bond held, offer is up"} sub={bondSub} info={heldInfo} />
+          <Step
+            state="now"
+            title={o.status === S.taking ? "Someone is taking it" : o.status === S.paused ? "Paused" : "Waiting for someone to take it"}
+            sub={o.status === S.taking ? "They are locking their bond." : o.status === S.paused ? "Nobody can take it while it's paused. Put it back up when you're ready." : null}
+          >
+            {o.status !== S.paused && <Idle also={o.status === S.taking ? "Stay close: this screen moves on by itself." : trade.alert ? "You can close the wallet: you'll get an alert." : "This screen moves on by itself. Turn on the alert below to hear when it's taken."} />}
+          </Step>
+        </ol>
+        <Next title={selling ? `The buyer locks their bond, then you hold ${sats ? `the ${formatSats(sats)} sats` : "the sats"}` : "The seller locks their bond, then you say where your sats go"} />
+        <Checked at={trade.checkedAt} quick={quick} misses={misses} />
         <div className="notice">
           When it's taken you have <b>{span(o.escrowDuration)}</b> {selling ? "to hold the sats you're selling" : "to say where your sats go"}. Miss that and you lose the bond.
         </div>
@@ -1034,6 +1139,8 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
   } else if ([S.both, S.escrow, S.invoice].includes(o.status)) {
     const needEscrow = selling && !o.escrowLocked && !!o.escrowInvoice;
     const needInvoice = !selling && o.status !== S.escrow;
+    const waitingOnThem = !needEscrow && !needInvoice;
+    theirTurn = waitingOnThem;
     body = (
       <>
         {b.maker && (
@@ -1050,16 +1157,39 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
           </div>
         )}
         <ol className="hh-steps">
-          <Step state="done" title="Bond held" sub={`${formatSats(o.bondSatoshis || 0)} sats, still yours`} />
+          <Step state="done" title="Bond held" sub={bondSub} info={selling ? undefined : heldInfo} />
           {selling ? (
-            <Step state={needEscrow ? "now" : "done"} title={`Hold ${formatSats(o.escrowSatoshis || sats)} sats from Spending`} sub={`They stay yours until you say the ${value} arrived.`}>
-              {trade.escrowAt && needEscrow && <span className="row-sub">Handed to the pay screen. Waiting for it to show as held…</span>}
-            </Step>
+            needEscrow ? (
+              <Step state="now" title={`Hold ${formatSats(o.escrowSatoshis || sats)} sats from Spending`} sub={`Set aside, still yours. Not released until you say the ${value} arrived.`} info={heldInfo}>
+                {trade.escrowAt && <span className="row-sub">Handed to the pay screen. Waiting for it to show as held…</span>}
+              </Step>
+            ) : (
+              <Step state="done" title="Sats held" sub={`${formatSats(o.escrowSatoshis || sats)} sats · set aside, still yours. Not released until you say you've been paid.`} info={heldInfo} />
+            )
           ) : (
             <Step state={needInvoice ? "now" : "done"} title="Say where your sats go" sub={needInvoice ? `${formatSats(trade.payoutSats)} sats into Spending, after the coordinator's fee and routing allowance.` : "Into Spending."} />
           )}
-          <Step state={!needEscrow && !needInvoice ? "now" : "todo"} title={selling ? (needEscrow ? `${peer} pays you ${value}` : `Waiting for ${peer} to say where the sats go`) : needInvoice ? `${peer} holds the sats` : `Waiting for ${peer} to hold the sats`} />
+          {waitingOnThem && (
+            <Step state="now" title={`Waiting for ${peer}`} sub={selling ? "They're telling RoboSats where their sats should go." : "They're holding the sats they're selling you."}>
+              <Idle />
+            </Step>
+          )}
         </ol>
+        {waitingOnThem ? (
+          <>
+            <Next
+              title={selling ? "Tell the buyer how to pay you" : `Send ${value} to ${peer}`}
+              sub={selling ? `A chat opens here for your ${o.paymentMethod || "payment"} details.` : `A chat opens here and says where. Then you tap "I've sent it".`}
+            />
+            <TheirClock left={left} note="If they don't, the trade ends and everything held comes back to you." />
+          </>
+        ) : (
+          <Next
+            title={selling ? `${peer} says where their sats go` : `${peer} holds the sats`}
+            sub={selling ? "Then a chat opens for your payment details." : "Then a chat opens and says where to send the money."}
+          />
+        )}
+        <Checked at={trade.checkedAt} quick={quick} misses={misses} />
         <div className="hh-actions">
           {needEscrow && (
             <button className="btn primary block" disabled={busy} onClick={() => pay(o.escrowInvoice, true)}>
@@ -1076,22 +1206,53 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
     );
   } else if (o.status === S.chat || o.status === S.sent) {
     const sent = o.status === S.sent;
+    const heldSub = `${formatSats(o.escrowSatoshis || sats)} sats · set aside, still yours. Not released until you say you've been paid.`;
+    // Selling, the answer "Yes, I got it" is out: say so at once, and don't let it be tapped twice.
+    const releasing = selling && sent && (confirming || (busy && doing?.action === "confirm"));
+    // Buying, "I've sent it" is out.
+    const telling = !selling && !sent && (confirming || (busy && doing?.action === "confirm"));
+    theirTurn = !selling && sent;
     body = (
       <>
         <ol className="hh-steps">
-          <Step state="done" title="Bond held" sub={`${formatSats(o.bondSatoshis || 0)} sats, still yours`} />
-          {selling && <Step state="done" title="Sats held" sub={`${formatSats(o.escrowSatoshis || sats)} sats, until you confirm`} />}
+          <Step state="done" title="Bond held" sub={bondSub} info={selling ? undefined : heldInfo} />
+          {selling && !releasing && <Step state="done" title="Sats held" sub={heldSub} info={heldInfo} />}
           {selling ? (
-            <Step
-              state="now"
-              title={sent ? `Check your bank for ${value}` : `Tell ${peer} where to send ${value}`}
-              sub={sent ? `${peer} says the money is sent. Look for it in your banking app before you confirm.` : "Use the chat. Confirm only once the money is really there."}
-            />
+            releasing ? (
+              <>
+                <Step state="done" title={`You got the ${value}`} sub="Confirmed just now" />
+                <Step state="now" title={`Releasing ${formatSats(sats)} sats to ${peer}`} sub="Telling the coordinator over Tor. This takes a few seconds.">
+                  <Idle more also="" />
+                </Step>
+              </>
+            ) : (
+              <Step
+                state="now"
+                title={sent ? `Check your bank for ${value}` : `Tell ${peer} where to send ${value}`}
+                sub={sent ? `${peer} says the money is sent. Look for it in your banking app before you confirm.` : `Use the chat. Then wait for ${peer} to send it and say so: this screen moves on when they do.`}
+              />
+            )
+          ) : sent ? (
+            <>
+              <Step state="done" title={`${peer} is holding the sats`} />
+              <Step state="done" title={`You said you sent ${value}`} />
+              <Step state="now" title={`Waiting for ${peer} to confirm`} sub="They check their bank, then release your sats.">
+                <Idle also="Keep your payment receipt handy. This screen moves on by itself." />
+              </Step>
+            </>
           ) : (
-            <Step state={sent ? "done" : "now"} title={sent ? `You said you sent ${value}` : `Send ${value} to ${peer}`} sub={sent ? null : `By ${o.paymentMethod}. The chat says where. Then say you've sent it.`} />
+            <>
+              <Step state="done" title={`${peer} is holding the sats`} sub="Set aside for you. Released when they see your money." />
+              <Step state="now" title={telling ? `Telling ${peer} you've sent it` : `Send ${value} to ${peer}`} sub={telling ? "Over Tor. This takes a few seconds." : `By ${o.paymentMethod}. The chat says where. Then say you've sent it.`} />
+            </>
           )}
-          <Step state={!selling && sent ? "now" : "todo"} title={selling ? "Sats go to the buyer, bond comes back" : sent ? `Waiting for ${peer} to confirm` : "Sats come to Spending, bond comes back"} />
         </ol>
+        <Next
+          title={selling ? (releasing ? "Your bond comes back" : sent ? "Sats go to the buyer, bond comes back" : `Check your bank, then confirm`) : sent ? `${formatSats(trade.payoutSats || sats)} sats arrive in Spending` : `${peer} confirms`}
+          sub={selling ? (releasing ? `${formatSats(o.bondSatoshis || 0)} sats return to Spending, and the trade is done.` : sent ? "Once you say the money is there." : "Confirm only once the money is really there.") : sent ? "And your bond comes back." : "Then your sats arrive in Spending and your bond comes back."}
+        />
+        {!selling && sent && <TheirClock left={left} note="If they don't, you can open a dispute and the coordinator decides." />}
+        <Checked at={trade.checkedAt} quick={quick} misses={misses} />
         <div className="hh-actions">
           <button className="btn block" onClick={() => go({ kind: "chat", key: id })}>
             <Icon name="chat" size={16} />
@@ -1101,18 +1262,24 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
             <>
               <button
                 className="btn primary block"
-                disabled={busy}
+                disabled={busy || releasing}
                 onClick={() => act("confirm", `Is the ${value} really in your account? Confirming sends ${formatSats(sats)} sats to ${peer}. It can't be undone.`, "Yes, I got it")}
               >
-                I got the {value}
+                {releasing ? "Confirming…" : `I got the ${value}`}
               </button>
-              <button
-                className="text-button hh-cancel"
-                disabled={busy}
-                onClick={() => act("dispute", `Open a dispute? ${b.coordinator} will ask both of you what happened and decide. Do this only if the money hasn't come and the chat hasn't sorted it out.`, "Open dispute", true)}
-              >
-                The money hasn't come
-              </button>
+              {releasing ? (
+                <p className="fr-note" style={{ textAlign: "center" }}>
+                  You only need to confirm once. If the connection drops, the wallet checks again by itself.
+                </p>
+              ) : (
+                <button
+                  className="text-button hh-cancel"
+                  disabled={busy}
+                  onClick={() => act("dispute", `Open a dispute? ${b.coordinator} will ask both of you what happened and decide. Do this only if the money hasn't come and the chat hasn't sorted it out.`, "Open dispute", true)}
+                >
+                  The money hasn't come
+                </button>
+              )}
             </>
           ) : sent ? (
             <>
@@ -1124,15 +1291,27 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
               </button>
             </>
           ) : (
-            <button className="btn primary block" disabled={busy} onClick={() => act("confirm", `Have you sent the ${value}? Say so only once it has really left your account.`, "Yes, I've sent it")}>
-              I've sent the {value}
+            <button className="btn primary block" disabled={busy || telling} onClick={() => act("confirm", `Have you sent the ${value}? Say so only once it has really left your account.`, "Yes, I've sent it")}>
+              {telling ? "Telling them…" : `I've sent the ${value}`}
             </button>
           )}
         </div>
       </>
     );
   } else if (o.status === S.paying) {
-    body = <p className="hh-empty">{selling ? "The sats are on their way to the buyer. Your bond comes back in a moment." : "Your sats are on their way to Spending."}</p>;
+    body = (
+      <>
+        <ol className="hh-steps">
+          <Step state="done" title="Bond held" sub={bondSub} />
+          <Step state="done" title={selling ? `You got the ${value}` : `${peer} confirmed your ${value}`} />
+          <Step state="now" title={selling ? `Releasing ${formatSats(sats)} sats to ${peer}` : "Your sats are on their way to Spending"} sub="The coordinator is sending them over Lightning.">
+            <Idle more />
+          </Step>
+        </ol>
+        <Next title="Your bond comes back" sub={`${formatSats(o.bondSatoshis || 0)} sats return to Spending, and the trade is done.`} />
+        <Checked at={trade.checkedAt} quick={quick} misses={misses} />
+      </>
+    );
   } else if (o.status === S.failed) {
     body = selling ? (
       <p className="hh-empty">The buyer's wallet couldn't be paid. They are giving the coordinator a new invoice. Nothing more for you to do.</p>
@@ -1177,16 +1356,25 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
               with {peer} · {b.coordinator}
             </span>
           </span>
-          <span className="hh-timer">
-            <span className="num">
-              <Icon name="clock" size={14} stroke={2.2} />
-              {clock(left)}
+          {!theirTurn && (
+            <span className="hh-timer">
+              <span className="num">
+                <Icon name="clock" size={14} stroke={2.2} />
+                {clock(left)}
+              </span>
+              <span className="row-sub">left</span>
             </span>
-            <span className="row-sub">left</span>
-          </span>
+          )}
         </div>
       )}
-      {error && <p className="hh-link-error">{error}</p>}
+      {back && fresh && b.open && (
+        <p className="rs-back" role="status">
+          <Icon name="check" size={15} stroke={2.6} />
+          {(back === "escrow" ? o.escrowLocked : myBondHeld)
+            ? `${back === "escrow" ? "Sats" : "Bond"} held. You're back in your trade.`
+            : `You're back in your trade. The ${back === "escrow" ? "sats show" : "bond shows"} as held in a moment.`}
+        </p>
+      )}
       {o.pendingCancel && <div className="notice">{o.askedForCancel ? `You asked to cancel. Waiting for ${peer} to agree.` : `${peer} asked to cancel. Tap "Cancel together" to agree: both bonds come back.`}</div>}
       {body}
 
@@ -1264,7 +1452,69 @@ function TradePage({ id, go }: { id: string; go: (v: View) => void }) {
   );
 }
 
+/** What "held" means, in four short points (the "i" beside a held amount). */
+function HeldInfo({ onBack }: { onBack: () => void }) {
+  const points: [string, string][] = [
+    ["They are still yours", "They sit in a Lightning payment that hasn't gone through. You can't spend them while they're held."],
+    ["Only you release them", "Sats you're selling go to the buyer when you tap \"I got it\", once the money is in your bank."],
+    ["If the trade falls through", "Cancelled or out of time, the hold ends and they're back in Spending."],
+    ["If you two disagree", "The coordinator hosting the trade looks at both sides and decides who gets them."],
+  ];
+  return (
+    <Sheet
+      title="About held sats"
+      left={
+        <button className="text-button" onClick={onBack}>
+          Back
+        </button>
+      }
+      right={<span />}
+    >
+      <div className="rs-hero">
+        <span className="rs-hero-mark" aria-hidden>
+          <Icon name="lock" size={36} />
+        </span>
+        <h2>Held means set aside, not sent</h2>
+        <p>Your sats are locked for this trade. Nobody has them yet.</p>
+      </div>
+      <div className="group">
+        {points.map(([title, text]) => (
+          <div className="cell" key={title}>
+            <span className="grow rs-two">
+              {title}
+              <span className="row-sub">{text}</span>
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="group-note">In Spending these payments read "Held", then "Sent" or "Returned".</p>
+      <div className="hh-actions">
+        <button className="btn primary block" onClick={onBack}>
+          Got it
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 // ── chat ────────────────────────────────────────────────────────────────────
+
+/** The line the chat shows when the trade has moved on and there is something to do or know back on the trade screen. */
+function chatNotice(t: RoboTrade, first: number | null): { title: string; sub: string; tone: "act" | "ok" | "plain" } | null {
+  const o = t.order;
+  const peer = t.brief.peer || "The other person";
+  const selling = t.brief.selling;
+  const value = t.brief.amount !== null ? money(t.brief.amount, t.brief.currency) : "the money";
+  if (o.pendingCancel && !o.askedForCancel) return { title: `${peer} asked to cancel`, sub: "Tap here to answer.", tone: "act" };
+  if (o.status === S.sent) return selling ? { title: `${peer} says the money is sent`, sub: "Check your bank, then tap here to finish the trade.", tone: "act" } : first !== null && first !== S.sent ? { title: `You said you sent ${value}`, sub: `Waiting for ${peer} to confirm. Tap here to see the trade.`, tone: "plain" } : null;
+  if (o.status === S.paying) return { title: selling ? "The sats are being released" : `${peer} confirmed. Your sats are on their way`, sub: "Tap here to see the trade.", tone: "ok" };
+  if (o.status === S.done) return { title: "The trade is done", sub: "Tap here to see it.", tone: "ok" };
+  if (o.status === S.failed) return { title: selling ? "The buyer's wallet couldn't be paid" : "Your sats couldn't be delivered", sub: selling ? "Nothing for you to do. Tap here to see the trade." : "Tap here to try again.", tone: selling ? "plain" : "act" };
+  if ([S.dispute, S.judged].includes(o.status)) return { title: "This trade is in dispute", sub: "Tap here to give your side.", tone: "act" };
+  if ([S.makerLost, S.takerLost].includes(o.status)) return { title: "The dispute is decided", sub: "Tap here to see how.", tone: "plain" };
+  if (!t.brief.open) return { title: "This trade has ended", sub: "Tap here to see what happened.", tone: "plain" };
+  return null;
+}
 
 function Chat({ id, go }: { id: string; go: (v: View) => void }) {
   const [chat, setChat] = useState<RoboChat | null>(null);
@@ -1272,26 +1522,49 @@ function Chat({ id, go }: { id: string; go: (v: View) => void }) {
   const [text, setText] = useState("");
   const [busy, run] = useBusy();
   const end = useRef<HTMLDivElement>(null);
-  const load = useCallback(
-    () =>
-      api()
-        .then((a) => a.roboChat(id))
-        .then((c) => {
+  // Where the trade stands, so the chat can say when it has moved on.
+  const [trade, setTrade] = useState<RoboTrade | null>(null);
+  const first = useRef<number | null>(null);
+  // Background fetches that got no answer, in a row. One is ordinary over Tor: nothing is said.
+  const [misses, setMisses] = useState(0);
+  const got = useRef(false);
+  const load = useCallback(async () => {
+    try {
+      const a = await api();
+      // The trade first (the wallet asks its coordinator at most every few
+      // seconds, however often this runs). Once it is over its robot is
+      // retired and there is no more chat to fetch: what's on screen stays.
+      const t = await a.roboTrade(id);
+      setTrade(t);
+      if (first.current === null) first.current = t.order.status;
+      if (t.brief.open || !got.current) {
+        const c = await a.roboChat(id).catch((e) => {
+          if (t.brief.open) throw e;
+          return null;
+        });
+        if (c) {
+          got.current = true;
           setChat(c);
-          setError(null);
-        })
-        .catch((e) => setError(errorText(e))),
-    [id],
-  );
+        }
+      }
+      setError(null);
+      setMisses(0);
+    } catch (e) {
+      setMisses((n) => n + 1);
+      setError((was) => was ?? errorText(e));
+    }
+  }, [id]);
   useEffect(() => {
     void load();
     const t = setInterval(() => void load(), CHAT_EVERY);
     return () => clearInterval(t);
   }, [load]);
   const count = chat?.messages.length ?? 0;
+  // What the trade moving on means here, if it is worth saying: tapped, it goes back to the trade.
+  const moved = trade ? chatNotice(trade, first.current) : null;
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [count]);
+  }, [count, moved?.title]);
   const time = (at: number) => local(new Date(at * 1000)).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const send = () =>
     run(async () => {
@@ -1315,8 +1588,8 @@ function Chat({ id, go }: { id: string; go: (v: View) => void }) {
         </button>
       }
     >
-      {error && !chat ? (
-        <p className="hh-empty">{error}</p>
+      {error && !chat && misses > 0 ? (
+        <p className="hh-empty">{misses >= QUIET_MISSES ? error : "Fetching the chat over Tor…"}</p>
       ) : chat === null ? (
         <p className="hh-empty">Fetching the chat over Tor…</p>
       ) : chat.messages.length === 0 ? (
@@ -1333,11 +1606,23 @@ function Chat({ id, go }: { id: string; go: (v: View) => void }) {
           ))}
         </ul>
       )}
-      {error && chat && <p className="hh-link-error">{error}</p>}
+      {moved && (
+        <button className={`rs-moved ${moved.tone}`} onClick={() => go({ kind: "trade", key: id })}>
+          <span className="rs-moved-mark" aria-hidden>
+            <Icon name={moved.tone === "ok" ? "check" : "bell"} size={18} stroke={2.4} />
+          </span>
+          <span className="grow rs-two">
+            <b>{moved.title}</b>
+            <span className="row-sub">{moved.sub}</span>
+          </span>
+          <Icon name="chevron" size={16} />
+        </button>
+      )}
+      {chat && misses >= QUIET_MISSES && <p className="rs-calm">{misses >= LOUD_MISSES ? "Can't reach RoboSats right now. Your trade is safe; trying again." : "Reconnecting… your trade is safe."}</p>}
       <div ref={end} />
       <div className="rs-compose">
         <textarea className="pos-field rs-text" rows={2} maxLength={2000} placeholder="Message" value={text} onChange={(e) => setText(e.target.value)} aria-label="Message" />
-        <button className="btn primary" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">
+        <button className="btn primary" disabled={busy || !text.trim() || trade?.brief.open === false} onClick={send} aria-label="Send message">
           {busy ? "…" : "Send"}
         </button>
       </div>
@@ -1465,8 +1750,8 @@ function Trades({ go }: { go: (v: View) => void }) {
 
 // ── the sheet ───────────────────────────────────────────────────────────────
 
-export function RoboSatsSheet({ side, page, trade }: { side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string }) {
-  const first: View = trade ? { kind: "trade", key: trade } : page === "trades" ? { kind: "trades" } : page === "post" ? { kind: "post", selling: side === "sell" } : { kind: "offers", selling: side === "sell" };
+export function RoboSatsSheet({ side, page, trade, back }: { side?: "buy" | "sell"; page?: "trades" | "post"; trade?: string; back?: "bond" | "escrow" }) {
+  const first: View = trade ? { kind: "trade", key: trade, back } : page === "trades" ? { kind: "trades" } : page === "post" ? { kind: "post", selling: side === "sell" } : { kind: "offers", selling: side === "sell" };
   const [view, go] = useState<View>(first);
   useEffect(() => {
     void useTrade.getState().loadRobo().catch(() => {});
@@ -1489,7 +1774,9 @@ export function RoboSatsSheet({ side, page, trade }: { side?: "buy" | "sell"; pa
       ) : view.kind === "post" ? (
         <Post selling={view.selling} go={go} />
       ) : view.kind === "trade" ? (
-        <TradePage key={view.key} id={view.key} go={go} />
+        <TradePage key={view.key} id={view.key} go={go} back={view.back} />
+      ) : view.kind === "held" ? (
+        <HeldInfo onBack={() => go({ kind: "trade", key: view.key })} />
       ) : view.kind === "chat" ? (
         <Chat key={view.key} id={view.key} go={go} />
       ) : (
