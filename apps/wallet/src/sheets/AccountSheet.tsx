@@ -63,7 +63,7 @@ export function AccountSheet({ id }: { id: string }) {
  */
 function AccountView({ a }: { a: AccountInfo }) {
   const id = a.id;
-  const { accounts, activity, unit, price, currency, open, refresh, notify, close } = useWallet();
+  const { accounts, activity, unit, price, currency, open, refresh, notify, close, cycleUnit } = useWallet();
   const privateOpen = useWallet((s) => s.privateOpen);
   const advanced = useWallet((s) => s.layout?.advanced ?? false);
   const sheet = useWallet((s) => s.sheet);
@@ -424,8 +424,11 @@ function AccountView({ a }: { a: AccountInfo }) {
       {pill && <div className={`acct-pill-row${grp ? " gv-pills" : ""}`}>{pill}</div>}
       <div className="amount-entry acct-balance">
         <div className="big-stat num" style={{ "--len": value.length + (suffix ? 3 : 0) } as CSSProperties}>
-          {value}
-          {suffix && <span className="balance-unit">{suffix}</span>}
+          {/* Tap the amount to see it in sats, BTC or money, as on the home screen's total. */}
+          <button className="acct-unit" onClick={cycleUnit} aria-label={`${a.name}: ${value} ${suffix}. Tap to change unit.`}>
+            {value}
+            {suffix && <span className="balance-unit">{suffix}</span>}
+          </button>
           <PendingClock sats={a.balance.pendingIn} size={18} />
         </div>
         {other && <div className="balance-sub">{balanceText(other)}</div>}

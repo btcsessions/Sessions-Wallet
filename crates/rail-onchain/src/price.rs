@@ -11,7 +11,9 @@
 //! * callers that arrive while a request is out wait for it and share it;
 //! * there are two sources. The one in use is asked; when it fails the other
 //!   is asked and becomes the one in use, until it fails in turn;
-//! * when both fail nothing is asked again for [`QUIET_AFTER_FAILURE`].
+//! * when both fail nothing is asked again for [`QUIET_AFTER_FAILURE`], and
+//!   the last answer goes on being used until it is [`TOO_OLD`] (a weak
+//!   signal used to blank the price every minute or so).
 //!
 //! A wallet pointed at its owner's own server asks only that server: someone
 //! who set one up didn't ask for their address to be shown to anyone else.
@@ -24,6 +26,9 @@ use std::time::{Duration, Instant};
 pub const KEEP: Duration = Duration::from_secs(60);
 /// After every source failed: how long before any is asked again.
 pub const QUIET_AFTER_FAILURE: Duration = Duration::from_secs(30);
+/// When no fresh answer can be had, the last one is still used up to this
+/// age (the till holds a sale's price for as long).
+pub const TOO_OLD: Duration = Duration::from_secs(10 * 60);
 
 /// Coinbase's public exchange rates: every currency in one answer, no key.
 pub const COINBASE_RATES: &str = "https://api.coinbase.com/v2/exchange-rates?currency=BTC";
@@ -76,8 +81,10 @@ impl Book {
                 return Some(p.clone());
             }
         }
+        // The last answer, while it isn't too old to go on using.
+        let last = |kept: &Option<(Instant, Prices)>| kept.as_ref().filter(|(at, _)| now.duration_since(*at) < TOO_OLD).map(|(_, p)| p.clone());
         if self.failed.is_some_and(|at| now.duration_since(at) < QUIET_AFTER_FAILURE) {
-            return None;
+            return last(&self.kept);
         }
         // Without a second source there is nothing to switch to.
         if !both {
@@ -94,7 +101,7 @@ impl Book {
             }
         }
         self.failed = Some(now);
-        None
+        last(&self.kept)
     }
 }
 
@@ -142,15 +149,27 @@ fn is_currency(code: &str) -> bool {
 static BOOK: std::sync::OnceLock<tokio::sync::Mutex<Book>> = std::sync::OnceLock::new();
 
 async fn get(url: String, wait: Duration) -> Option<String> {
+    let host = url.split('/').nth(2).unwrap_or_default().to_string();
+    let started = Instant::now();
     let res = sessions_tor::route::client()
         .get(url)
         .header("User-Agent", "SessionsWallet")
         .timeout(wait)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-        .ok()?;
-    res.text().await.ok()
+        .and_then(|r| r.error_for_status());
+    let body = match res {
+        Ok(r) => r.text().await,
+        Err(e) => Err(e),
+    };
+    // Said in the log, so a price that goes missing can be explained.
+    match body {
+        Ok(b) => Some(b),
+        Err(e) => {
+            tracing::info!("price: {host} didn't answer after {} ms: {}", started.elapsed().as_millis(), e.without_url());
+            None
+        }
+    }
 }
 
 /// Every price the wallet can have right now. `esplora`: the wallet owner's
@@ -164,9 +183,7 @@ pub async fn prices(esplora: Option<&str>) -> Option<Prices> {
     // While Tor is on, mempool.space is asked at its onion address (it
     // refuses Tor's exits), and everything gets longer to answer.
     let mempool = format!("{}/v1/prices", crate::tor_url(&base).trim_end_matches('/'));
-    // With a second source to turn to, the first isn't waited on for long
-    // (mempool.space answers in well under a second when it answers at all).
-    let wait = Duration::from_secs(if sessions_tor::route::tor_wanted() { 25 } else if own { 8 } else { 5 });
+    let wait = Duration::from_secs(if sessions_tor::route::tor_wanted() { 25 } else { 8 });
     let mut book = BOOK.get_or_init(Default::default).lock().await;
     let before = book.using;
     let got = book
@@ -270,13 +287,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fresh_answer_is_not_served_stale_after_a_failure() {
+    async fn the_last_answer_is_used_while_none_can_be_had_but_not_for_ever() {
         let mut book = Book::default();
         let asked = RefCell::new(Vec::new());
         let t = Instant::now();
         ask(&mut book, t, true, &[Source::Mempool], &asked).await.unwrap();
-        // Past a minute and everything is down: no price, not the old one.
-        assert!(ask(&mut book, t + Duration::from_secs(90), true, &[], &asked).await.is_none());
+        // Past its minute and everything is down: the last answer stays,
+        // both when the sources were just asked and during the quiet after.
+        for secs in [90, 100, 119, 400, 599] {
+            let got = ask(&mut book, t + Duration::from_secs(secs), true, &[], &asked).await;
+            assert_eq!(got.unwrap()["USD"], 100.0, "at {secs} s");
+        }
+        // The sources were still tried in between (every 30 s at most).
+        let tries = asked.borrow().len();
+        assert!(tries > 3 && tries <= 1 + 2 * 5, "{tries} requests");
+        // Ten minutes old: no price, rather than a wrong one.
+        assert!(ask(&mut book, t + Duration::from_secs(601), true, &[], &asked).await.is_none());
+        // A fresh answer replaces it as soon as one comes.
+        let got = ask(&mut book, t + Duration::from_secs(640), true, &[Source::Coinbase], &asked).await.unwrap();
+        assert_eq!(got["USD"], 101.0);
     }
 
     #[tokio::test]

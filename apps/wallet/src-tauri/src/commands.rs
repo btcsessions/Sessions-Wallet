@@ -498,6 +498,9 @@ pub fn prepare_ecash(state: &AppState, a: &rail_ecash::EcashAccount) {
 /// now (see `OnchainAccount::want_full_refresh`).
 #[tauri::command]
 pub async fn sync(state: State<'_, AppState>, full: Option<bool>) -> Result<()> {
+    // Every wallet brings its cache file's time up to now here, so the time
+    // on the file is never the moment something was kept in it.
+    crate::hidden::cache(&state.paths).touch();
     let (ecash, onchain): (Vec<_>, Vec<_>) = {
         let guard = state.inner.lock().await;
         guard

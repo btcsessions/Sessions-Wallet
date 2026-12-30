@@ -57,6 +57,11 @@ impl Paths {
     pub fn hidden(&self) -> PathBuf {
         self.root.join("block.bin")
     }
+    /// What the private accounts have learned from the chain, sealed (every
+    /// wallet has the file, the same size; see `hidden::cache`).
+    pub fn private_cache(&self) -> PathBuf {
+        self.root.join("cache.bin")
+    }
     /// An on-chain account's labels and frozen coins (BIP329 JSON), as
     /// `rail_onchain` keeps them next to its database.
     pub fn labels(&self, id: &AccountId) -> PathBuf {
@@ -517,6 +522,11 @@ impl AppState {
         if let Err(e) = crate::hidden::Block::load(&self.paths.hidden()) {
             tracing::warn!("block: {e}");
         }
+        // And the cache file beside it: there on every wallet, its time
+        // brought up to now.
+        if let Err(e) = crate::hidden::cache(&self.paths).ensure() {
+            tracing::warn!("cache: {e}");
+        }
         if self.notify.is_some() {
             if let Some(u) = self.inner.lock().await.as_mut() {
                 crate::nwc::sync_service(u, self.nwc_store());
@@ -566,18 +576,21 @@ impl AppState {
         master: &rail_onchain::Xpriv,
         cfg: &Config,
     ) -> Result<Opened> {
-        self.open_account_in(spec, seed, master, cfg, false).await
+        self.open_account_in(spec, seed, master, cfg, false, None).await
     }
 
-    /// Open a private account: in memory only, nothing on disk.
+    /// Open a private account: in memory only, no file of its own.
+    /// `snapshot`: what it had learned when it was last open, from the
+    /// sealed cache (see `hidden::cache`), so it needn't start from nothing.
     pub(crate) async fn open_private(
         &self,
         spec: &AccountSpec,
         seed: &Seed,
         master: &rail_onchain::Xpriv,
         cfg: &Config,
+        snapshot: Option<&[u8]>,
     ) -> Result<Opened> {
-        self.open_account_in(spec, seed, master, cfg, true).await
+        self.open_account_in(spec, seed, master, cfg, true, snapshot).await
     }
 
     async fn open_account_in(
@@ -587,6 +600,7 @@ impl AppState {
         master: &rail_onchain::Xpriv,
         cfg: &Config,
         memory: bool,
+        snapshot: Option<&[u8]>,
     ) -> Result<Opened> {
         let (group, account_index) = (spec.group(), spec.account_index());
         let onchain = |id: &AccountId,
@@ -596,7 +610,7 @@ impl AppState {
                        signer,
                        payjoin_receive: bool|
          -> Result<Opened> {
-            let account = OnchainAccount::open(OnchainConfig {
+            let account = OnchainAccount::open_seeded(OnchainConfig {
                 id: id.clone(),
                 name: name.to_string(),
                 network: cfg.network,
@@ -610,7 +624,7 @@ impl AppState {
                 payjoin_dir: (!memory).then(|| self.paths.root.join("payjoin").join(&id.0)),
                 group: group.clone(),
                 account_index,
-            })?;
+            }, snapshot.filter(|_| memory))?;
             if let Some(notify) = self.notify.clone() {
                 account.on_change(notify);
             }
@@ -838,7 +852,7 @@ impl AppState {
             let (seed, cfg) = (&u.seed, &u.config);
             async move {
                 if private {
-                    self.open_private(&spec, seed, &master, cfg).await
+                    self.open_private(&spec, seed, &master, cfg, None).await
                 } else {
                     self.open_account(&spec, seed, &master, cfg).await
                 }
@@ -962,6 +976,8 @@ impl AppState {
     }
 
     pub async fn lock(&self) {
+        // Private accounts close first, so what they learned is kept.
+        self.private_close().await;
         // A change still waiting goes out now; the keys go with the lock.
         crate::backup::flush_on_lock(self).await;
         self.backup.locked();

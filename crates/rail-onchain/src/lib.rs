@@ -62,7 +62,11 @@ const DB_MAGIC: &[u8] = b"sessions-wallet-onchain-v1";
 /// and it's scanned afresh each time it's opened).
 enum Db {
     File(Box<Store<ChangeSet>>),
-    Memory,
+    /// Everything learned so far, held here and nowhere else. It can be
+    /// handed out whole ([`OnchainAccount::snapshot`]) for its owner to
+    /// keep sealed, and given back when the account is next opened
+    /// ([`OnchainAccount::open_seeded`]).
+    Memory(Box<ChangeSet>),
 }
 
 impl bdk_wallet::WalletPersister for Db {
@@ -71,14 +75,17 @@ impl bdk_wallet::WalletPersister for Db {
     fn initialize(db: &mut Self) -> std::result::Result<ChangeSet, String> {
         match db {
             Db::File(s) => s.dump().map(Option::unwrap_or_default).map_err(|e| e.to_string()),
-            Db::Memory => Ok(ChangeSet::default()),
+            Db::Memory(all) => Ok((**all).clone()),
         }
     }
 
     fn persist(db: &mut Self, changeset: &ChangeSet) -> std::result::Result<(), String> {
         match db {
             Db::File(s) => s.append(changeset).map_err(|e| e.to_string()),
-            Db::Memory => Ok(()),
+            Db::Memory(all) => {
+                bdk_wallet::chain::Merge::merge(&mut **all, changeset.clone());
+                Ok(())
+            }
         }
     }
 }
@@ -249,12 +256,37 @@ fn err(e: impl std::fmt::Display) -> Error {
     Error::rail(RAIL, e)
 }
 
+/// What a memory-only account had learned, as bytes for its owner to keep.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    version: u8,
+    /// Its first read of the chain was finished.
+    scanned: bool,
+    changes: ChangeSet,
+}
+
+const SNAPSHOT_VERSION: u8 = 1;
+
 impl OnchainAccount {
     pub fn open(cfg: OnchainConfig) -> Result<Self> {
+        Self::open_seeded(cfg, None)
+    }
+
+    /// Open a memory-only account (`db_path` empty) from what it had learned
+    /// when [`OnchainAccount::snapshot`] was last taken, so it needn't read
+    /// the chain from nothing again. A snapshot that can't be read, or is
+    /// of another wallet, is ignored: the account opens empty, as without.
+    /// Ignored too for an account with a file of its own.
+    pub fn open_seeded(cfg: OnchainConfig, snapshot: Option<&[u8]>) -> Result<Self> {
         descriptors::validate(&cfg.descriptors)?;
         let in_memory = cfg.db_path.as_os_str().is_empty();
+        let seed = snapshot
+            .filter(|_| in_memory)
+            .and_then(|b| bincode::deserialize::<Snapshot>(b).ok())
+            .filter(|s| s.version == SNAPSHOT_VERSION);
+        let seeded_scanned = seed.as_ref().is_some_and(|s| s.scanned);
         let (mut conn, labels) = if in_memory {
-            (Db::Memory, labels::Labels::default())
+            (Db::Memory(Box::new(seed.map(|s| s.changes).unwrap_or_default())), labels::Labels::default())
         } else {
             if let Some(parent) = cfg.db_path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| Error::Storage(e.to_string()))?;
@@ -278,7 +310,20 @@ impl OnchainAccount {
                 .load_wallet(conn)
                 .map_err(|e| Error::Storage(e.to_string()))
         };
-        let mut loaded = load(&mut conn)?;
+        let mut loaded = if in_memory {
+            // A snapshot of another wallet (or a damaged one) is no reason
+            // to fail: start empty.
+            match load(&mut conn) {
+                Ok(w) => w,
+                Err(e) => {
+                    tracing::info!("a kept snapshot wasn't used: {e}");
+                    conn = Db::Memory(Box::default());
+                    None
+                }
+            }
+        } else {
+            load(&mut conn)?
+        };
         // A watch-only account that became a hardware account ("Connect to
         // spend") can have its descriptor rewritten with the device's key
         // origin, here or on a linked device. The file would still open (the
@@ -293,6 +338,11 @@ impl OnchainAccount {
             };
             !(same(KeychainKind::External, &ext) && same(KeychainKind::Internal, &int))
         };
+        if in_memory && loaded.as_ref().is_some_and(reworded) {
+            // Kept under the descriptor's old wording: read the chain again.
+            drop(loaded.take());
+            conn = Db::Memory(Box::default());
+        }
         if !in_memory && matches!(cfg.custody, Custody::Hardware { .. }) && loaded.as_ref().is_some_and(reworded) {
             drop(loaded.take());
             drop(conn);
@@ -306,7 +356,7 @@ impl OnchainAccount {
         // a big wallet's first scan was running) gets scanned again.
         let marker = (!in_memory).then(|| cfg.db_path.with_extension("scanned"));
         let (wallet, scanned) = match loaded {
-            Some(w) => (w, marker.as_ref().is_some_and(|m| m.exists())),
+            Some(w) => (w, if in_memory { seeded_scanned } else { marker.as_ref().is_some_and(|m| m.exists()) }),
             None => (
                 Wallet::create(ext, int)
                     .network(net)
@@ -388,6 +438,22 @@ impl OnchainAccount {
                 silent_quotes: Default::default(),
             })),
         })
+    }
+
+    /// Everything a memory-only account has learned from the chain, for its
+    /// owner to keep (sealed) and hand back to [`OnchainAccount::open_seeded`].
+    /// `None` for an account with a file of its own, or one that has
+    /// learned nothing yet.
+    pub async fn snapshot(&self) -> Option<Vec<u8>> {
+        let mut guard = self.inner.lock().await;
+        let i = &mut *guard;
+        // Anything applied but not yet handed to the store.
+        i.wallet.persist(&mut i.conn).ok()?;
+        let Db::Memory(all) = &i.conn else { return None };
+        if bdk_wallet::chain::Merge::is_empty(&**all) {
+            return None;
+        }
+        bincode::serialize(&Snapshot { version: SNAPSHOT_VERSION, scanned: i.scanned, changes: (**all).clone() }).ok()
     }
 
     /// Turn payjoin receiving on or off without reopening the account.
@@ -2022,6 +2088,86 @@ mod tests {
             account_index: None,
         })
         .unwrap()
+    }
+
+    /// A memory-only account (a private one) as the app opens it.
+    fn memory_account(index: u32, snapshot: Option<&[u8]>) -> OnchainAccount {
+        let master = Seed::from_phrase(ABANDON).unwrap().master_xpriv(Network::Bitcoin).unwrap();
+        OnchainAccount::open_seeded(
+            OnchainConfig {
+                id: "watch-p1".into(),
+                name: "Private".into(),
+                network: Network::Bitcoin,
+                db_path: std::path::PathBuf::new(),
+                esplora_url: None,
+                electrum_url: None,
+                descriptors: descriptors::hot_single_sig(&master, Network::Bitcoin, index).unwrap(),
+                custody: Custody::WatchOnly,
+                signer: None,
+                payjoin_receive: false,
+                payjoin_dir: None,
+                group: None,
+                account_index: None,
+            },
+            snapshot,
+        )
+        .unwrap()
+    }
+
+    /// What a memory-only account learned can be taken out and given back:
+    /// it opens with its coins, its history, its place among its addresses
+    /// and its first read done, without asking the chain anything.
+    #[tokio::test]
+    async fn a_memory_account_opens_again_from_its_snapshot() {
+        use bdk_wallet::bitcoin::{absolute, transaction, Amount, OutPoint, Transaction, TxIn, TxOut};
+        let a = memory_account(0, None);
+        assert!(a.snapshot().await.is_some(), "a new wallet's own description is already something to keep");
+        let (txid, next) = {
+            let mut guard = a.inner.lock().await;
+            let i = &mut *guard;
+            // Seven addresses handed out, a payment to the fifth.
+            let spk = (0..7).map(|_| i.wallet.reveal_next_address(KeychainKind::External)).nth(4).unwrap().script_pubkey();
+            let tx = Transaction {
+                version: transaction::Version::TWO,
+                lock_time: absolute::LockTime::ZERO,
+                input: vec![TxIn { previous_output: OutPoint::new("11".repeat(32).parse().unwrap(), 0), ..Default::default() }],
+                output: vec![TxOut { value: Amount::from_sat(59_576_191), script_pubkey: spk }],
+            };
+            let txid = tx.compute_txid();
+            i.wallet.apply_unconfirmed_txs([(tx, 1_798_000_000)]);
+            i.scanned = true;
+            (txid, i.wallet.next_derivation_index(KeychainKind::External))
+        };
+        let before = sessions_core::Rail::info(&a).await.unwrap();
+        assert_eq!(before.balance.pending_in, 59_576_191);
+        // Taken while changes were applied but not yet stored: nothing is missed.
+        let snapshot = a.snapshot().await.expect("something to keep");
+        drop(a);
+
+        let b = memory_account(0, Some(&snapshot));
+        let after = sessions_core::Rail::info(&b).await.unwrap();
+        assert_eq!(after.balance, before.balance);
+        assert!(!after.scanning, "its first read is already done");
+        {
+            let inner = b.inner.lock().await;
+            assert!(inner.wallet.get_tx(txid).is_some());
+            assert_eq!(inner.wallet.next_derivation_index(KeychainKind::External), next);
+        }
+        // And it can be taken again, whole, from the account opened from it.
+        let again = b.snapshot().await.unwrap();
+        let c = memory_account(0, Some(&again));
+        assert_eq!(sessions_core::Rail::info(&c).await.unwrap().balance, before.balance);
+
+        // A snapshot of another wallet, or rubbish, is ignored: the account opens empty.
+        for bad in [snapshot.as_slice(), b"not a snapshot".as_slice(), &snapshot[..snapshot.len() / 2]] {
+            let other = memory_account(if bad.len() == snapshot.len() { 1 } else { 0 }, Some(bad));
+            let info = sessions_core::Rail::info(&other).await.unwrap();
+            assert_eq!(info.balance.pending_in + info.balance.confirmed, 0);
+            assert!(info.scanning, "it reads the chain from the start");
+        }
+        // An account with a file of its own has nothing to hand out.
+        let dir = tempfile::tempdir().unwrap();
+        assert!(hot(dir.path()).snapshot().await.is_none());
     }
 
     /// A fake Esplora server for an empty wallet: every address is unused.

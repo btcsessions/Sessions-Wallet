@@ -20,6 +20,7 @@ pub mod parse;
 pub mod planner;
 pub mod private;
 pub mod rail;
+pub mod slotfile;
 pub mod types;
 pub mod wallet;
 
