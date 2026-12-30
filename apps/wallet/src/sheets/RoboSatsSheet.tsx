@@ -1023,8 +1023,8 @@ function TradePage({ id, go, back }: { id: string; go: (v: View) => void; back?:
       <>
         <div className="rs-hero">
           <RobotArt size={96} awake={false} />
-          <h2>{o.status === S.expired ? (b.maker && !b.peer ? "Nobody took your offer" : "This trade ran out of time") : "This trade was cancelled"}</h2>
-          <p>{o.expiryMessage || (trade.bondAt ? "A bond that was only held comes back to Spending by itself. If one was lost, the history shows it as sent." : "Nothing was held, so nothing moved.")}</p>
+          <h2>{o.status === S.expired ? (b.maker && !b.peer ? "Nobody took your offer" : "This trade ran out of time") : b.maker && !b.peer ? "Your offer was taken down" : "This trade was cancelled"}</h2>
+          <p>{o.expiryMessage || (o.status === S.cancelled && b.maker && !b.peer && trade.bondAt ? "Nobody had taken it. Your bond was only held, and comes back to Spending by itself." : trade.bondAt ? "A bond that was only held comes back to Spending by itself. If one was lost, the history shows it as sent." : "Nothing was held, so nothing moved.")}</p>
         </div>
       </>
     );

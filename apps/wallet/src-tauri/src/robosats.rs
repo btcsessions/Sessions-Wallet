@@ -650,6 +650,23 @@ fn remembered(t: &Trade) -> Order {
     }
 }
 
+/// RoboSats' own number for "This order has been cancelled" (`api/views.py`,
+/// `OrderView.get`): what a coordinator answers, in place of the order, once
+/// an order was cancelled by one side or by both.
+const ORDER_CANCELLED: u64 = 1043;
+
+/// Is this refusal the coordinator saying the order was cancelled? Then the
+/// status to keep: cancelled together if the trade had got as far as the
+/// chat (the only place both sides can agree to), cancelled otherwise.
+///
+/// Only that one refusal ends a trade. "Not found" and "not yours" are left
+/// as errors: wrong once, they would drop a trade that still holds sats.
+fn called_off(e: &sessions_robosats::Error, t: &Trade) -> Option<u64> {
+    let sessions_robosats::Error::Refused { code, message } = e else { return None };
+    let says_so = *code == ORDER_CANCELLED || (*code == 0 && message.to_lowercase().contains("order has been cancelled"));
+    says_so.then_some(if matches!(t.status, CHAT | FIAT_SENT) { CANCELLED_TOGETHER } else { CANCELLED })
+}
+
 /// Ask the coordinator about a trade and keep what it says.
 async fn refresh(state: &AppState, t: &Trade, force: bool) -> Result<TradeView> {
     let key = t.key();
@@ -666,7 +683,18 @@ async fn refresh(state: &AppState, t: &Trade, force: bool) -> Result<TradeView> 
     }
     let c = coordinator(&t.alias)?;
     let b91 = identity::token_b91(&robot.token);
-    let order = client()?.order(&c.base(), t.order_id, &Auth { token_b91: &b91, keys: None }).await.map_err(rs)?;
+    let order = match client()?.order(&c.base(), t.order_id, &Auth { token_b91: &b91, keys: None }).await {
+        Ok(order) => order,
+        // A cancelled order is no longer shown: the coordinator refuses the
+        // question instead. That refusal is the answer, and the trade is over.
+        Err(e) => match called_off(&e, t) {
+            Some(status) => {
+                tracing::info!("robosats: {key} was cancelled, as the coordinator's refusal says");
+                Order { status, ..remembered(t) }
+            }
+            None => return Err(rs(e)),
+        },
+    };
     heard(|h| h.orders.insert(key.clone(), (Instant::now(), order.clone())));
     let (kept, _) = change(state, |k| {
         if let Some(mine) = k.trades.iter_mut().find(|x| x.key() == key) {
@@ -1333,6 +1361,44 @@ pub async fn robosats_forget(state: State<'_, AppState>, key: String) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coordinators_cancelled_refusal_ends_the_trade() {
+        use sessions_robosats::Error as E;
+        let refused = |code, message: &str| E::Refused { code, message: message.into() };
+        // An offer taken down: RoboSats answers 1043 in place of the order.
+        let t = trade();
+        assert_eq!(called_off(&refused(1043, "This order has been cancelled"), &t), Some(CANCELLED));
+        // A coordinator that sends the words without the number.
+        assert_eq!(called_off(&refused(0, "This order has been cancelled"), &t), Some(CANCELLED));
+        // From the chat on, a cancel is one both sides agreed to.
+        let chatting = Trade { status: CHAT, ..trade() };
+        assert_eq!(called_off(&refused(1043, "This order has been cancelled"), &chatting), Some(CANCELLED_TOGETHER));
+        // Nothing else ends a trade: not found, not yours, a bad signature, no answer.
+        for e in [refused(1042, "Order not found"), refused(1044, "You are not a participant"), refused(1048, "The PGP signed cleartext message is not valid."), refused(0, "Something else"), E::Unreachable("no answer in time".into())] {
+            assert_eq!(called_off(&e, &t), None, "{e}");
+        }
+    }
+
+    /// The phone file of 0.1.117 after an offer was taken down: still "public",
+    /// still open, robot kept. One look at the coordinator must clear it.
+    #[test]
+    fn a_trade_stuck_as_open_is_cleared_by_the_refusal() {
+        let mut stuck = trade();
+        stuck.bond_sats = 4269;
+        stuck.bond_at = Some(1000);
+        assert!(stuck.open() && stuck.robot.is_some());
+        let status = called_off(&sessions_robosats::Error::Refused { code: 1043, message: "This order has been cancelled".into() }, &stuck).unwrap();
+        let order = Order { status, ..remembered(&stuck) };
+        absorb(&mut stuck, &order, 2000);
+        assert_eq!((stuck.status, stuck.ended, stuck.open()), (CANCELLED, Some(2000), false));
+        // Retired, its number kept so the code can be made again; the bond's
+        // amount kept so Spending's history still reads "Returned".
+        assert!(stuck.robot.is_none());
+        assert_eq!((stuck.n, stuck.bond_sats), (3, 4269));
+        // And the screen is shown a cancelled order that is this phone's own offer.
+        assert!(order.is_maker && order.is_participant && order.status == CANCELLED);
+    }
 
     fn trade() -> Trade {
         Trade { alias: "temple".into(), order_id: 41, n: 3, robot: Some(Robot { token: "t".into(), public: "p".into(), private: "s".into() }), maker: true, selling: true, currency: 6, started: 1000, status: PUBLIC, ..Trade::default() }
