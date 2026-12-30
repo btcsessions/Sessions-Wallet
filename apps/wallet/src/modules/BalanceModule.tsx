@@ -9,7 +9,7 @@ import { activeAccounts } from "./AccountModule";
 const NAMED = 4;
 
 export function BalanceModule({ module }: ModuleProps) {
-  const { accounts: all, unit, price, currency, cycleUnit, open, layout, privateOpen, homeTotal, setModuleConfig, inherit } = useWallet();
+  const { accounts: all, unit, price, currency, cycleUnit, open, layout, privateOpen, homeTotal, setModuleConfig, inherit, loaded } = useWallet();
   // A vault we are only the heir of isn't our money: it is left out of the total.
   const accounts = activeAccounts(all, layout).filter((a) => !inherit.some((v) => v.account === a.id && v.role === "heir"));
   // On the private screen, by choice: everything on the home screen too,
@@ -20,7 +20,8 @@ export function BalanceModule({ module }: ModuleProps) {
   const own = accounts.reduce((s, a) => s + held(a), 0);
   const total = own + home;
   const incoming = accounts.reduce((s, a) => s + a.balance.pendingIn, 0);
-  const { value, suffix } = amountParts(total, unit, price, currency);
+  // Before the accounts are read there is no total yet: not "0".
+  const { value, suffix } = loaded ? amountParts(total, unit, price, currency) : { value: "…", suffix: "" };
   // Shrink long amounts (BTC, big fiat) so they stay on one line.
   const fit = Math.min(1, 11.4 / (value.length + suffix.length * 0.6));
   const large = module.size === "large";
@@ -49,7 +50,7 @@ export function BalanceModule({ module }: ModuleProps) {
       </button>
         <PendingClock sats={incoming} size={18} />
       </div>
-      <div className="balance-sub num">{balanceText(unit === "fiat" ? `${formatSats(total)} sats` : formatFiat(total, price, currency))}</div>
+      <div className="balance-sub num">{loaded ? balanceText(unit === "fiat" ? `${formatSats(total)} sats` : formatFiat(total, price, currency)) : "\u00a0"}</div>
       {withHome && (
         <div className="balance-with-home">
           <Icon name="plus" size={13} stroke={2.6} />

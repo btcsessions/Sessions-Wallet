@@ -2,6 +2,7 @@ import { Icon } from "../components/Icon";
 import { TileArt } from "../components/TileArt";
 import { useWallet } from "../state/store";
 import { HODL_CURRENCY, useTrade } from "../state/trade";
+import { SIGNUP, openSignup } from "../signup";
 import type { ModuleProps } from "./catalog";
 
 /** "+1.8%" or "-0.5%". */
@@ -67,6 +68,15 @@ export function HodlHodlModule({ module }: ModuleProps) {
     </button>
   );
 
+  // No account connected here yet: the way to one.
+  const signUp = () => void openSignup(SIGNUP.hodlHodl);
+  const signPill = !hodl?.connected && (
+    <button className="hh-pill signup-pill" aria-label="Sign up for Hodl Hodl" onClick={signUp}>
+      Sign up
+      <Icon name="chevron" size={12} stroke={2.6} />
+    </button>
+  );
+
   if (module.size === "small") {
     return (
       <>
@@ -81,7 +91,11 @@ export function HodlHodlModule({ module }: ModuleProps) {
         </div>
         <div className="big-stat">{headline}</div>
         <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
-          {hodlOpen > 0 ? `${hodlOpen} open ${hodlOpen === 1 ? "trade" : "trades"}` : best !== null ? `Best ${premiumText(best)} · ${currency}` : `Person to person`}
+          {hodlOpen > 0 ? `${hodlOpen} open ${hodlOpen === 1 ? "trade" : "trades"}` : !hodl?.connected ? (
+            <button className="tile-link" onClick={signUp}>
+              New here? Sign up
+            </button>
+          ) : best !== null ? `Best ${premiumText(best)} · ${currency}` : `Person to person`}
         </div>
         <div className="tile-actions">
           <button className="round-action bw-buy" data-tile-open aria-label="Buy bitcoin from a person" onClick={hodlOpen > 0 ? trades : offers}>
@@ -99,7 +113,7 @@ export function HodlHodlModule({ module }: ModuleProps) {
           <Icon name="people" size={16} />
           Hodl Hodl
         </span>
-        {pill || <span className="gift-count">Person to person</span>}
+        {pill || signPill || <span className="gift-count">Person to person</span>}
       </div>
       <div className="fr-tile-body hh-tile-body">
         <button className="hh-art-button" data-tile-open aria-label="See who is selling" onClick={offers}>

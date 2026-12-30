@@ -750,7 +750,8 @@ function settle(first: Leg, rest: Leg[], paid: number, fee: number, amount: numb
     fee,
     first.type === "toAccount" ? first.method : first.type === "viaSwap" ? "liquidAddress" : first.type === "swapToAccount" ? first.payMethod : (method(first.request) ?? "bolt11"),
     now(),
-    last.type === "toAccount" ? `Transferred to ${find(last.to).name}` : last.type === "swapToAccount" ? `Swapped to ${find(last.to).name}` : null,
+    // A private account is never named in a payment's record (the wallet itself records none).
+    last.type === "toAccount" ? (privateSet().some((x) => x.id === last.to) ? null : `Transferred to ${find(last.to).name}`) : last.type === "swapToAccount" ? `Swapped to ${find(last.to).name}` : null,
     from.rail === "onchain" ? "pending" : "complete",
   );
   activity.unshift(pay);

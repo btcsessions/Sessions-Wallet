@@ -435,17 +435,54 @@ impl Backend {
                     // Fall back to the public Esplora fee estimates.
                     Err(e) => {
                         tracing::info!("Electrum fee estimates unavailable ({e}); asking Esplora");
-                        let url = crate::default_esplora(*network);
-                        net::client(url)
-                            .map_err(ChainError::answer)?
-                            .get_fee_estimates()
-                            .await
-                            .map_err(|e| from_esplora(&e))
+                        public_fee_estimates(*network).await
                     }
                 }
             }
         }
     }
+}
+
+/// Blockstream's public Esplora: the second place fee estimates are asked
+/// when the Electrum server has none (mainnet).
+pub const SECOND_FEE_SERVER: &str = "https://blockstream.info/api";
+
+/// Which of the two public fee servers is in use: mempool.space until it
+/// fails, then Blockstream until that fails, and so on.
+static FEES_FROM_SECOND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The public servers to ask for fee estimates, the one in use first.
+fn fee_servers(network: Network, second_in_use: bool) -> Vec<(bool, &'static str)> {
+    let first = (false, crate::default_esplora(network));
+    if network != Network::Bitcoin {
+        return vec![first];
+    }
+    let second = (true, SECOND_FEE_SERVER);
+    if second_in_use { vec![second, first] } else { vec![first, second] }
+}
+
+/// Fee estimates from a public Esplora server: the one in use, and when it
+/// fails the other, which then stays in use until it fails in turn.
+async fn public_fee_estimates(network: Network) -> std::result::Result<HashMap<u16, f64>, ChainError> {
+    use std::sync::atomic::Ordering;
+    let mut last = None;
+    for (second, url) in fee_servers(network, FEES_FROM_SECOND.load(Ordering::Relaxed)) {
+        let got = match net::client(url) {
+            Ok(c) => c.get_fee_estimates().await.map_err(|e| from_esplora(&e)),
+            Err(e) => Err(ChainError::answer(e)),
+        };
+        match got {
+            Ok(est) if !est.is_empty() => {
+                if FEES_FROM_SECOND.swap(second, Ordering::Relaxed) != second {
+                    tracing::info!("fee estimates: now asking {url}");
+                }
+                return Ok(est);
+            }
+            Ok(_) => last = Some(ChainError::answer("the server has no fee estimates")),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| ChainError::answer("no fee estimates")))
 }
 
 /// The most a chain server's fee estimate is believed (sat/vB). Past peaks
@@ -511,6 +548,16 @@ where
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn fee_estimates_have_a_second_public_server_on_mainnet_only() {
+        let main = super::fee_servers(Network::Bitcoin, false);
+        assert_eq!(main, vec![(false, "https://mempool.space/api"), (true, "https://blockstream.info/api")]);
+        // The one that last worked is asked first.
+        let main = super::fee_servers(Network::Bitcoin, true);
+        assert_eq!(main, vec![(true, "https://blockstream.info/api"), (false, "https://mempool.space/api")]);
+        assert_eq!(super::fee_servers(Network::Signet, true), vec![(false, "https://mempool.space/signet/api")]);
+    }
     use super::*;
 
     #[test]

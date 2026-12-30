@@ -3,6 +3,7 @@ import { TileArt } from "../components/TileArt";
 import { local } from "../clock";
 import { useWallet } from "../state/store";
 import { useTrade } from "../state/trade";
+import { SIGNUP, openSignup } from "../signup";
 import type { ModuleProps } from "./catalog";
 
 /** A banknote, tilted: dollars. Drawn, not a picture file. */
@@ -49,6 +50,10 @@ export function BitcoinWellModule({ module }: ModuleProps) {
       ? "Each bill gets its own address"
       : `${payees.length} ${payees.length === 1 ? "payee" : "payees"}${lastPaid ? ` · last paid ${shortDay(lastPaid)}` : ""}`;
 
+  // Nothing saved yet: offer the way to an account.
+  const fresh = !well?.sell && !well?.buysAddress && payees.length === 0;
+  const signUp = () => void openSignup(SIGNUP.bitcoinWell);
+
   if (module.size === "small") {
     return (
       <>
@@ -63,7 +68,13 @@ export function BitcoinWellModule({ module }: ModuleProps) {
         </div>
         <div className="big-stat">Buy &amp; sell</div>
         <div className="tile-foot art-beside one-line" style={{ marginTop: 6 }}>
-          And pay bills
+          {fresh ? (
+            <button className="tile-link" onClick={signUp}>
+              New here? Sign up
+            </button>
+          ) : (
+            "And pay bills"
+          )}
         </div>
         <div className="tile-actions">
           <button className="round-action bw-buy" aria-label="Buy bitcoin by e-Transfer" onClick={buy}>
@@ -87,6 +98,12 @@ export function BitcoinWellModule({ module }: ModuleProps) {
           <Icon name="bank" size={16} />
           Bitcoin Well
         </span>
+        {fresh && (
+          <button className="hh-pill signup-pill" aria-label="Sign up for Bitcoin Well" onClick={signUp}>
+            Sign up
+            <Icon name="chevron" size={12} stroke={2.6} />
+          </button>
+        )}
         {well?.sell && (
           <button className="bw-manage" aria-label="Your Bitcoin Well sell address" onClick={() => open({ name: "bitcoinwell", page: "setup" })}>
             <Icon name="gear" size={16} />

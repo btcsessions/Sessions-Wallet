@@ -53,7 +53,7 @@ export function walletAccounts(accounts: AccountInfo[], a: AccountInfo): Account
 }
 
 export function AccountModule({ module }: ModuleProps) {
-  const { accounts, unit, price, currency, open, groupAccounts, inherit } = useWallet();
+  const { accounts, unit, price, currency, open, groupAccounts, inherit, loaded } = useWallet();
   const def = moduleDef(module.id)!;
   const account = resolveAccount(accounts, module.id);
   const badge = useGroups((g) => g.summary.vaults.find((v) => v.account === account?.id));
@@ -63,6 +63,20 @@ export function AccountModule({ module }: ModuleProps) {
   const ownerOf = part?.role === "owner" ? part : null;
   // How pressing the timer is: colours the card and adds a line (0.1.99).
   const state = inheritState(part);
+
+  // The wallet has only just opened and the accounts aren't read yet: the
+  // card holds its place quietly (never "Set up" for an account that exists).
+  if (!account && !loaded) {
+    return (
+      <>
+        <div className="tile-title" style={{ ["--tint" as string]: def.tint }}>
+          <Icon name={def.icon} size={16} />
+          {def.name}
+        </div>
+        <div className="tile-waiting" aria-label="Loading" />
+      </>
+    );
+  }
 
   if (!account) {
     return (

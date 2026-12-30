@@ -45,6 +45,12 @@
         },
         {
           "url": "https://github.com/btcsessions/*"
+        },
+        {
+          "url": "https://bitcoinwell.com/app/signup*"
+        },
+        {
+          "url": "https://hodlhodl.com/join/*"
         }
       ]
     }

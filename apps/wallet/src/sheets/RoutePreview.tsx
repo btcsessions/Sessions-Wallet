@@ -1,11 +1,12 @@
-import type { Leg, Plan } from "../api/types";
+import type { AccountInfo, Leg, Plan } from "../api/types";
 import { Icon } from "../components/Icon";
 import { METHOD_LABEL, accountColor } from "../format";
 import { useWallet } from "../state/store";
 
 /** Shows how the sats will travel, as a short vertical route. */
-export function RoutePreview({ plan }: { plan: Plan }) {
-  const accounts = useWallet((s) => s.accounts);
+export function RoutePreview({ plan, extra = [] }: { plan: Plan; /** Accounts the screen knows that the wallet's own list doesn't hold (a transfer across the private line). */ extra?: AccountInfo[] }) {
+  const own = useWallet((s) => s.accounts);
+  const accounts = [...own, ...extra];
   const acct = (id: string) => accounts.find((a) => a.id === id);
 
   const stops: { label: string; via?: string; color: string; icon: "up" | "down" | "swap" | "drop" }[] = [];

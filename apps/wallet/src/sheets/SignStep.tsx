@@ -30,8 +30,9 @@ async function signedFrom(r: ScanResult): Promise<string> {
 }
 
 /** Hardware wallet / cosigner round-trip for a paused payment or move. */
-export function SignStep({ paused, fee, onDone }: { paused: Execution; fee: FeePriority; onDone: () => void }) {
-  const { refresh, accounts } = useWallet();
+export function SignStep({ paused, fee, onDone, extra = [] }: { paused: Execution; fee: FeePriority; onDone: () => void; /** Accounts the screen knows that the wallet's own list doesn't hold (a transfer across the private line). */ extra?: import("../api/types").AccountInfo[] }) {
+  const { refresh, accounts: own } = useWallet();
+  const accounts = [...own, ...extra];
   const [signed, setSigned] = useState("");
   // The signed transaction came from a scan (not typed into the paste box):
   // the QR has done its job, so a check and Send take its place.

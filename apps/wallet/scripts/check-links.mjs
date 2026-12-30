@@ -10,6 +10,13 @@ const src = readFileSync(new URL("../src/hw/compare.ts", import.meta.url), "utf8
 const links = [...src.matchAll(/"(https:\/\/[^"]+)"/g)].map((m) => m[1]);
 assert.ok(links.length >= 7, `expected the buy links in hw/compare.ts, found ${links.length}`);
 for (const url of links) assert.ok(allowed(url), `${url} is not under opener:allow-open-url in capabilities/default.json`);
+// The sign-up links on the Buy/Sell tiles (0.1.119).
+const signup = [...readFileSync(new URL("../src/signup.ts", import.meta.url), "utf8").matchAll(/"(https:\/\/[^"]+)"/g)].map((m) => m[1]);
+assert.equal(signup.length, 2, `expected two sign-up links in signup.ts, found ${signup.length}`);
+for (const url of signup) assert.ok(allowed(url), `${url} is not under opener:allow-open-url in capabilities/default.json`);
+assert.ok(signup.some((u) => u === "https://bitcoinwell.com/app/signup?referral=btcsessions"), "Bitcoin Well's sign-up link carries the referral");
+assert.ok(signup.some((u) => u === "https://hodlhodl.com/join/BTCSESSION"), "Hodl Hodl's sign-up link carries the referral");
+assert.ok(!allowed("https://hodlhodl.com/"), "only Hodl Hodl's join pages are opened");
 // A look-alike host must not pass.
 assert.ok(!allowed("https://seedsigner.com.example.org/"));
 assert.ok(!allowed("https://seedsigner.com"), "a bare site with no closing slash would be refused by the app");

@@ -12,6 +12,10 @@ export interface DropdownOption<T extends string> {
   /** Colour dot / bubble tint. */
   color?: string;
   icon?: ReactNode;
+  /** A small label above this row, starting a new part of the list. */
+  heading?: string;
+  /** A row that only says something (nothing to pick). */
+  plain?: boolean;
 }
 
 /**
@@ -25,14 +29,23 @@ export function Dropdown<T extends string>({
   options,
   onChange,
   placeholder = "Choose",
+  openSignal,
 }: {
   label: string;
   value: T | undefined;
   options: DropdownOption<T>[];
   onChange: (v: T) => void;
   placeholder?: string;
+  /** Open the list each time this number changes (to show what a choice just added to it). */
+  openSignal?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const seen = useRef(openSignal);
+  useEffect(() => {
+    if (openSignal === seen.current) return;
+    seen.current = openSignal;
+    setOpen(true);
+  }, [openSignal]);
   const ref = useRef<HTMLDivElement>(null);
   const listId = useId();
   const current = options.find((o) => o.value === value);
@@ -70,6 +83,16 @@ export function Dropdown<T extends string>({
         <ul className="dropdown-list" role="listbox" id={listId} aria-label={label}>
           {options.map((o) => (
             <li key={o.value}>
+              {o.heading && <span className="dropdown-heading">{o.heading}</span>}
+              {o.plain ? (
+                <span className="dropdown-option dropdown-plain">
+                  <span className="option-mark">{o.icon}</span>
+                  <span className="grow">
+                    <span className="option-label">{o.label}</span>
+                    {o.detail && <span className="option-detail">{o.detail}</span>}
+                  </span>
+                </span>
+              ) : (
               <button
                 type="button"
                 role="option"
@@ -89,6 +112,7 @@ export function Dropdown<T extends string>({
                 </span>
                 {o.value === value && <Icon name="check" size={16} stroke={2.5} />}
               </button>
+              )}
             </li>
           ))}
         </ul>
@@ -102,7 +126,8 @@ export function accountOptions(accounts: AccountInfo[]): DropdownOption<string>[
   return accounts.map((a) => ({
     value: a.id,
     label: a.name,
-    detail: `${accountKind(a)} · ${formatSats(a.balance.confirmed)} sats`,
+    // An account still being read has no balance to show yet.
+    detail: a.scanning ? `${accountKind(a)} · Reading…` : `${accountKind(a)} · ${formatSats(a.balance.confirmed)} sats`,
     color: accountColor(a),
     icon: a.custody.type === "hardware" ? <DeviceIcon device={a.custody.device} size={14} /> : undefined,
   }));
@@ -113,11 +138,16 @@ export function AccountPicker({
   accounts,
   value,
   onChange,
+  extra = [],
+  openSignal,
 }: {
   label: string;
   accounts: AccountInfo[];
   value: string | undefined;
   onChange: (id: string) => void;
+  /** Rows after the accounts: more accounts under a heading, or a way to them. */
+  extra?: DropdownOption<string>[];
+  openSignal?: number;
 }) {
-  return <Dropdown label={label} value={value} options={accountOptions(accounts)} onChange={onChange} />;
+  return <Dropdown label={label} value={value} options={[...accountOptions(accounts), ...extra]} onChange={onChange} openSignal={openSignal} />;
 }

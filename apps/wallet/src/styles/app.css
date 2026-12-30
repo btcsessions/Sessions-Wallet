@@ -11669,3 +11669,12 @@ textarea.pos-field.rs-text {
 .hh-steps + .hh-link-error {
   margin-top: 8px;
 }
+
+/* A tile whose numbers aren't read yet (the first moment after the wallet opens). */
+.tile-waiting { width: 46%; height: 12px; margin-top: 12px; border-radius: 6px; background: var(--fill); opacity: 0.6; }
+
+/* The sign-up pill and link on Buy/Sell tiles; headings and a plain line in a dropdown list. */
+.signup-pill { letter-spacing: 0; text-transform: none; font-size: 13px; padding: 6px 10px 6px 12px; }
+.tile-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent-ink); font-weight: 600; }
+.dropdown-heading { display: block; margin: 10px 10px 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--label-3); }
+.dropdown-plain .option-label { font-weight: 500; color: var(--label-2); }

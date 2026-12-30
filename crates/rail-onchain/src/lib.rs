@@ -23,6 +23,7 @@ mod labels;
 pub mod multisig;
 pub mod net;
 pub mod payjoin;
+pub mod price;
 pub mod privacy;
 pub mod push;
 pub mod silent;

@@ -209,7 +209,7 @@ export function App() {
 
   // Locking closes the private accounts (the wallet drops them too).
   useEffect(() => {
-    if (status !== "unlocked" && useWallet.getState().privateOpen) useWallet.setState({ privateOpen: false, accounts: [], activity: [], layout: null });
+    if (status !== "unlocked" && useWallet.getState().privateOpen) useWallet.setState({ privateOpen: false, accounts: [], activity: [], layout: null, loaded: false });
   }, [status]);
 
   useEffect(() => {

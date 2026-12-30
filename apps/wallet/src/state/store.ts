@@ -98,6 +98,12 @@ interface State {
   hideBalances: boolean;
   setHideBalances(v: boolean): void;
   layout: Layout | null;
+  /**
+   * The accounts have been read at least once since the wallet opened. Until
+   * then the home screen is drawn from its saved layout alone, and tiles show
+   * a quiet placeholder instead of "0" or "Set up".
+   */
+  loaded: boolean;
   unit: Unit;
   /** The fiat currency shown right now (and under amounts). One of `currencies`. */
   currency: string;
@@ -268,6 +274,7 @@ export const useWallet = create<State>((set, get) => {
     privateConfirmed: false,
     hideBalances: (setBalancesHidden(loadPref("hideBalances", false)), loadPref("hideBalances", false)),
     layout: null,
+    loaded: false,
     unit: loadPref<Unit>("unit", "sats"),
     currency: loadPref("currency", "CAD"),
     currencies: (() => {
@@ -407,7 +414,7 @@ export const useWallet = create<State>((set, get) => {
     async leavePrivate() {
       await (await api()).privateClose().catch(() => {});
       if (!get().privateOpen) return;
-      set({ privateOpen: false, homeTotal: null, accounts: [], activity: [], layout: null, sheet: null, page: { kind: "home" }, editing: false });
+      set({ privateOpen: false, homeTotal: null, accounts: [], activity: [], layout: null, loaded: false, sheet: null, page: { kind: "home" }, editing: false });
       await get().refresh();
     },
     setHideBalances(v) {
@@ -424,19 +431,30 @@ export const useWallet = create<State>((set, get) => {
         // wallet closed them meanwhile (locked, or restored from the
         // backup), go back to the wallet's own.
         const view = get().privateOpen ? await a.privateView() : null;
-        if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], layout: null, sheet: null, editing: false });
+        if (get().privateOpen && !view?.open) set({ privateOpen: false, accounts: [], activity: [], layout: null, loaded: false, sheet: null, editing: false });
         const inPrivate = !!view?.open;
-        const [accounts, activity, ownLayout, priceList, unavailable, groupAccounts, ecashMints, inherit] = await Promise.all([
+        // The price comes from the internet and can take its time (or never
+        // come): nothing below waits for it. It is filled in when it arrives.
+        void Promise.all(fiats.map((c) => a.btcPrice(c).catch(() => null))).then((list) => {
+          if (get().status !== "unlocked") return;
+          const prices = Object.fromEntries(fiats.map((c, i) => [c, list[i]]));
+          set({ prices, price: prices[get().currency] ?? null });
+        });
+        // First look since the wallet opened: draw the home screen from its
+        // saved layout straight away, and let the rest fill in.
+        if (!inPrivate && get().layout === null) {
+          const early = await a.layout().catch(() => null);
+          if (early && get().layout === null && !get().privateOpen && get().status === "unlocked") set({ layout: early });
+        }
+        const [accounts, activity, ownLayout, unavailable, groupAccounts, ecashMints, inherit] = await Promise.all([
           inPrivate ? Promise.resolve(view!.accounts) : a.accounts(),
           inPrivate ? a.privateActivity(50) : a.activity(50),
           a.layout(),
-          Promise.all(fiats.map((c) => a.btcPrice(c).catch(() => null))),
           a.unavailableAccounts().catch(() => []),
           a.groupAccounts().catch(() => [] as string[]),
           a.ecashMints().catch(() => []),
           a.inheritRoles().catch(() => [] as import("../api/types").InheritRole[]),
         ]);
-        const prices = Object.fromEntries(fiats.map((c, i) => [c, priceList[i]]));
         // Closed or opened while this was loading: the next refresh shows it.
         if (get().privateOpen !== inPrivate) return;
         // The private screen has modules of its own; everything else about
@@ -452,7 +470,7 @@ export const useWallet = create<State>((set, get) => {
         const wantsHome = inPrivate && (layout?.modules ?? []).some((m) => (m.config as { withHome?: boolean } | undefined)?.withHome === true);
         const homeTotal = wantsHome ? (await a.accounts().catch(() => [] as AccountInfo[])).reduce((s, x) => s + x.balance.confirmed + x.balance.pendingIn, 0) : null;
         if (get().privateOpen !== inPrivate) return;
-        set({ accounts, activity, layout, prices, price: prices[get().currency] ?? null, unavailable, groupAccounts, ecashMints, homeTotal, inherit });
+        set({ accounts, activity, layout, loaded: true, unavailable, groupAccounts, ecashMints, homeTotal, inherit });
         // Saved where it lives (the private screen's only once it has been
         // customised: the default one is worked out from the accounts).
         if (retyped && layout && (!inPrivate || view!.modules)) await persistLayout(layout);

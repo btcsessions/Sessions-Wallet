@@ -63,6 +63,7 @@ export function ActivityRow({ p, back, plain = false }: { p: Payment; back?: str
 
 export function ActivityModule({ module }: ModuleProps) {
   const activity = useWallet((s) => s.activity);
+  const loaded = useWallet((s) => s.loaded);
   const shown = activity.slice(0, module.size === "large" ? 6 : 3);
   return (
     <>
@@ -70,7 +71,9 @@ export function ActivityModule({ module }: ModuleProps) {
         <Icon name="list" size={16} />
         Activity
       </div>
-      {shown.length === 0 ? (
+      {!loaded && shown.length === 0 ? (
+        <div className="tile-waiting" aria-label="Loading" />
+      ) : shown.length === 0 ? (
         <p className="empty">Payments you send and receive will show up here.</p>
       ) : (
         <ul className="list">

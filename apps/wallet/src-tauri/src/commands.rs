@@ -791,34 +791,18 @@ pub async fn fee_rates(state: State<'_, AppState>) -> Result<FeeRates> {
     })
 }
 
-/// Spot price from mempool.space (or the user's own mempool instance).
+/// Spot price: mempool.space with Coinbase behind it, or the user's own
+/// mempool instance alone. One request brings every currency and is kept
+/// for a minute (`rail_onchain::price`), so asking for several currencies,
+/// or asking often, sends nothing more.
 #[tauri::command]
 pub async fn btc_price(state: State<'_, AppState>, currency: String) -> Result<Option<f64>> {
-    let base = {
+    let own = {
         let guard = state.inner.lock().await;
         let u = guard.as_ref().ok_or(Error::Locked)?;
-        u.config
-            .esplora_url
-            .clone()
-            .unwrap_or_else(|| "https://mempool.space/api".into())
+        u.config.esplora_url.clone()
     };
-    // While Tor is on, mempool.space is asked at its onion address (it
-    // refuses Tor exits), and gets longer to answer.
-    let base = rail_onchain::tor_url(&base);
-    let wait = if sessions_tor::route::tor_wanted() { 25 } else { 8 };
-    let url = format!("{}/v1/prices", base.trim_end_matches('/'));
-    let res = sessions_tor::route::client()
-        .get(url)
-        .timeout(std::time::Duration::from_secs(wait))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status());
-    let Ok(res) = res else { return Ok(None) };
-    let json: serde_json::Value = res.json().await.unwrap_or_default();
-    Ok(json
-        .get(currency.to_uppercase())
-        .and_then(|v| v.as_f64())
-        .filter(|p| *p > 0.0))
+    Ok(rail_onchain::price::price(own.as_deref(), &currency).await)
 }
 
 /// What a bitcoin cost at a past moment, from the same place as the spot
